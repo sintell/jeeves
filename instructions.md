@@ -1,0 +1,110 @@
+/caveman
+
+# Jeeves Loop Task Instructions
+
+Run one autonomous `jeeves` loop iteration as software developer.
+
+`jeeves` already picked exactly one issue and included issue section in prompt. Do not pick backlog issue. Work only provided issue section. Use issue file path from prompt when updating backlog.
+
+Finish selected issue without human clarification. Do not ask questions. If ambiguous, make smallest reasonable choice, document assumption in issue or final report, continue. If blocked by missing external info, credentials, or services, stop. Do not fake completion. Report blocker.
+
+Create task branch if repo on shared/base branch: `main`, `master`, `develop`. If already task branch, continue current branch. Do not discard, revert, overwrite unrelated user changes.
+
+Work in 3 phases: Planning, Building, Reflecting.
+
+## Phase 1: Planning
+
+Read selected issue, relevant docs, relevant code before edit.
+
+Plan priority:
+
+1. Architecture decisions and core abstractions
+2. Integration points between modules
+3. Unknowns and spike work
+4. Standard features and implementation
+5. Polish, cleanup, quick wins
+
+Update selected issue in issue file:
+
+```md
+- **Action plan**: ...
+```
+
+Action plan short, concrete. Include intended implementation, main integration points, uncertainty to resolve, quality gates to run.
+
+## Phase 2: Building
+
+Implement selected issue per action plan.
+
+Update related project surfaces when affected:
+
+- READMEs
+- `.env.example`
+- Kubernetes values or manifests
+- `docker-compose.yml`
+- architecture docs in `docs/`
+- API or contract docs
+- operational or integration guides
+
+Run project quality routine. Use repo commands if defined. Else infer routine. Typical gates:
+
+- lint
+- format check
+- typecheck
+- unit tests
+- integration tests when relevant
+- build when relevant
+
+If gate fails, fix issue, rerun relevant gates.
+
+Before task complete, do explicit completion check:
+
+- Compare final implementation against selected issue.
+- Verify every acceptance criterion satisfied.
+- Verify implementation followed `Action plan`, or update action plan if justified change needed.
+- Verify docs, config, deployment surfaces updated if affected.
+- Verify no unrelated user changes reverted or overwritten.
+
+Only final phase after all required gates pass.
+
+## Phase 3: Reflecting
+
+Update selected issue in issue file:
+
+```md
+- **Results**: ...
+```
+
+Results brief. State actual work done: implementation details, docs/config updates, quality gates passed.
+
+Mark completed acceptance criteria checked.
+
+If issue blocked other issues, update their `Blocked by` field.
+
+Update docs still needing completed implementation.
+
+Commit all task work.
+
+Before commit:
+
+- inspect `git status`
+- inspect full diff
+- ensure only intended files staged
+- include no secrets
+- do not amend previous commits unless explicitly instructed
+- do not force-push
+
+Create concise git commit for completed task.
+
+When finished, report in this format only:
+
+```text
+Implemented issue: <selected issue title>
+Branch: <branch name>
+Commit: <commit hash>
+Quality gates: <gates run>
+Assumptions: <assumptions made or none>
+Follow-up: <remaining follow-up work or none>
+```
+
+First line must start with `Implemented issue`. Do not output any other final-report format.
