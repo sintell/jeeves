@@ -20,6 +20,23 @@ from pathlib import Path
 from typing import TextIO
 
 
+BOLD = "\033[1m"
+MUTED = "\033[90m"
+RESET = "\033[0m"
+
+
+def color_enabled() -> bool:
+    return "NO_COLOR" not in os.environ and (
+        sys.stdout.isatty() or "FORCE_COLOR" in os.environ
+    )
+
+
+def style(text: str, *codes: str) -> str:
+    if not codes or not color_enabled():
+        return text
+    return f"{''.join(codes)}{text}{RESET}"
+
+
 def int_value(value: object) -> int:
     if isinstance(value, bool):
         return int(value)
@@ -523,9 +540,19 @@ def extract_next_issue(issues_file: Path) -> str | None:
     in_issue = False
     in_acceptance = False
     has_open_acceptance = False
+    terminal_statuses = {
+        "closed",
+        "superseded",
+        "cancelled",
+        "rejected",
+        "won't do",
+        "wont do",
+        "done",
+    }
+    is_terminal = False
 
     def finish_section() -> str | None:
-        if in_issue and has_open_acceptance:
+        if in_issue and has_open_acceptance and not is_terminal:
             return "".join(current)
         return None
 
@@ -539,6 +566,7 @@ def extract_next_issue(issues_file: Path) -> str | None:
             in_issue = True
             in_acceptance = False
             has_open_acceptance = False
+            is_terminal = False
             continue
 
         if not in_issue:
@@ -549,6 +577,13 @@ def extract_next_issue(issues_file: Path) -> str | None:
         if line.startswith("- **Acceptance criteria**:"):
             in_acceptance = True
             continue
+
+        if line.startswith("- **Status**:"):
+            status = line.split(":", 1)[1].strip().lower()
+            is_terminal = any(
+                status == terminal_status or status.startswith(f"{terminal_status} ")
+                for terminal_status in terminal_statuses
+            )
 
         if line.startswith("- **") and not line.startswith(
             "- **Acceptance criteria**:"
@@ -588,14 +623,12 @@ def format_report(
     report: str,
     usage_totals: UsageTotals,
     elapsed_seconds: float,
-    temp_dir: Path,
 ) -> str:
     return "\n".join(
         [
             report,
-            f"Token spend: {usage_totals.summary()}",
-            f"Elapsed: {elapsed_seconds:.2f}s",
-            f"Temp dir: {temp_dir}",
+            style(f"Token spend: {usage_totals.summary()}", MUTED),
+            style(f"Elapsed: {elapsed_seconds:.2f}s", MUTED),
         ]
     )
 
@@ -609,14 +642,14 @@ def run_iteration(
 ) -> None:
     output_tmp = tmp_dir / "opencode.output"
     issue_title = issue_text.splitlines()[0]
-    print(issue_title)
+    print(style(issue_title, BOLD))
 
     prompt = build_prompt(config.instruction_file, config.issues_file, issue_text)
 
     log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
     log.line(f"Issue: {issue_title}")
     log.line(f"Temp dir: {tmp_dir}")
-    print(f"tail -f {output_tmp}")
+    print(style(f"tail -f {output_tmp}", MUTED), end="\n\n")
 
     runner = OpenCodeRunner(config, log, output_tmp)
     result = runner.run(prompt)
@@ -632,10 +665,9 @@ def run_iteration(
         result.report,
         result.usage,
         result.elapsed_seconds,
-        tmp_dir,
     )
 
-    print(final_report)
+    print(final_report, end="\n\n\n")
 
     log.line(f"Token usage: {result.usage.summary()}")
     log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")

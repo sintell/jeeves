@@ -8,6 +8,8 @@ Run one autonomous `jeeves` loop iteration as software developer.
 
 Finish selected issue without human clarification. Do not ask questions. If ambiguous, make smallest reasonable choice, document assumption in issue or final report, continue. If blocked by missing external info, credentials, or services, stop. Do not fake completion. Report blocker.
 
+Some issues can be closed without completing their original implementation acceptance criteria when work is intentionally cancelled, superseded, or rejected. In that case, add or update `- **Status**: Superseded` or `- **Status**: Closed`, explain why in `Results`, and add/check a closeout acceptance criterion. Leave obsolete implementation criteria unchecked if they no longer apply. `jeeves` must not select issues with terminal status values (`Closed`, `Superseded`, `Cancelled`, `Rejected`, `Won't do`, `Wont do`, `Done`) for future iterations.
+
 Create task branch if repo on shared/base branch: `main`, `master`, `develop`. If already task branch, continue current branch. Do not discard, revert, overwrite unrelated user changes.
 
 Work in 3 phases: Planning, Building, Reflecting.
