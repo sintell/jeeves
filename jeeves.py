@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import json
 import os
+import pty
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 
 def int_value(value: object) -> int:
@@ -25,30 +32,180 @@ def int_value(value: object) -> int:
     return 0
 
 
-def usage() -> None:
-    print(
-        f"Usage: {Path(sys.argv[0]).name} <issues.md> <instruction-file> <iterations>",
-        file=sys.stderr,
-    )
-
-
 def die(message: str) -> None:
     print(f"jeeves: {message}", file=sys.stderr)
     raise SystemExit(1)
 
 
-def is_positive_integer(value: str) -> bool:
-    return value.isdigit() and int(value) > 0
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive integer") from error
+
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
 
 
-def append_log_line(log_file: Path, line: str) -> None:
-    with log_file.open("a", encoding="utf-8") as handle:
-        handle.write(f"{line}\n")
+@dataclass(frozen=True)
+class Config:
+    issues_file: Path
+    instruction_file: Path
+    iterations: int
+    model: str
+    debug: bool
+    keep_temp: bool
 
 
-def append_log_block(log_file: Path, label: str, block: str) -> None:
-    with log_file.open("a", encoding="utf-8") as handle:
-        handle.write(f"[{label}]\n{block}\n")
+class LogWriter:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._handle: TextIO | None = None
+
+    def __enter__(self) -> LogWriter:
+        self._handle = self.path.open("a", encoding="utf-8")
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+    def line(self, line: str) -> None:
+        if self._handle is None:
+            raise RuntimeError("log writer is not open")
+        self._handle.write(f"{line}\n")
+        self._handle.flush()
+
+    def block(self, label: str, block: str) -> None:
+        if self._handle is None:
+            raise RuntimeError("log writer is not open")
+        self._handle.write(f"[{label}]\n{block}\n")
+        self._handle.flush()
+
+
+class LiveMessageRenderer:
+    def __init__(self) -> None:
+        self._stream = sys.stdout
+        self._fallback_printed_message = ""
+        try:
+            tty_stream = open("/dev/tty", "w", encoding="utf-8", buffering=1)
+        except OSError:
+            tty_stream = None
+
+        if tty_stream is not None and tty_stream.isatty():
+            self._stream = tty_stream
+
+        self._isatty = self._stream.isatty()
+        self._lock = threading.Lock()
+        self._last_lines: list[str] = []
+        self._message = ""
+        self._spinner_frames = ["|", "/", "-", "\\"]
+        self._spinner_index = 0
+        self._stop_spinner = threading.Event()
+        self._spinner_thread: threading.Thread | None = None
+
+    def _wrap_lines(self, message: str) -> list[str]:
+        width = max(shutil.get_terminal_size(fallback=(80, 24)).columns - 1, 20)
+        wrapped: list[str] = []
+
+        for source_line in message.splitlines() or [""]:
+            chunks = textwrap.wrap(
+                source_line,
+                width=width,
+                replace_whitespace=False,
+                drop_whitespace=False,
+                break_long_words=False,
+                break_on_hyphens=False,
+            )
+            wrapped.extend(chunks or [""])
+
+        return wrapped
+
+    def _clear_locked(self) -> None:
+        if not self._isatty or not self._last_lines:
+            return
+
+        for index in range(len(self._last_lines)):
+            self._stream.write("\r\x1b[2K")
+            if index < len(self._last_lines) - 1:
+                self._stream.write("\x1b[1A")
+
+        self._stream.flush()
+        self._last_lines = []
+
+    def _render_locked(self) -> None:
+        if not self._isatty or not self._message:
+            return
+
+        lines = self._wrap_lines(self._message)
+        spinner = self._spinner_frames[self._spinner_index]
+        lines.append(spinner)
+        if lines == self._last_lines:
+            return
+
+        self._clear_locked()
+        self._stream.write("\n".join(lines))
+        self._stream.flush()
+        self._last_lines = lines
+
+    def _spin(self) -> None:
+        while not self._stop_spinner.wait(0.1):
+            with self._lock:
+                self._spinner_index = (self._spinner_index + 1) % len(
+                    self._spinner_frames
+                )
+                self._render_locked()
+
+    def start(self) -> None:
+        if not self._isatty or self._spinner_thread is not None:
+            return
+
+        self._spinner_thread = threading.Thread(target=self._spin, daemon=True)
+        self._spinner_thread.start()
+
+    def __enter__(self) -> LiveMessageRenderer:
+        self.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.reset()
+
+    def update(self, message: str) -> None:
+        if not self._isatty:
+            if message != self._fallback_printed_message:
+                print(message)
+                self._fallback_printed_message = message
+            self._message = message
+            return
+
+        with self._lock:
+            self._message = message
+            self._spinner_index = 0
+            self._render_locked()
+
+    def reset(self) -> None:
+        self._stop_spinner.set()
+        if self._spinner_thread is not None:
+            self._spinner_thread.join()
+            self._spinner_thread = None
+
+        with self._lock:
+            self._clear_locked()
+
+        if self._stream is not sys.stdout:
+            self._stream.close()
+
+    @property
+    def is_tty(self) -> bool:
+        return self._isatty
+
+    @property
+    def stream_name(self) -> str:
+        if self._stream is sys.stdout:
+            return "stdout"
+        return self._stream.name
 
 
 @dataclass
@@ -84,58 +241,279 @@ class UsageTotals:
         )
 
 
-def log_opencode_output(
-    output_file: Path, log_file: Path
-) -> tuple[str | None, UsageTotals]:
-    report: str | None = None
-    usage = UsageTotals()
+def is_thinking_text_part(part: dict[str, object]) -> bool:
+    metadata = part.get("metadata")
+    if isinstance(metadata, dict):
+        openai_metadata = metadata.get("openai")
+        if isinstance(openai_metadata, dict):
+            phase = str(openai_metadata.get("phase") or "").lower()
+            if phase in {"thinking", "reasoning"}:
+                return True
 
-    with output_file.open(encoding="utf-8") as handle:
-        for raw_line in handle:
-            json_line = raw_line.rstrip("\n")
+    return str(part.get("type") or "").lower() == "thinking"
+
+
+@dataclass(frozen=True)
+class OpenCodeEvent:
+    event_type: str
+    part: dict[str, object]
+    json_line: str
+
+
+def parse_opencode_event(raw_line: str) -> OpenCodeEvent | None:
+    json_line = raw_line.rstrip("\n")
+    try:
+        payload = json.loads(json_line)
+    except json.JSONDecodeError:
+        return None
+
+    event_type = payload.get("type", "")
+    part = payload.get("part") if isinstance(payload.get("part"), dict) else {}
+    return OpenCodeEvent(str(event_type), part, json_line)
+
+
+def event_report(event: OpenCodeEvent) -> str | None:
+    if event.event_type != "text":
+        return None
+
+    text = event.part.get("text") or ""
+    if isinstance(text, str) and text.startswith("Implemented issue"):
+        return text
+    return None
+
+
+def event_live_message(event: OpenCodeEvent) -> str | None:
+    if event.event_type != "text":
+        return None
+
+    text = event.part.get("text") or ""
+    if not text or is_thinking_text_part(event.part):
+        return None
+    return str(text)
+
+
+def log_opencode_event(log: LogWriter, event: OpenCodeEvent, usage: UsageTotals) -> None:
+    part = event.part
+    if event.event_type == "text":
+        text = part.get("text") or ""
+        if not text:
+            return
+        log.block("text", text)
+    elif event.event_type == "tool_use":
+        tool = part.get("tool") or "unknown"
+        title = part.get("title") or ""
+        status = ""
+        state = part.get("state")
+        if isinstance(state, dict):
+            status = state.get("status") or ""
+
+        summary = str(tool)
+        if title:
+            summary = f"{summary}: {title}"
+        if status:
+            summary = f"{summary} (status: {status})"
+        log.line(f"[tool_use] {summary}")
+    elif event.event_type == "step_start":
+        log.line("[step_start] step started")
+    elif event.event_type == "step_finish":
+        reason = part.get("reason") or "unknown"
+        log.line(f"[step_finish] reason: {reason}")
+        tokens = part.get("tokens")
+        if isinstance(tokens, dict):
+            usage.add_event(tokens)
+    else:
+        log.line(f"[{event.event_type}] {event.json_line}")
+
+
+def process_opencode_output_line(
+    raw_line: str, log: LogWriter, usage: UsageTotals
+) -> tuple[str | None, str | None]:
+    event = parse_opencode_event(raw_line)
+    if event is None:
+        json_line = raw_line.rstrip("\n")
+        log.line(f"[raw] {json_line}")
+        return None, None
+
+    log_opencode_event(log, event, usage)
+    return event_report(event), event_live_message(event)
+
+
+def describe_opencode_output_line(raw_line: str) -> str:
+    event = parse_opencode_event(raw_line)
+    if event is None:
+        json_line = raw_line.rstrip("\n")
+        return f"raw len={len(json_line)}"
+
+    part = event.part
+    part_type = str(part.get("type") or "")
+    text = str(part.get("text") or "")
+    title = str(part.get("title") or "")
+    tool = str(part.get("tool") or "")
+    phase = ""
+
+    metadata = part.get("metadata")
+    if isinstance(metadata, dict):
+        openai_metadata = metadata.get("openai")
+        if isinstance(openai_metadata, dict):
+            phase = str(openai_metadata.get("phase") or "")
+
+    parts = [f"event={event.event_type}"]
+    if part_type:
+        parts.append(f"part={part_type}")
+    if phase:
+        parts.append(f"phase={phase}")
+    if tool:
+        parts.append(f"tool={tool}")
+    if title:
+        parts.append(f"title={title!r}")
+    if text:
+        parts.append(f"text_len={len(text)}")
+        parts.append(f"text_preview={text.splitlines()[0][:80]!r}")
+
+    return " ".join(parts)
+
+
+def handle_stream_line(
+    raw_line: str,
+    log: LogWriter,
+    usage: UsageTotals,
+    live_renderer: LiveMessageRenderer,
+    debug: bool,
+) -> str | None:
+    if debug:
+        print(f"debug: {describe_opencode_output_line(raw_line)}")
+
+    report, live_message = process_opencode_output_line(raw_line, log, usage)
+    if live_message is not None:
+        live_renderer.update(live_message)
+    return report
+
+
+def stream_process_output(
+    master_fd: int,
+    on_line: Callable[[str], None],
+    output_file: Path,
+) -> None:
+    decoder = "utf-8"
+    pending = ""
+
+    with output_file.open("w", encoding="utf-8") as stream_log:
+        while True:
+            try:
+                chunk = os.read(master_fd, 4096)
+            except OSError:
+                break
+
+            if not chunk:
+                break
+
+            text = chunk.decode(decoder, errors="replace")
+            pending += text
+
+            while True:
+                newline_index = pending.find("\n")
+                if newline_index < 0:
+                    break
+
+                line = pending[: newline_index + 1]
+                stream_log.write(line)
+                stream_log.flush()
+                on_line(line)
+                pending = pending[newline_index + 1 :]
+
+        if pending:
+            stream_log.write(pending)
+            stream_log.flush()
+            on_line(pending)
+
+
+@dataclass(frozen=True)
+class OpenCodeResult:
+    returncode: int
+    report: str | None
+    usage: UsageTotals
+    elapsed_seconds: float
+
+
+class OpenCodeRunner:
+    def __init__(self, config: Config, log: LogWriter, output_file: Path) -> None:
+        self._config = config
+        self._log = log
+        self._output_file = output_file
+
+    def run(self, prompt: str) -> OpenCodeResult:
+        usage = UsageTotals()
+        stream_report: dict[str, str | None] = {"report": None}
+        started_at = time.monotonic()
+        process: subprocess.Popen[bytes] | None = None
+        master_fd = -1
+        slave_fd = -1
+        returncode = 1
+
+        with LiveMessageRenderer() as live_renderer:
+            if self._config.debug:
+                self._print_debug_header(live_renderer)
 
             try:
-                payload = json.loads(json_line)
-            except json.JSONDecodeError:
-                append_log_line(log_file, f"[raw] {json_line}")
-                continue
+                master_fd, slave_fd = pty.openpty()
+                process = subprocess.Popen(
+                    [
+                        "opencode",
+                        "run",
+                        "--model",
+                        self._config.model,
+                        "--format",
+                        "json",
+                        prompt,
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    text=False,
+                )
+                os.close(slave_fd)
+                slave_fd = -1
 
-            event_type = payload.get("type", "")
-            part = payload.get("part") if isinstance(payload.get("part"), dict) else {}
+                def on_line(raw_line: str) -> None:
+                    line_report = handle_stream_line(
+                        raw_line,
+                        self._log,
+                        usage,
+                        live_renderer,
+                        self._config.debug,
+                    )
+                    if line_report is not None:
+                        stream_report["report"] = line_report
 
-            if event_type == "text":
-                text = part.get("text") or ""
-                if not text:
-                    continue
-                append_log_block(log_file, "text", text)
-                if text.startswith("Implemented issue"):
-                    report = text
-            elif event_type == "tool_use":
-                tool = part.get("tool") or "unknown"
-                title = part.get("title") or ""
-                status = ""
-                state = part.get("state")
-                if isinstance(state, dict):
-                    status = state.get("status") or ""
+                stream_process_output(master_fd, on_line, self._output_file)
+                returncode = process.wait()
+            finally:
+                if slave_fd >= 0:
+                    with contextlib.suppress(OSError):
+                        os.close(slave_fd)
+                if master_fd >= 0:
+                    with contextlib.suppress(OSError):
+                        os.close(master_fd)
+                if process is not None and process.poll() is None:
+                    process.wait()
 
-                summary = str(tool)
-                if title:
-                    summary = f"{summary}: {title}"
-                if status:
-                    summary = f"{summary} (status: {status})"
-                append_log_line(log_file, f"[tool_use] {summary}")
-            elif event_type == "step_start":
-                append_log_line(log_file, "[step_start] step started")
-            elif event_type == "step_finish":
-                reason = part.get("reason") or "unknown"
-                append_log_line(log_file, f"[step_finish] reason: {reason}")
-                tokens = part.get("tokens")
-                if isinstance(tokens, dict):
-                    usage.add_event(tokens)
-            else:
-                append_log_line(log_file, f"[{event_type}] {json_line}")
+        elapsed_seconds = time.monotonic() - started_at
+        return OpenCodeResult(
+            returncode=returncode,
+            report=stream_report["report"],
+            usage=usage,
+            elapsed_seconds=elapsed_seconds,
+        )
 
-    return report, usage
+    def _print_debug_header(self, live_renderer: LiveMessageRenderer) -> None:
+        print(f"debug: cwd={Path.cwd()}")
+        print(f"debug: stdout_isatty={sys.stdout.isatty()}")
+        print(f"debug: renderer_tty={live_renderer.is_tty}")
+        print(f"debug: renderer_stream={live_renderer.stream_name}")
+        print(f"debug: log_file={self._log.path}")
+        print(f"debug: temp_dir={self._output_file.parent}")
+        print(f"debug: output_file={self._output_file}")
+        print("debug: streaming events...")
 
 
 def extract_next_issue(issues_file: Path) -> str | None:
@@ -190,6 +568,7 @@ def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> 
             "You are running one iteration of the jeeves task loop.",
             "Handle exactly one issue/task from the issue section below.",
             "Use the provided task-handling instructions as the controlling instructions.",
+            "First check uncommitted changes on current branch; if they match current issue action plan, continue development from them.",
             "If the task is completed, update the issue file with Results and completed acceptance criteria as appropriate.",
             f"Issue file path: {issues_file}",
             "",
@@ -221,93 +600,113 @@ def format_report(
     )
 
 
-def main() -> int:
-    if len(sys.argv) != 4:
-        usage()
-        return 2
+def run_iteration(
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    iteration_number: int,
+    issue_text: str,
+) -> None:
+    output_tmp = tmp_dir / "opencode.output"
+    issue_title = issue_text.splitlines()[0]
+    print(issue_title)
 
-    issues_file = Path(sys.argv[1])
-    instruction_file = Path(sys.argv[2])
-    iterations = sys.argv[3]
+    prompt = build_prompt(config.instruction_file, config.issues_file, issue_text)
 
-    if not issues_file.is_file() or not os.access(issues_file, os.R_OK):
-        die(f"issues file is not readable: {issues_file}")
-    if not instruction_file.is_file() or not os.access(instruction_file, os.R_OK):
-        die(f"instruction file is not readable: {instruction_file}")
-    if not is_positive_integer(iterations):
-        die("iterations must be a positive integer")
+    log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
+    log.line(f"Issue: {issue_title}")
+    log.line(f"Temp dir: {tmp_dir}")
+    print(f"tail -f {output_tmp}")
+
+    runner = OpenCodeRunner(config, log, output_tmp)
+    result = runner.run(prompt)
+
+    if result.returncode != 0:
+        die(f"opencode run failed while handling: {issue_title}")
+    if result.report is None:
+        die(
+            f"opencode did not return a final report starting with 'Implemented issue' for: {issue_title}"
+        )
+
+    final_report = format_report(
+        result.report,
+        result.usage,
+        result.elapsed_seconds,
+        tmp_dir,
+    )
+
+    print(final_report)
+
+    log.line(f"Token usage: {result.usage.summary()}")
+    log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
+
+
+def parse_args(argv: list[str] | None = None) -> Config:
+    parser = argparse.ArgumentParser(
+        prog=Path(sys.argv[0]).name,
+        description="Run opencode against incomplete issues from an issues markdown file.",
+    )
+    parser.add_argument("issues_file", type=Path)
+    parser.add_argument("instruction_file", type=Path)
+    parser.add_argument("iterations", type=positive_int)
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument("--model", default="openai/gpt-5.4")
+    args = parser.parse_args(argv)
+
+    return Config(
+        issues_file=args.issues_file,
+        instruction_file=args.instruction_file,
+        iterations=args.iterations,
+        model=args.model,
+        debug=args.debug,
+        keep_temp=args.keep_temp,
+    )
+
+
+@contextlib.contextmanager
+def make_temp_dir(keep_temp: bool) -> Iterator[Path]:
+    if keep_temp:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="jeeves."))
+        yield tmp_dir
+        return
+
+    with tempfile.TemporaryDirectory(prefix="jeeves.") as tmp_dir_name:
+        yield Path(tmp_dir_name)
+
+
+def validate_config(config: Config) -> None:
+    if not config.issues_file.is_file() or not os.access(config.issues_file, os.R_OK):
+        die(f"issues file is not readable: {config.issues_file}")
+    if not config.instruction_file.is_file() or not os.access(
+        config.instruction_file, os.R_OK
+    ):
+        die(f"instruction file is not readable: {config.instruction_file}")
     if shutil.which("opencode") is None:
         die("opencode is not available on PATH")
 
-    iteration_count = int(iterations)
+
+def main(argv: list[str] | None = None) -> int:
+    config = parse_args(argv)
+    validate_config(config)
+
     log_file = Path.cwd() / "jeeves.log"
     completed = 0
 
-    with tempfile.TemporaryDirectory(prefix="jeeves.") as tmp_dir_name:
-        tmp_dir = Path(tmp_dir_name)
-        output_tmp = tmp_dir / "opencode.output"
-
-        while completed < iteration_count:
-            issue_text = extract_next_issue(issues_file)
+    with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
+        while completed < config.iterations:
+            issue_text = extract_next_issue(config.issues_file)
             if issue_text is None:
                 print(
-                    f"jeeves: no incomplete issues found in {issues_file}",
+                    f"jeeves: no incomplete issues found in {config.issues_file}",
                     file=sys.stderr,
                 )
                 break
 
-            issue_title = issue_text.splitlines()[0]
-            print(issue_title)
-
-            prompt = build_prompt(instruction_file, issues_file, issue_text)
-
-            append_log_line(
-                log_file, f"=== Iteration {completed + 1}/{iteration_count} ==="
-            )
-            append_log_line(log_file, f"Issue: {issue_title}")
-            append_log_line(log_file, f"Temp dir: {tmp_dir}")
-
-            started_at = time.monotonic()
-            result = subprocess.run(
-                [
-                    "opencode",
-                    "run",
-                    "--model",
-                    "openai/gpt-5.4",
-                    "--format",
-                    "json",
-                    prompt,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-            )
-            output_tmp.write_text(result.stdout, encoding="utf-8")
-            elapsed_seconds = time.monotonic() - started_at
-
-            report, usage_totals = log_opencode_output(output_tmp, log_file)
-            if result.returncode != 0:
-                die(f"opencode run failed while handling: {issue_title}")
-            if report is None:
-                die(
-                    f"opencode did not return a final report starting with 'Implemented issue' for: {issue_title}"
-                )
-            final_report = format_report(
-                report,
-                usage_totals,
-                elapsed_seconds,
-                tmp_dir,
-            )
-
-            print(final_report)
-
-            append_log_line(log_file, f"Token usage: {usage_totals.summary()}")
-            append_log_line(log_file, f"Elapsed: {elapsed_seconds:.2f}s")
-
+            run_iteration(config, log, tmp_dir, completed + 1, issue_text)
             completed += 1
 
-    append_log_line(log_file, f"Completed iterations: {completed}")
+        log.line(f"Completed iterations: {completed}")
     return 0
 
 
