@@ -289,12 +289,12 @@ def parse_opencode_event(raw_line: str) -> OpenCodeEvent | None:
     return OpenCodeEvent(str(event_type), part, json_line)
 
 
-def event_report(event: OpenCodeEvent) -> str | None:
+def event_report(event: OpenCodeEvent, report_prefixes: tuple[str, ...]) -> str | None:
     if event.event_type != "text":
         return None
 
     text = event.part.get("text") or ""
-    if isinstance(text, str) and text.startswith("Implemented issue"):
+    if isinstance(text, str) and text.startswith(report_prefixes):
         return text
     return None
 
@@ -309,7 +309,9 @@ def event_live_message(event: OpenCodeEvent) -> str | None:
     return str(text)
 
 
-def log_opencode_event(log: LogWriter, event: OpenCodeEvent, usage: UsageTotals) -> None:
+def log_opencode_event(
+    log: LogWriter, event: OpenCodeEvent, usage: UsageTotals
+) -> None:
     part = event.part
     if event.event_type == "text":
         text = part.get("text") or ""
@@ -343,7 +345,10 @@ def log_opencode_event(log: LogWriter, event: OpenCodeEvent, usage: UsageTotals)
 
 
 def process_opencode_output_line(
-    raw_line: str, log: LogWriter, usage: UsageTotals
+    raw_line: str,
+    log: LogWriter,
+    usage: UsageTotals,
+    report_prefixes: tuple[str, ...],
 ) -> tuple[str | None, str | None]:
     event = parse_opencode_event(raw_line)
     if event is None:
@@ -352,7 +357,7 @@ def process_opencode_output_line(
         return None, None
 
     log_opencode_event(log, event, usage)
-    return event_report(event), event_live_message(event)
+    return event_report(event, report_prefixes), event_live_message(event)
 
 
 def describe_opencode_output_line(raw_line: str) -> str:
@@ -396,11 +401,17 @@ def handle_stream_line(
     usage: UsageTotals,
     live_renderer: LiveMessageRenderer,
     debug: bool,
+    report_prefixes: tuple[str, ...],
 ) -> str | None:
     if debug:
         print(f"debug: {describe_opencode_output_line(raw_line)}")
 
-    report, live_message = process_opencode_output_line(raw_line, log, usage)
+    report, live_message = process_opencode_output_line(
+        raw_line,
+        log,
+        usage,
+        report_prefixes,
+    )
     if live_message is not None:
         live_renderer.update(live_message)
     return report
@@ -458,7 +469,11 @@ class OpenCodeRunner:
         self._log = log
         self._output_file = output_file
 
-    def run(self, prompt: str) -> OpenCodeResult:
+    def run(
+        self,
+        prompt: str,
+        report_prefixes: tuple[str, ...] = ("Implemented issue",),
+    ) -> OpenCodeResult:
         usage = UsageTotals()
         stream_report: dict[str, str | None] = {"report": None}
         started_at = time.monotonic()
@@ -498,6 +513,7 @@ class OpenCodeRunner:
                         usage,
                         live_renderer,
                         self._config.debug,
+                        report_prefixes,
                     )
                     if line_report is not None:
                         stream_report["report"] = line_report
@@ -540,6 +556,7 @@ def extract_next_issue(issues_file: Path) -> str | None:
     in_issue = False
     in_acceptance = False
     has_open_acceptance = False
+    has_open_review_acceptance = False
     terminal_statuses = {
         "closed",
         "superseded",
@@ -552,7 +569,11 @@ def extract_next_issue(issues_file: Path) -> str | None:
     is_terminal = False
 
     def finish_section() -> str | None:
-        if in_issue and has_open_acceptance and not is_terminal:
+        if (
+            in_issue
+            and has_open_acceptance
+            and (not is_terminal or has_open_review_acceptance)
+        ):
             return "".join(current)
         return None
 
@@ -566,6 +587,7 @@ def extract_next_issue(issues_file: Path) -> str | None:
             in_issue = True
             in_acceptance = False
             has_open_acceptance = False
+            has_open_review_acceptance = False
             is_terminal = False
             continue
 
@@ -592,8 +614,31 @@ def extract_next_issue(issues_file: Path) -> str | None:
 
         if in_acceptance and "- [ ]" in line:
             has_open_acceptance = True
+            if "[Review note]" in line:
+                has_open_review_acceptance = True
 
     return finish_section()
+
+
+def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
+    lines = issues_file.read_text(encoding="utf-8").splitlines(keepends=True)
+    current: list[str] = []
+    in_issue = False
+
+    for line in lines:
+        if line.startswith("## Issue ") and ":" in line:
+            if in_issue:
+                return "".join(current)
+            in_issue = line.rstrip("\n") == issue_title
+            current = [line] if in_issue else []
+            continue
+
+        if in_issue:
+            current.append(line)
+
+    if in_issue:
+        return "".join(current)
+    return None
 
 
 def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> str:
@@ -614,6 +659,39 @@ def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> 
             "Issue section to handle:",
             "",
             issue_text.rstrip("\n"),
+            "",
+        ]
+    )
+
+
+def build_review_prompt(issues_file: Path, issue_text: str) -> str:
+    return "\n".join(
+        [
+            "/caveman-review",
+            "You are running the review stage of one jeeves task loop iteration.",
+            "Review only the latest commit on the current branch (HEAD).",
+            "Do not edit code. Do not commit. Only update the provided issue section in the issue file when needed.",
+            "Use git and repository context to inspect the latest commit diff and relevant surrounding code.",
+            "Report high and medium priority issues as unchecked acceptance criteria in the same issue section.",
+            "Each added acceptance criterion must be marked as a review note and be directly actionable, using this format:",
+            "- [ ] [Review note] <fix needed>",
+            "Do not add low priority issues, nits, style-only comments, or praise as acceptance criteria.",
+            "Add a short gist from review comments to the issue Results field.",
+            "If there are no high or medium priority issues, add 'Review notes: none' to Results and add no acceptance criteria.",
+            f"Issue file path: {issues_file}",
+            "",
+            "Issue section to review:",
+            "",
+            issue_text.rstrip("\n"),
+            "",
+            "When finished, report in this format only:",
+            "",
+            "Reviewed issue: <selected issue title>",
+            "Commit: <reviewed commit hash>",
+            "Findings: <high/medium findings added as review-note criteria, or none>",
+            "Review notes: <gist added to issue Results>",
+            "",
+            "First line must start with `Reviewed issue`. Do not output any other final-report format.",
             "",
         ]
     )
@@ -641,6 +719,7 @@ def run_iteration(
     issue_text: str,
 ) -> None:
     output_tmp = tmp_dir / "opencode.output"
+    review_output_tmp = tmp_dir / "opencode.review.output"
     issue_title = issue_text.splitlines()[0]
     print(style(issue_title, BOLD))
 
@@ -671,6 +750,35 @@ def run_iteration(
 
     log.line(f"Token usage: {result.usage.summary()}")
     log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
+
+    review_issue_text = extract_issue_by_title(config.issues_file, issue_title)
+    if review_issue_text is None:
+        die(f"completed issue section disappeared before review: {issue_title}")
+
+    review_prompt = build_review_prompt(config.issues_file, review_issue_text)
+    log.line(f"=== Review {iteration_number}/{config.iterations} ===")
+    print(style(f"tail -f {review_output_tmp}", MUTED), end="\n\n")
+
+    review_runner = OpenCodeRunner(config, log, review_output_tmp)
+    review_result = review_runner.run(review_prompt, ("Reviewed issue",))
+
+    if review_result.returncode != 0:
+        die(f"opencode review failed while handling: {issue_title}")
+    if review_result.report is None:
+        die(
+            f"opencode did not return a final report starting with 'Reviewed issue' for: {issue_title}"
+        )
+
+    review_final_report = format_report(
+        review_result.report,
+        review_result.usage,
+        review_result.elapsed_seconds,
+    )
+
+    print(review_final_report, end="\n\n\n")
+
+    log.line(f"Review token usage: {review_result.usage.summary()}")
+    log.line(f"Review elapsed: {review_result.elapsed_seconds:.2f}s")
 
 
 def parse_args(argv: list[str] | None = None) -> Config:

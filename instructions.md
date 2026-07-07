@@ -81,6 +81,8 @@ Results brief. State actual work done: implementation details, docs/config updat
 
 Mark completed acceptance criteria checked.
 
+If the only remaining unchecked acceptance criteria are marked `[Review note]`, the base task is already complete. Treat current iteration as review-comment fix work: fix those review notes, keep original completed task results, update Results with review-fix gist, mark fixed review-note criteria checked, run relevant gates, and commit fixes.
+
 If issue blocked other issues, update their `Blocked by` field.
 
 Update docs still needing completed implementation.
