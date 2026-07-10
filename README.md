@@ -34,7 +34,8 @@ library.
 ## Usage
 
 ```sh
-./jeeves.py ISSUES.md instructions.md ITERATIONS
+./jeeves.py --issues-file ISSUES.md instructions.md ITERATIONS
+./jeeves.py --issues-dir issues/ instructions.md ITERATIONS
 ```
 
 Example:
@@ -52,6 +53,13 @@ Arguments:
 Options:
 
 - `--model MODEL`: opencode model to use. Defaults to `openai/gpt-5.4`.
+- `--issues-file ISSUES.md`: read issues from one markdown file. This is the
+  same behavior as the positional `ISSUES.md` form.
+- `--issues-dir DIR`: read issues from multiple readable files in a directory,
+  in sorted filename order. Each selected issue is updated and reviewed in the
+  file it came from.
+- If both `--issues-file` and `--issues-dir` are provided, `--issues-file` takes
+  precedence.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
 
@@ -63,11 +71,12 @@ Example with options:
 
 ## Issue Format
 
-Jeeves looks for sections whose heading starts with `## Issue ` and contains a
-colon. It selects the first issue that has an unchecked acceptance criterion.
+Jeeves looks for issue headings that start with `# Issue ` or `## Issue ` and
+contain a colon. It selects the first issue that has an unchecked acceptance
+criterion.
 
 ```md
-## Issue 1: Add health check endpoint
+# Issue 1: Add health check endpoint
 
 - **Status**: Open
 - **Action plan**:
@@ -109,14 +118,15 @@ For every iteration, Jeeves:
 
 1. Reads the issues file and extracts the next actionable issue.
 2. Builds a prompt from the instruction file and issue section.
-3. Runs `opencode run --format json` in a pseudo-terminal.
-4. Streams live assistant text to the terminal.
-5. Writes raw opencode output to a temporary file.
-6. Requires a final implementation report beginning with `Implemented issue`.
-7. Re-reads the completed issue section.
-8. Runs a review prompt against the latest commit.
-9. Requires a final review report beginning with `Reviewed issue`.
-10. Records token usage and elapsed time in `jeeves.log`.
+3. Starts one `opencode web --port 0 --mdns --print-logs` server if work exists.
+4. Runs prompts with `opencode run --attach` against that server.
+5. Streams live assistant text to the terminal.
+6. Writes raw opencode output to a temporary file.
+7. Requires a final implementation report beginning with `Implemented issue`.
+8. Re-reads the completed issue section.
+9. Runs a review prompt against the latest commit on the same server.
+10. Requires a final review report beginning with `Reviewed issue`.
+11. Records token usage and elapsed time in `jeeves.log`.
 
 If opencode exits with a non-zero status or does not produce the expected final
 report prefix, Jeeves stops with an error.
@@ -129,11 +139,10 @@ Jeeves appends run details to:
 jeeves.log
 ```
 
-During each run it also prints commands like:
+During each run it also prints the local opencode web URL:
 
 ```sh
-tail -f /tmp/jeeves.xxxxx/opencode.output
-tail -f /tmp/jeeves.xxxxx/opencode.review.output
+OpenCode web: http://localhost:4096
 ```
 
 Use `--keep-temp` if you want those temporary output files to remain available

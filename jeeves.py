@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import pty
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,8 @@ from typing import TextIO
 BOLD = "\033[1m"
 MUTED = "\033[90m"
 RESET = "\033[0m"
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+LOCAL_URL_RE = re.compile(r"https?://localhost:\d+")
 
 
 def color_enabled() -> bool:
@@ -35,6 +38,10 @@ def style(text: str, *codes: str) -> str:
     if not codes or not color_enabled():
         return text
     return f"{''.join(codes)}{text}{RESET}"
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_ESCAPE_RE.sub("", text)
 
 
 def int_value(value: object) -> int:
@@ -67,12 +74,19 @@ def positive_int(value: str) -> int:
 
 @dataclass(frozen=True)
 class Config:
-    issues_file: Path
+    issues_file: Path | None
+    issues_dir: Path | None
     instruction_file: Path
     iterations: int
     model: str
     debug: bool
     keep_temp: bool
+
+
+@dataclass(frozen=True)
+class IssueSelection:
+    issue_file: Path
+    text: str
 
 
 class LogWriter:
@@ -463,11 +477,86 @@ class OpenCodeResult:
     elapsed_seconds: float
 
 
+class OpenCodeServer:
+    def __init__(self, tmp_dir: Path) -> None:
+        self._output_file = tmp_dir / "opencode.server.output"
+        self._ready = threading.Event()
+        self._process: subprocess.Popen[str] | None = None
+        self._reader_thread: threading.Thread | None = None
+        self.local_url: str | None = None
+
+    def start(self) -> str:
+        self._process = subprocess.Popen(
+            [
+                "opencode",
+                "web",
+                "--port",
+                "0",
+                "--mdns",
+                "--print-logs",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self._reader_thread = threading.Thread(target=self._read_output, daemon=True)
+        self._reader_thread.start()
+
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self._ready.wait(0.1) and self.local_url is not None:
+                return self.local_url
+            if self._process.poll() is not None:
+                break
+
+        self.stop()
+        die(f"opencode web did not report a localhost URL; see {self._output_file}")
+
+    def stop(self) -> None:
+        if self._process is not None and self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+
+        if self._reader_thread is not None:
+            self._reader_thread.join(timeout=2)
+
+    def _read_output(self) -> None:
+        assert self._process is not None
+        assert self._process.stdout is not None
+
+        with self._output_file.open("w", encoding="utf-8") as output:
+            for line in self._process.stdout:
+                output.write(line)
+                output.flush()
+
+                if self.local_url is None:
+                    match = LOCAL_URL_RE.search(strip_ansi(line))
+                    if match is not None:
+                        self.local_url = match.group(0)
+                        self._ready.set()
+
+        self._ready.set()
+
+
 class OpenCodeRunner:
-    def __init__(self, config: Config, log: LogWriter, output_file: Path) -> None:
+    def __init__(
+        self,
+        config: Config,
+        log: LogWriter,
+        output_file: Path,
+        server_url: str,
+    ) -> None:
         self._config = config
         self._log = log
         self._output_file = output_file
+        self._server_url = server_url
 
     def run(
         self,
@@ -492,6 +581,10 @@ class OpenCodeRunner:
                     [
                         "opencode",
                         "run",
+                        "--attach",
+                        self._server_url,
+                        "--dir",
+                        str(Path.cwd()),
                         "--model",
                         self._config.model,
                         "--format",
@@ -543,6 +636,7 @@ class OpenCodeRunner:
         print(f"debug: stdout_isatty={sys.stdout.isatty()}")
         print(f"debug: renderer_tty={live_renderer.is_tty}")
         print(f"debug: renderer_stream={live_renderer.stream_name}")
+        print(f"debug: opencode_server={self._server_url}")
         print(f"debug: log_file={self._log.path}")
         print(f"debug: temp_dir={self._output_file.parent}")
         print(f"debug: output_file={self._output_file}")
@@ -568,6 +662,9 @@ def extract_next_issue(issues_file: Path) -> str | None:
     }
     is_terminal = False
 
+    def is_issue_heading(line: str) -> bool:
+        return line.startswith(("# Issue ", "## Issue ")) and ":" in line
+
     def finish_section() -> str | None:
         if (
             in_issue
@@ -578,7 +675,7 @@ def extract_next_issue(issues_file: Path) -> str | None:
         return None
 
     for line in lines:
-        if line.startswith("## Issue ") and ":" in line:
+        if is_issue_heading(line):
             section = finish_section()
             if section:
                 return section
@@ -625,8 +722,11 @@ def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
     current: list[str] = []
     in_issue = False
 
+    def is_issue_heading(line: str) -> bool:
+        return line.startswith(("# Issue ", "## Issue ")) and ":" in line
+
     for line in lines:
-        if line.startswith("## Issue ") and ":" in line:
+        if is_issue_heading(line):
             if in_issue:
                 return "".join(current)
             in_issue = line.rstrip("\n") == issue_title
@@ -638,6 +738,36 @@ def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
 
     if in_issue:
         return "".join(current)
+    return None
+
+
+def issue_files(config: Config) -> list[Path]:
+    if config.issues_file is not None:
+        return [config.issues_file]
+
+    if config.issues_dir is None:
+        return []
+
+    return sorted(
+        path
+        for path in config.issues_dir.iterdir()
+        if path.is_file() and os.access(path, os.R_OK)
+    )
+
+
+def issue_source_description(config: Config) -> str:
+    if config.issues_file is not None:
+        return str(config.issues_file)
+    if config.issues_dir is not None:
+        return str(config.issues_dir)
+    return "no issue source"
+
+
+def find_next_issue(config: Config) -> IssueSelection | None:
+    for issues_file in issue_files(config):
+        issue_text = extract_next_issue(issues_file)
+        if issue_text is not None:
+            return IssueSelection(issue_file=issues_file, text=issue_text)
     return None
 
 
@@ -715,7 +845,9 @@ def run_iteration(
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
+    server_url: str,
     iteration_number: int,
+    issue_file: Path,
     issue_text: str,
 ) -> None:
     output_tmp = tmp_dir / "opencode.output"
@@ -723,14 +855,15 @@ def run_iteration(
     issue_title = issue_text.splitlines()[0]
     print(style(issue_title, BOLD))
 
-    prompt = build_prompt(config.instruction_file, config.issues_file, issue_text)
+    prompt = build_prompt(config.instruction_file, issue_file, issue_text)
 
     log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
     log.line(f"Issue: {issue_title}")
+    log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
-    print(style(f"tail -f {output_tmp}", MUTED), end="\n\n")
+    print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
 
-    runner = OpenCodeRunner(config, log, output_tmp)
+    runner = OpenCodeRunner(config, log, output_tmp, server_url)
     result = runner.run(prompt)
 
     if result.returncode != 0:
@@ -751,15 +884,15 @@ def run_iteration(
     log.line(f"Token usage: {result.usage.summary()}")
     log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
 
-    review_issue_text = extract_issue_by_title(config.issues_file, issue_title)
+    review_issue_text = extract_issue_by_title(issue_file, issue_title)
     if review_issue_text is None:
         die(f"completed issue section disappeared before review: {issue_title}")
 
-    review_prompt = build_review_prompt(config.issues_file, review_issue_text)
+    review_prompt = build_review_prompt(issue_file, review_issue_text)
     log.line(f"=== Review {iteration_number}/{config.iterations} ===")
-    print(style(f"tail -f {review_output_tmp}", MUTED), end="\n\n")
+    print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
 
-    review_runner = OpenCodeRunner(config, log, review_output_tmp)
+    review_runner = OpenCodeRunner(config, log, review_output_tmp, server_url)
     review_result = review_runner.run(review_prompt, ("Reviewed issue",))
 
     if review_result.returncode != 0:
@@ -784,20 +917,55 @@ def run_iteration(
 def parse_args(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
-        description="Run opencode against incomplete issues from an issues markdown file.",
+        usage=(
+            "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
+            "INSTRUCTION_FILE ITERATIONS\n"
+            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE ITERATIONS"
+        ),
+        description="Run opencode against incomplete issues from issue markdown files.",
     )
-    parser.add_argument("issues_file", type=Path)
-    parser.add_argument("instruction_file", type=Path)
-    parser.add_argument("iterations", type=positive_int)
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="positional arguments; see usage forms above",
+    )
+    parser.add_argument("--issues-file", type=Path, help="read issues from one file")
+    parser.add_argument(
+        "--issues-dir", type=Path, help="read issues from files in a directory"
+    )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     parser.add_argument("--model", default="openai/gpt-5.4")
     args = parser.parse_args(argv)
 
+    issues_file = args.issues_file
+    issues_dir = args.issues_dir
+
+    if issues_file is not None or issues_dir is not None:
+        if len(args.paths) != 2:
+            parser.error(
+                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or --issues-dir"
+            )
+        instruction_file = Path(args.paths[0])
+        iterations_arg = args.paths[1]
+    else:
+        if len(args.paths) != 3:
+            parser.error("expected ISSUES_FILE INSTRUCTION_FILE ITERATIONS")
+        issues_file = Path(args.paths[0])
+        instruction_file = Path(args.paths[1])
+        iterations_arg = args.paths[2]
+
+    try:
+        iterations = positive_int(iterations_arg)
+    except argparse.ArgumentTypeError as error:
+        parser.error(f"argument ITERATIONS: {error}")
+
     return Config(
-        issues_file=args.issues_file,
-        instruction_file=args.instruction_file,
-        iterations=args.iterations,
+        issues_file=issues_file,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=iterations,
         model=args.model,
         debug=args.debug,
         keep_temp=args.keep_temp,
@@ -816,8 +984,17 @@ def make_temp_dir(keep_temp: bool) -> Iterator[Path]:
 
 
 def validate_config(config: Config) -> None:
-    if not config.issues_file.is_file() or not os.access(config.issues_file, os.R_OK):
-        die(f"issues file is not readable: {config.issues_file}")
+    if config.issues_file is not None:
+        if not config.issues_file.is_file() or not os.access(
+            config.issues_file, os.R_OK
+        ):
+            die(f"issues file is not readable: {config.issues_file}")
+    elif config.issues_dir is not None:
+        if not config.issues_dir.is_dir() or not os.access(config.issues_dir, os.R_OK):
+            die(f"issues dir is not readable: {config.issues_dir}")
+    else:
+        die("issues file or issues dir is required")
+
     if not config.instruction_file.is_file() or not os.access(
         config.instruction_file, os.R_OK
     ):
@@ -834,19 +1011,40 @@ def main(argv: list[str] | None = None) -> int:
     completed = 0
 
     with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
-        while completed < config.iterations:
-            issue_text = extract_next_issue(config.issues_file)
-            if issue_text is None:
-                print(
-                    f"jeeves: no incomplete issues found in {config.issues_file}",
-                    file=sys.stderr,
+        server: OpenCodeServer | None = None
+        try:
+            while completed < config.iterations:
+                issue = find_next_issue(config)
+                if issue is None:
+                    print(
+                        f"jeeves: no incomplete issues found in {issue_source_description(config)}",
+                        file=sys.stderr,
+                    )
+                    break
+
+                if server is None:
+                    server = OpenCodeServer(tmp_dir)
+                    server_url = server.start()
+                    log.line(f"OpenCode web: {server_url}")
+                else:
+                    server_url = server.local_url
+                    if server_url is None:
+                        die("opencode web server URL is unavailable")
+
+                run_iteration(
+                    config,
+                    log,
+                    tmp_dir,
+                    server_url,
+                    completed + 1,
+                    issue.issue_file,
+                    issue.text,
                 )
-                break
-
-            run_iteration(config, log, tmp_dir, completed + 1, issue_text)
-            completed += 1
-
-        log.line(f"Completed iterations: {completed}")
+                completed += 1
+        finally:
+            if server is not None:
+                server.stop()
+            log.line(f"Completed iterations: {completed}")
     return 0
 
 
