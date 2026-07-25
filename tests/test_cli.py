@@ -101,10 +101,17 @@ def test_run_manifest_fsyncs_parent_directory_after_atomic_replace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
-    calls: list[tuple[str, int | str]] = []
+    events: list[tuple[str, int | str]] = []
+    path_type = type(tmp_path)
+    original_replace = path_type.replace
     real_open = os.open
     real_fsync = os.fsync
     real_close = os.close
+
+    def tracking_replace(path: Path, target: Path) -> Path:
+        if target == tmp_path / "run-manifest.json":
+            events.append(("replace", str(target)))
+        return original_replace(path, target)
 
     def tracking_open(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
@@ -113,29 +120,35 @@ def test_run_manifest_fsyncs_parent_directory_after_atomic_replace(
         fd = real_open(path, flags)
         path_string = os.fspath(path)
         if isinstance(path_string, str) and Path(path_string) == tmp_path:
-            calls.append(("open", fd))
+            events.append(("open", fd))
         return fd
 
     def tracking_fsync(fd: int) -> None:
-        calls.append(("fsync", fd))
+        events.append(("fsync", fd))
         real_fsync(fd)
 
     def tracking_close(fd: int) -> None:
-        calls.append(("close", fd))
+        events.append(("close", fd))
         real_close(fd)
 
+    monkeypatch.setattr(path_type, "replace", tracking_replace)
     monkeypatch.setattr(os, "open", tracking_open)
     monkeypatch.setattr(os, "fsync", tracking_fsync)
     monkeypatch.setattr(os, "close", tracking_close)
 
     manifest.record_completed_iterations(1)
 
-    directory_open_index = next(
-        index for index, call in enumerate(calls) if call[0] == "open"
+    replace_index = next(
+        index for index, event in enumerate(events) if event[0] == "replace"
     )
-    directory_fd = calls[directory_open_index][1]
-    assert ("fsync", directory_fd) in calls[directory_open_index + 1 :]
-    assert ("close", directory_fd) in calls[directory_open_index + 1 :]
+    directory_open_index = next(
+        index for index, event in enumerate(events) if event[0] == "open"
+    )
+    directory_fd = events[directory_open_index][1]
+
+    assert replace_index < directory_open_index
+    assert ("fsync", directory_fd) in events[directory_open_index + 1 :]
+    assert ("close", directory_fd) in events[directory_open_index + 1 :]
 
 
 def test_help_output() -> None:
