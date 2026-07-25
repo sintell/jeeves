@@ -6,16 +6,16 @@
 - **Related issues**: Uses the tests from Issue 2 as a safety net. Enables Issue 12 to orchestrate issues through a focused domain module.
 - **Problem**: Issue parsing, source selection, and file scanning are domain logic but currently sit beside terminal rendering, subprocess management, and CLI code.
 - **What to build**: Move issue-related data structures and functions into `jeeves_core/issues.py` with clear responsibilities.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Move issue selection data/functions from `jeeves.py` into a new pure `jeeves_core/issues.py` module, keep CLI behavior unchanged by reusing the same parsing rules and `Config` integration, update tests/imports to target the new module, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted `IssueSelection` and issue selection/parsing helpers into `jeeves_core/issues.py`, moved issue parser tests to import the new pure module directly, and kept `jeeves.py` behavior unchanged aside from importing the new domain helpers. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `IssueSelection` moves to `jeeves_core/issues.py`.
-  - [ ] `extract_next_issue`, `extract_issue_by_title`, `issue_files`, `issue_source_description`, and `find_next_issue` move to `jeeves_core/issues.py`.
-  - [ ] The module exposes pure parsing helpers that can be tested without running the CLI.
-  - [ ] `jeeves.py` imports issue functions from the new module.
-  - [ ] No issue selection behavior changes unless tests and `Results` explicitly document a deliberate bug fix.
-  - [ ] Issue parser tests from Issue 2 pass unchanged or with only import-path updates.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `IssueSelection` moves to `jeeves_core/issues.py`.
+  - [x] `extract_next_issue`, `extract_issue_by_title`, `issue_files`, `issue_source_description`, and `find_next_issue` move to `jeeves_core/issues.py`.
+  - [x] The module exposes pure parsing helpers that can be tested without running the CLI.
+  - [x] `jeeves.py` imports issue functions from the new module.
+  - [x] No issue selection behavior changes unless tests and `Results` explicitly document a deliberate bug fix.
+  - [x] Issue parser tests from Issue 2 pass unchanged or with only import-path updates.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change the issue Markdown schema. Do not add issue writing/updating automation in this issue.

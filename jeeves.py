@@ -22,6 +22,11 @@ from typing import TextIO
 
 from jeeves_core.config import Config
 from jeeves_core.errors import die
+from jeeves_core.issues import (
+    extract_issue_by_title,
+    find_next_issue,
+    issue_source_description,
+)
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
@@ -68,12 +73,6 @@ def positive_int(value: str) -> int:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return parsed
-
-
-@dataclass(frozen=True)
-class IssueSelection:
-    issue_file: Path
-    text: str
 
 
 class LogWriter:
@@ -630,134 +629,6 @@ class OpenCodeRunner:
         print(f"debug: temp_dir={self._output_file.parent}")
         print(f"debug: output_file={self._output_file}")
         print("debug: streaming events...")
-
-
-def extract_next_issue(issues_file: Path) -> str | None:
-    lines = issues_file.read_text(encoding="utf-8").splitlines(keepends=True)
-
-    current: list[str] = []
-    in_issue = False
-    in_acceptance = False
-    has_open_acceptance = False
-    has_open_review_acceptance = False
-    terminal_statuses = {
-        "closed",
-        "superseded",
-        "cancelled",
-        "rejected",
-        "won't do",
-        "wont do",
-        "done",
-    }
-    is_terminal = False
-
-    def is_issue_heading(line: str) -> bool:
-        return line.startswith(("# Issue ", "## Issue ")) and ":" in line
-
-    def finish_section() -> str | None:
-        if (
-            in_issue
-            and has_open_acceptance
-            and (not is_terminal or has_open_review_acceptance)
-        ):
-            return "".join(current)
-        return None
-
-    for line in lines:
-        if is_issue_heading(line):
-            section = finish_section()
-            if section:
-                return section
-
-            current = [line]
-            in_issue = True
-            in_acceptance = False
-            has_open_acceptance = False
-            has_open_review_acceptance = False
-            is_terminal = False
-            continue
-
-        if not in_issue:
-            continue
-
-        current.append(line)
-
-        if line.startswith("- **Acceptance criteria**:"):
-            in_acceptance = True
-            continue
-
-        if line.startswith("- **Status**:"):
-            status = line.split(":", 1)[1].strip().lower()
-            is_terminal = any(
-                status == terminal_status or status.startswith(f"{terminal_status} ")
-                for terminal_status in terminal_statuses
-            )
-
-        if line.startswith("- **") and not line.startswith(
-            "- **Acceptance criteria**:"
-        ):
-            in_acceptance = False
-
-        if in_acceptance and "- [ ]" in line:
-            has_open_acceptance = True
-            if "[Review note]" in line:
-                has_open_review_acceptance = True
-
-    return finish_section()
-
-
-def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
-    lines = issues_file.read_text(encoding="utf-8").splitlines(keepends=True)
-    current: list[str] = []
-    in_issue = False
-
-    def is_issue_heading(line: str) -> bool:
-        return line.startswith(("# Issue ", "## Issue ")) and ":" in line
-
-    for line in lines:
-        if is_issue_heading(line):
-            if in_issue:
-                return "".join(current)
-            in_issue = line.rstrip("\n") == issue_title
-            current = [line] if in_issue else []
-            continue
-
-        if in_issue:
-            current.append(line)
-
-    if in_issue:
-        return "".join(current)
-    return None
-
-
-def issue_files(config: Config) -> list[Path]:
-    if config.issues_file is not None:
-        return [config.issues_file]
-
-    if config.issues_dir is None:
-        return []
-
-    return sorted(
-        path
-        for path in config.issues_dir.iterdir()
-        if path.is_file() and os.access(path, os.R_OK)
-    )
-
-
-def issue_source_description(config: Config) -> str:
-    if config.issues_file is not None:
-        return str(config.issues_file)
-    if config.issues_dir is not None:
-        return str(config.issues_dir)
-    return "no issue source"
-
-
-def find_next_issue(config: Config) -> IssueSelection | None:
-    for issues_file in issue_files(config):
-        issue_text = extract_next_issue(issues_file)
-        if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
-    return None
 
 
 def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> str:

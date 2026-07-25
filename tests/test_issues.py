@@ -1,23 +1,11 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-JEEVES_SPEC = importlib.util.spec_from_file_location("jeeves", ROOT / "jeeves.py")
-assert JEEVES_SPEC is not None
-assert JEEVES_SPEC.loader is not None
-jeeves = importlib.util.module_from_spec(JEEVES_SPEC)
-sys.modules.setdefault("jeeves", jeeves)
-JEEVES_SPEC.loader.exec_module(jeeves)
-
-extract_issue_by_title = jeeves.extract_issue_by_title
-extract_next_issue = jeeves.extract_next_issue
+from jeeves_core.issues import extract_issue_by_title, extract_next_issue
 
 
 def write_issues(tmp_path: Path, content: str) -> Path:
