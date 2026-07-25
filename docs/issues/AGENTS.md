@@ -13,7 +13,8 @@ This folder is the issue tracker. Keep one issue per Markdown file.
 
 - Required heading format: `# Issue N: Title`.
 - Keep `Source PRD: ../requirements.md` near the top when the issue derives from the PRD.
-- Preserve these fields when applicable: `Type`, `Status`, `Blocked by`, `PRD coverage`, `Problem`, `What to build`, `Action plan`, `Results`, `New metrics`, `Acceptance criteria`, `Configuration`, `Non-goals`.
+- Preserve these fields when applicable: `Type`, `Status`, `Priority`, `Blocked by`, `PRD coverage`, `Problem`, `What to build`, `Action plan`, `Results`, `New metrics`, `Acceptance criteria`, `Configuration`, `Non-goals`.
+- Use `Priority: Next` sparingly when an issue must run before earlier lexicographic issue files.
 - `Results` describes completed implementation history. Do not use it for planned work.
 - Unchecked acceptance criteria are allowed for open, superseded, or rejected issues.
 - Historical text should stay understandable. If later work supersedes it, label that clearly instead of rewriting history.

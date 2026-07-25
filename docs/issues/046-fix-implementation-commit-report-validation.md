@@ -2,6 +2,7 @@
 
 - **Type**: Harness validation
 - **Status**: Open
+- **Priority**: Next
 - **Related issues**: Issue 14 introduced structured final report validation. Issue 28 covers broader git postcondition validation and should stay compatible with this fix.
 - **Problem**: Jeeves validates the implementation final report against the git branch and commit captured before the implementation backend runs. When the implementation stage correctly creates a new commit, Jeeves can stop with `validation_failed` because the reported commit is the new implementation commit while the expected commit is the stale pre-run `HEAD`. The current exact string comparison also rejects valid short SHAs when the expected commit is a full SHA.
 - **What to build**: Validate implementation final reports against the post-backend git context, while keeping review final reports tied to the commit selected for review. Normalize or resolve reported commit hashes so an unambiguous short SHA for `HEAD` is accepted, and store canonical commit data where the manifest needs stable resume validation.

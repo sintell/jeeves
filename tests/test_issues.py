@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issues import (
     extract_issue_by_title,
     extract_next_issue,
+    find_next_issue,
     parse_issue_sections,
 )
 
@@ -16,6 +18,11 @@ def write_issues(tmp_path: Path, content: str) -> Path:
     issues_file = tmp_path / "issues.md"
     issues_file.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
     return issues_file
+
+
+def write_issue_file(path: Path, content: str) -> Path:
+    path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
+    return path
 
 
 def test_extract_next_issue_selects_first_issue_with_open_acceptance(
@@ -91,6 +98,7 @@ def test_parse_issue_sections_returns_ordered_sections_with_exact_text(
         "\n"
     )
     assert sections[0].status == "Open"
+    assert sections[0].priority is None
     assert sections[0].acceptance_lines == (
         "  - [x] Done task\n",
         "  - [ ] First task\n",
@@ -181,6 +189,66 @@ def test_extract_next_issue_selects_terminal_issue_with_open_review_note(
 
     assert issue_text is not None
     assert issue_text.startswith("# Issue 1: Terminal review fix\n")
+
+
+def test_find_next_issue_selects_priority_next_before_earlier_file(
+    tmp_path: Path,
+) -> None:
+    write_issue_file(
+        tmp_path / "029-normal.md",
+        """
+        # Issue 29: Normal next issue
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Normal task
+        """,
+    )
+    priority_issue = write_issue_file(
+        tmp_path / "046-priority.md",
+        """
+        # Issue 46: Priority issue
+
+        - **Status**: Open
+        - **Priority**: Next
+        - **Acceptance criteria**:
+          - [ ] Priority task
+        """,
+    )
+
+    selection = find_next_issue(IssueSourceConfig(None, tmp_path))
+
+    assert selection is not None
+    assert selection.issue_file == priority_issue
+    assert selection.text.startswith("# Issue 46: Priority issue\n")
+
+
+def test_find_next_issue_selects_priority_next_before_earlier_section(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Normal next issue
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Normal task
+
+        # Issue 2: Priority issue
+
+        - **Status**: Open
+        - **Priority**: Next
+        - **Acceptance criteria**:
+          - [ ] Priority task
+        """,
+    )
+
+    selection = find_next_issue(IssueSourceConfig(issues_file, None))
+
+    assert selection is not None
+    assert selection.issue_file == issues_file
+    assert selection.text.startswith("# Issue 2: Priority issue\n")
 
 
 def test_parse_issue_sections_marks_terminal_review_note_as_open(

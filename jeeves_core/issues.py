@@ -15,6 +15,8 @@ TERMINAL_ISSUE_STATUSES = {
     "done",
 }
 
+NEXT_ISSUE_PRIORITY = "next"
+
 
 @dataclass(frozen=True)
 class IssueSelection:
@@ -27,6 +29,7 @@ class IssueSection:
     title: str
     body: str
     status: str | None
+    priority: str | None
     acceptance_lines: tuple[str, ...]
     has_open_acceptance: bool
     has_open_review_acceptance: bool
@@ -61,6 +64,7 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
 
     def build_section(title: str, body_lines: list[str]) -> IssueSection:
         status: str | None = None
+        priority: str | None = None
         in_acceptance = False
         acceptance_lines: list[str] = []
         has_open_acceptance = False
@@ -69,6 +73,8 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
         for line in body_lines:
             if line.startswith("- **Status**:"):
                 status = line.split(":", 1)[1].strip()
+            if line.startswith("- **Priority**:"):
+                priority = line.split(":", 1)[1].strip()
 
             if line.startswith("- **Acceptance criteria**:"):
                 in_acceptance = True
@@ -94,6 +100,7 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
             title=title,
             body="".join(body_lines),
             status=status,
+            priority=priority,
             acceptance_lines=tuple(acceptance_lines),
             has_open_acceptance=has_open_acceptance,
             has_open_review_acceptance=has_open_review_acceptance,
@@ -116,16 +123,24 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
     return sections
 
 
-def extract_next_issue(issues_file: Path) -> str | None:
+def is_actionable_issue_section(section: IssueSection) -> bool:
+    is_terminal = section.status is not None and is_terminal_issue_status(
+        section.status
+    )
+    return section.has_open_acceptance and (
+        not is_terminal or section.has_open_review_acceptance
+    )
+
+
+def issue_priority_matches(section: IssueSection, priority: str) -> bool:
+    return section.priority is not None and section.priority.strip().lower() == priority
+
+
+def extract_next_issue(issues_file: Path, *, priority: str | None = None) -> str | None:
     for section in parse_issue_sections(issues_file):
-        is_terminal = (
-            section.status is not None
-            and is_terminal_issue_status(section.status)
-        )
-        if (
-            section.has_open_acceptance
-            and (not is_terminal or section.has_open_review_acceptance)
-        ):
+        if priority is not None and not issue_priority_matches(section, priority):
+            continue
+        if is_actionable_issue_section(section):
             return section.text
     return None
 
@@ -146,7 +161,12 @@ def issue_source_description(config: IssueSourceConfig) -> str:
 
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
-    for issues_file in issue_files(config):
+    files = issue_files(config)
+    for issues_file in files:
+        issue_text = extract_next_issue(issues_file, priority=NEXT_ISSUE_PRIORITY)
+        if issue_text is not None:
+            return IssueSelection(issue_file=issues_file, text=issue_text)
+    for issues_file in files:
         issue_text = extract_next_issue(issues_file)
         if issue_text is not None:
             return IssueSelection(issue_file=issues_file, text=issue_text)
