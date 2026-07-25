@@ -1305,6 +1305,7 @@ def run_iteration(
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
     )
+    iteration_completed = False
     with pushd(worktree_execution.execution_cwd):
         try:
             run_selected_iteration(
@@ -1328,8 +1329,10 @@ def run_iteration(
                 start_stage_index=0,
                 state_before_resume=None,
             )
+            iteration_completed = True
         finally:
-            cleanup_worktree_execution(worktree_execution)
+            if iteration_completed:
+                cleanup_worktree_execution(worktree_execution)
 
 
 def run_selected_iteration(
