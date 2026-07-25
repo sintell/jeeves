@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 FIELD_LINE_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z -]+): (?P<value>.*)$")
+ISSUE_TITLE_PREFIX_RE = re.compile(r"^(?:#+\s*)?Issue\s+\d+:\s*(?P<title>.+)$")
 CommitResolver = Callable[[str], str | None]
 
 
@@ -209,6 +210,29 @@ def _validate_field(stage: str, field: str, actual: str, expected: str) -> None:
         )
 
 
+def _normalized_issue_title(value: str) -> str:
+    title = value.strip()
+    match = ISSUE_TITLE_PREFIX_RE.match(title)
+    if match is not None:
+        return match.group("title").strip()
+    return title
+
+
+def _validate_issue_title_field(
+    stage: str,
+    field: str,
+    actual: str,
+    expected: str,
+) -> None:
+    if _normalized_issue_title(actual) != _normalized_issue_title(expected):
+        raise ReportValidationError(
+            stage=stage,
+            field=field,
+            expected=expected,
+            actual=actual,
+        )
+
+
 def _validate_commit_field(
     stage: str,
     actual: str,
@@ -248,7 +272,7 @@ def validate_implementation_report(
     commit: str,
     resolve_commit: CommitResolver | None = None,
 ) -> None:
-    _validate_field(
+    _validate_issue_title_field(
         "implementation",
         "Implemented issue",
         report.issue_title,
@@ -266,7 +290,12 @@ def validate_review_report(
     commit: str,
     resolve_commit: CommitResolver | None = None,
 ) -> None:
-    _validate_field("review", "Reviewed issue", report.issue_title, issue_title)
+    _validate_issue_title_field(
+        "review",
+        "Reviewed issue",
+        report.issue_title,
+        issue_title,
+    )
     _validate_commit_field("review", report.reviewed_commit, commit, resolve_commit)
 
 

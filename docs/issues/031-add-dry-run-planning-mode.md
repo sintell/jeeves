@@ -7,7 +7,7 @@
 - **Problem**: Users cannot preview what Jeeves will do without starting OpenCode. This makes it harder to verify issue selection, prompts, stage sequence, artifact paths, and backend command intent.
 - **What to build**: Add a `--dry-run` mode that plans a run but performs no agent execution or issue/code changes.
 - **Action plan**: Add a CLI `--dry-run` flag and runtime config bit, build a no-side-effect planning path that reuses normal preflight validation and issue selection without creating manifests/logs/locks or starting OpenCode, print selected issue, stage order, artifact destinations, and backend command summary, then cover the no-backend/no-file-modification behavior in tests and document usage in `README.md`. Quality gates: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
-- **Results**: Added `--dry-run` and `--dry-run-artifact-dir` planning output to the CLI, reusing normal preflight validation and issue selection while skipping backend startup, logs, manifests, locks, and file changes. Dry run now prints the first selected issue, stage order, optional prompt/raw artifact destinations, and backend command summaries. Added CLI coverage for no-backend/no-file-modification behavior and documented dry-run usage in `README.md`. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `--dry-run` and `--dry-run-artifact-dir` planning output to the CLI, reusing normal preflight validation and issue selection while skipping backend startup, logs, manifests, locks, and file changes. Dry run now prints the first selected issue, stage order, optional prompt/raw artifact destinations, and backend command summaries. Added CLI coverage for no-backend/no-file-modification behavior and documented dry-run usage in `README.md`. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: dry run currently ignores actionable issue locks when choosing the planned issue, and `--resume --dry-run` plans a fresh issue instead of the manifest's recorded resume target.
 - **Acceptance criteria**:
   - [x] CLI accepts `--dry-run`.
   - [x] Dry run selects and prints the issue file and issue title that would run first.
@@ -21,4 +21,6 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [ ] [Review note] Make dry-run reuse the same lock-aware issue selection path as real runs so the planned issue matches what execution would actually pick or block on.
+  - [ ] [Review note] Make `--resume --dry-run` plan the recorded resume issue and starting stage from the manifest, or reject that flag combination explicitly instead of silently planning a different fresh run.
 - **Non-goals**: Do not ask the LLM to produce an action plan. Do not simulate git commits or quality gate results.

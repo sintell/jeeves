@@ -181,6 +181,22 @@ def test_validate_implementation_report_accepts_matching_context() -> None:
     )
 
 
+def test_validate_implementation_report_accepts_issue_number_prefix() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Issue 31: Add dry-run planning mode",
+            branch="feature/report-parser",
+            commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Add dry-run planning mode",
+        branch="feature/report-parser",
+        commit="abc123",
+    )
+
+
 def test_validate_implementation_report_accepts_unambiguous_short_commit() -> None:
     validate_implementation_report(
         ImplementationReport(
@@ -287,6 +303,19 @@ def test_validate_review_report_accepts_matching_context() -> None:
             review_notes="none",
         ),
         issue_title="Example",
+        commit="abc123",
+    )
+
+
+def test_validate_review_report_accepts_issue_number_prefix() -> None:
+    validate_review_report(
+        ReviewReport(
+            issue_title="Issue 31: Add dry-run planning mode",
+            reviewed_commit="abc123",
+            findings="none",
+            review_notes="none",
+        ),
+        issue_title="Add dry-run planning mode",
         commit="abc123",
     )
 
