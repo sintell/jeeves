@@ -1,4 +1,20 @@
 from .config import Config
 from .errors import die
+from .prompts import (
+    IMPLEMENTATION_REPORT_PREFIXES,
+    REVIEW_REPORT_PREFIXES,
+    build_prompt,
+    build_review_prompt,
+)
+from .reports import UsageTotals, format_report
 
-__all__ = ["Config", "die"]
+__all__ = [
+    "Config",
+    "IMPLEMENTATION_REPORT_PREFIXES",
+    "REVIEW_REPORT_PREFIXES",
+    "UsageTotals",
+    "build_prompt",
+    "build_review_prompt",
+    "die",
+    "format_report",
+]

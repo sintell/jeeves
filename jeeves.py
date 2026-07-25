@@ -27,6 +27,13 @@ from jeeves_core.issues import (
     find_next_issue,
     issue_source_description,
 )
+from jeeves_core.prompts import (
+    IMPLEMENTATION_REPORT_PREFIXES,
+    REVIEW_REPORT_PREFIXES,
+    build_prompt,
+    build_review_prompt,
+)
+from jeeves_core.reports import UsageTotals, format_report
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
@@ -50,18 +57,6 @@ def style(text: str, *codes: str) -> str:
 
 def strip_ansi(text: str) -> str:
     return ANSI_ESCAPE_RE.sub("", text)
-
-
-def int_value(value: object) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        return int(value)
-    return 0
 
 
 def positive_int(value: str) -> int:
@@ -223,39 +218,6 @@ class LiveMessageRenderer:
         if self._stream is sys.stdout:
             return "stdout"
         return self._stream.name
-
-
-@dataclass
-class UsageTotals:
-    input_tokens: int = 0
-    output_tokens: int = 0
-    reasoning_tokens: int = 0
-    total_tokens: int = 0
-    cache_write_tokens: int = 0
-    cache_read_tokens: int = 0
-
-    def add_event(self, tokens: dict[str, object]) -> None:
-        cache = tokens.get("cache")
-        cache_dict = cache if isinstance(cache, dict) else {}
-        self.input_tokens += int_value(tokens.get("input"))
-        self.output_tokens += int_value(tokens.get("output"))
-        self.reasoning_tokens += int_value(tokens.get("reasoning"))
-        self.total_tokens += int_value(tokens.get("total"))
-        self.cache_write_tokens += int_value(cache_dict.get("write"))
-        self.cache_read_tokens += int_value(cache_dict.get("read"))
-
-    def summary(self) -> str:
-        return (
-            "total={total} input={input} output={output} reasoning={reasoning} "
-            "cache_write={cache_write} cache_read={cache_read}"
-        ).format(
-            total=self.total_tokens,
-            input=self.input_tokens,
-            output=self.output_tokens,
-            reasoning=self.reasoning_tokens,
-            cache_write=self.cache_write_tokens,
-            cache_read=self.cache_read_tokens,
-        )
 
 
 def is_thinking_text_part(part: dict[str, object]) -> bool:
@@ -549,7 +511,7 @@ class OpenCodeRunner:
     def run(
         self,
         prompt: str,
-        report_prefixes: tuple[str, ...] = ("Implemented issue",),
+        report_prefixes: tuple[str, ...] = IMPLEMENTATION_REPORT_PREFIXES,
     ) -> OpenCodeResult:
         usage = UsageTotals()
         stream_report: dict[str, str | None] = {"report": None}
@@ -631,106 +593,6 @@ class OpenCodeRunner:
         print("debug: streaming events...")
 
 
-def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> str:
-    instructions = instruction_file.read_text(encoding="utf-8")
-    return "\n".join(
-        [
-            "You are running one iteration of the jeeves task loop.",
-            "Handle exactly one issue/task from the issue section below.",
-            (
-                "Use the provided task-handling instructions as the controlling "
-                "instructions."
-            ),
-            (
-                "First check uncommitted changes on current branch; if they match "
-                "current issue action plan, continue development from them."
-            ),
-            (
-                "If the task is completed, update the issue file with Results and "
-                "completed acceptance criteria as appropriate."
-            ),
-            f"Issue file path: {issues_file}",
-            "",
-            "Task-handling instructions:",
-            "",
-            instructions.rstrip("\n"),
-            "",
-            "Issue section to handle:",
-            "",
-            issue_text.rstrip("\n"),
-            "",
-        ]
-    )
-
-
-def build_review_prompt(issues_file: Path, issue_text: str) -> str:
-    return "\n".join(
-        [
-            "/caveman-review",
-            "You are running the review stage of one jeeves task loop iteration.",
-            "Review only the latest commit on the current branch (HEAD).",
-            (
-                "Do not edit code. Do not commit. Only update the provided issue "
-                "section in the issue file when needed."
-            ),
-            (
-                "Use git and repository context to inspect the latest commit diff "
-                "and relevant surrounding code."
-            ),
-            (
-                "Report high and medium priority issues as unchecked acceptance "
-                "criteria in the same issue section."
-            ),
-            (
-                "Each added acceptance criterion must be marked as a review note "
-                "and be directly actionable, using this format:"
-            ),
-            "- [ ] [Review note] <fix needed>",
-            (
-                "Do not add low priority issues, nits, style-only comments, or "
-                "praise as acceptance criteria."
-            ),
-            "Add a short gist from review comments to the issue Results field.",
-            (
-                "If there are no high or medium priority issues, add 'Review notes: "
-                "none' to Results and add no acceptance criteria."
-            ),
-            f"Issue file path: {issues_file}",
-            "",
-            "Issue section to review:",
-            "",
-            issue_text.rstrip("\n"),
-            "",
-            "When finished, report in this format only:",
-            "",
-            "Reviewed issue: <selected issue title>",
-            "Commit: <reviewed commit hash>",
-            "Findings: <high/medium findings added as review-note criteria, or none>",
-            "Review notes: <gist added to issue Results>",
-            "",
-            (
-                "First line must start with `Reviewed issue`. Do not output any "
-                "other final-report format."
-            ),
-            "",
-        ]
-    )
-
-
-def format_report(
-    report: str,
-    usage_totals: UsageTotals,
-    elapsed_seconds: float,
-) -> str:
-    return "\n".join(
-        [
-            report,
-            style(f"Token spend: {usage_totals.summary()}", MUTED),
-            style(f"Elapsed: {elapsed_seconds:.2f}s", MUTED),
-        ]
-    )
-
-
 def run_iteration(
     config: Config,
     log: LogWriter,
@@ -761,7 +623,7 @@ def run_iteration(
     if result.report is None:
         die(
             "opencode did not return a final report starting with "
-            f"'Implemented issue' for: {issue_title}"
+            f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_title}"
         )
     implemented_report = result.report
 
@@ -769,6 +631,7 @@ def run_iteration(
         implemented_report,
         result.usage,
         result.elapsed_seconds,
+        line_formatter=lambda line: style(line, MUTED),
     )
 
     print(final_report, end="\n\n\n")
@@ -785,14 +648,14 @@ def run_iteration(
     print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
 
     review_runner = OpenCodeRunner(config, log, review_output_tmp, server_url)
-    review_result = review_runner.run(review_prompt, ("Reviewed issue",))
+    review_result = review_runner.run(review_prompt, REVIEW_REPORT_PREFIXES)
 
     if review_result.returncode != 0:
         die(f"opencode review failed while handling: {issue_title}")
     if review_result.report is None:
         die(
             "opencode did not return a final report starting with "
-            f"'Reviewed issue' for: {issue_title}"
+            f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_title}"
         )
     reviewed_report = review_result.report
 
@@ -800,6 +663,7 @@ def run_iteration(
         reviewed_report,
         review_result.usage,
         review_result.elapsed_seconds,
+        line_formatter=lambda line: style(line, MUTED),
     )
 
     print(review_final_report, end="\n\n\n")

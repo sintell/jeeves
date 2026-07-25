@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from jeeves_core.reports import UsageTotals
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 JEEVES_SPEC = importlib.util.spec_from_file_location("jeeves", ROOT / "jeeves.py")
@@ -16,7 +18,6 @@ sys.modules.setdefault("jeeves", jeeves)
 JEEVES_SPEC.loader.exec_module(jeeves)
 
 OpenCodeEvent = jeeves.OpenCodeEvent
-UsageTotals = jeeves.UsageTotals
 describe_opencode_output_line = jeeves.describe_opencode_output_line
 event_live_message = jeeves.event_live_message
 event_report = jeeves.event_report
