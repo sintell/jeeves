@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 JEEVES_SPEC = importlib.util.spec_from_file_location("jeeves", ROOT / "jeeves.py")
 assert JEEVES_SPEC is not None
 assert JEEVES_SPEC.loader is not None

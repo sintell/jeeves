@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Autonomous development loop CLI for markdown issue backlogs"
 authors = ["Jeeves contributors"]
 readme = "README.md"
-package-mode = false
+packages = [{ include = "jeeves_core" }]
 
 [tool.poetry.dependencies]
 python = ">=3.10,<4.0"
@@ -25,7 +25,7 @@ select = ["E", "F", "I"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["jeeves.py", "tests"]
+files = ["jeeves.py", "jeeves_core", "tests"]
 check_untyped_defs = true
 warn_unused_configs = true
 show_error_codes = true

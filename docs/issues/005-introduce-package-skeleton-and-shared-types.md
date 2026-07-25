@@ -1,21 +1,21 @@
 # Issue 5: Introduce package skeleton and shared types
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 1, Issue 4
 - **Related issues**: Prepares Issue 6 through Issue 12 by creating a stable package namespace. Issue 12 will finish the CLI shim once the main loop has been extracted.
 - **Problem**: All code lives in `jeeves.py`, so later extractions need a package namespace and shared types before individual responsibilities can move cleanly.
 - **What to build**: Create the `jeeves_core` package and move only the lowest-risk shared configuration and error primitives into it.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add `jeeves_core` package with `config.py` and `errors.py`, move `Config` and `die` into those modules, rewire `jeeves.py` imports without changing CLI behavior, enable Poetry package mode with explicit `jeeves_core` packaging, then run `pytest`, `python jeeves.py --help`, `ruff check .`, and `mypy`.
+- **Results**: Added `jeeves_core` package with shared `Config` and `die` primitives, rewired `jeeves.py` to import them without CLI behavior changes, enabled Poetry package mode with explicit `jeeves_core` packaging, and updated test loaders to import package modules. Passed `poetry run pytest`, `poetry run python jeeves.py --help`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `jeeves_core/__init__.py` exists.
-  - [ ] Shared configuration dataclasses move to `jeeves_core/config.py` without behavior changes.
-  - [ ] Exit/error helpers move to `jeeves_core/errors.py` with `die` typed as non-returning.
-  - [ ] `jeeves.py` imports the moved symbols and keeps the same CLI behavior.
-  - [ ] Poetry configuration includes the `jeeves_core` package when package mode is enabled, or records why package mode remains deferred.
-  - [ ] Existing tests from Issue 2 through Issue 4 still pass.
-  - [ ] `poetry run python jeeves.py --help` succeeds.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `jeeves_core/__init__.py` exists.
+  - [x] Shared configuration dataclasses move to `jeeves_core/config.py` without behavior changes.
+  - [x] Exit/error helpers move to `jeeves_core/errors.py` with `die` typed as non-returning.
+  - [x] `jeeves.py` imports the moved symbols and keeps the same CLI behavior.
+  - [x] Poetry configuration includes the `jeeves_core` package when package mode is enabled, or records why package mode remains deferred.
+  - [x] Existing tests from Issue 2 through Issue 4 still pass.
+  - [x] `poetry run python jeeves.py --help` succeeds.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not move issue parsing, prompt building, OpenCode integration, or the main loop in this issue.

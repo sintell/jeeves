@@ -18,7 +18,10 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn, TextIO
+from typing import TextIO
+
+from jeeves_core.config import Config
+from jeeves_core.errors import die
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
@@ -56,11 +59,6 @@ def int_value(value: object) -> int:
     return 0
 
 
-def die(message: str) -> NoReturn:
-    print(f"jeeves: {message}", file=sys.stderr)
-    raise SystemExit(1)
-
-
 def positive_int(value: str) -> int:
     try:
         parsed = int(value)
@@ -70,17 +68,6 @@ def positive_int(value: str) -> int:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return parsed
-
-
-@dataclass(frozen=True)
-class Config:
-    issues_file: Path | None
-    issues_dir: Path | None
-    instruction_file: Path
-    iterations: int
-    model: str
-    debug: bool
-    keep_temp: bool
 
 
 @dataclass(frozen=True)
