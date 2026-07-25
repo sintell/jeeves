@@ -71,6 +71,7 @@ def make_config(
     resume_manifest: Path | None = None,
     budgets: BudgetConfig | None = None,
     quality_gates: tuple[str, ...] = (),
+    redaction_patterns: tuple[str, ...] = (),
 ) -> Config:
     return Config(
         issue_source=IssueSourceConfig(
@@ -87,6 +88,7 @@ def make_config(
             resume_manifest=resume_manifest,
             budgets=budgets or BudgetConfig(),
             quality_gates=quality_gates,
+            redaction_patterns=redaction_patterns,
         ),
         opencode=OpenCodeConfig(model=model),
     )
@@ -394,6 +396,26 @@ def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
     )
 
 
+def test_parse_args_supports_redaction_patterns() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--redaction-pattern",
+            "TOPSECRET-[0-9]+",
+            "--redaction-pattern",
+            "internal-[a-z]+",
+            "instructions.md",
+            "1",
+        ]
+    )
+
+    assert config.runtime.redaction_patterns == (
+        "TOPSECRET-[0-9]+",
+        "internal-[a-z]+",
+    )
+
+
 def test_parse_args_supports_resume_manifest_form(tmp_path: Path) -> None:
     issue_file = tmp_path / "docs" / "issues.md"
     instruction_file = tmp_path / "instructions.md"
@@ -495,6 +517,35 @@ def test_validate_config_rejects_non_finite_budget_floats(
         "token price per million must be a finite positive number"
         in capsys.readouterr().err
     )
+
+
+def test_validate_config_rejects_invalid_redaction_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        redaction_patterns=("(",),
+    )
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert "invalid redaction pattern:" in capsys.readouterr().err
 
 
 def test_parse_args_rejects_both_issue_source_flags(
@@ -3900,7 +3951,10 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
     monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+        "jeeves_core.cli.LogWriter",
+        lambda _path, redactor=None: LogWriter(
+            tmp_path / "jeeves.log", redactor=redactor
+        ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(
@@ -4361,7 +4415,10 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
     monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+        "jeeves_core.cli.LogWriter",
+        lambda _path, redactor=None: LogWriter(
+            tmp_path / "jeeves.log", redactor=redactor
+        ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
@@ -4422,7 +4479,10 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
     monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+        "jeeves_core.cli.LogWriter",
+        lambda _path, redactor=None: LogWriter(
+            tmp_path / "jeeves.log", redactor=redactor
+        ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(

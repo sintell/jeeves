@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jeeves_core.redaction import Redactor, build_redactor
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
 
 if TYPE_CHECKING:
@@ -44,6 +45,7 @@ class RunManifest:
     ) -> None:
         self._artifact_dir = artifact_dir.resolve()
         self.path = artifact_dir / "run-manifest.json"
+        self._redactor = build_redactor()
         self._data: dict[str, object] = {
             "run_id": uuid.uuid4().hex,
             "started_at": _utc_now(),
@@ -73,12 +75,16 @@ class RunManifest:
         manifest = cls.__new__(cls)
         manifest.path = path.resolve()
         manifest._artifact_dir = manifest.path.parent.resolve()
+        manifest._redactor = build_redactor()
         manifest._data = json.loads(manifest.path.read_text(encoding="utf-8"))
         return manifest
 
+    def set_redactor(self, redactor: Redactor) -> None:
+        self._redactor = redactor
+
     def _write(self) -> None:
         tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
-        payload = json.dumps(self._data, indent=2) + "\n"
+        payload = json.dumps(self._redactor.redact_object(self._data), indent=2) + "\n"
         try:
             with tmp_path.open("w", encoding="utf-8") as handle:
                 handle.write(payload)

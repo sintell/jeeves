@@ -6,18 +6,18 @@
 - **Related issues**: Builds on artifact management from Issue 13 and manifest indexing from Issue 23. Applies to normalized event timelines in Issue 33.
 - **Problem**: Agent output, tool output, prompts, and logs can accidentally contain credentials or tokens. Jeeves currently writes raw and normalized data without an explicit redaction policy.
 - **What to build**: Add a conservative redaction layer for normalized logs and metadata while clearly documenting raw artifact behavior.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add shared redaction helper with conservative built-in patterns plus optional custom regex config, apply it to normalized `jeeves.log` writes and redaction-sensitive `run-manifest.json` text fields while keeping raw stage output artifacts unchanged by design, update README with raw-vs-redacted behavior, and verify with focused tests plus `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added shared redaction for normalized `jeeves.log` and `run-manifest.json` text using built-in secret patterns plus optional `--redaction-pattern` regexes, left raw stage/prompt/stdout-stderr artifacts raw by design and documented that policy in `README.md`, and added coverage for secret redaction, commit-hash/issue-number false-positive avoidance, multiline private keys, custom patterns, and manifest/log writes. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Redaction rules cover common secret patterns such as API keys, bearer tokens, private keys, password assignments, and credential-like environment variables.
-  - [ ] Normalized logs apply redaction before writing sensitive-looking values.
-  - [ ] Manifest fields that may contain command output or report text apply redaction where appropriate.
-  - [ ] Raw artifact policy is explicit: either raw outputs remain raw by design or a separate redacted copy is written, with README documentation.
-  - [ ] Redaction avoids obvious false positives for normal git commit hashes and issue numbers.
-  - [ ] Users can add custom redaction patterns through configuration or a documented extension point if practical.
-  - [ ] Tests cover redacted secrets, non-redacted commit hashes, multi-line private keys, and manifest/log redaction.
-  - [ ] README documents what is and is not redacted.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Redaction rules cover common secret patterns such as API keys, bearer tokens, private keys, password assignments, and credential-like environment variables.
+  - [x] Normalized logs apply redaction before writing sensitive-looking values.
+  - [x] Manifest fields that may contain command output or report text apply redaction where appropriate.
+  - [x] Raw artifact policy is explicit: either raw outputs remain raw by design or a separate redacted copy is written, with README documentation.
+  - [x] Redaction avoids obvious false positives for normal git commit hashes and issue numbers.
+  - [x] Users can add custom redaction patterns through configuration or a documented extension point if practical.
+  - [x] Tests cover redacted secrets, non-redacted commit hashes, multi-line private keys, and manifest/log redaction.
+  - [x] README documents what is and is not redacted.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not guarantee complete secret detection. Do not mutate repository source files to remove secrets. Do not rewrite existing artifacts.

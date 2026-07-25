@@ -17,7 +17,7 @@ issues end-to-end.
 - Passes project-specific task instructions to opencode.
 - Streams opencode progress while preserving full raw JSON output in temp files.
 - Logs text, tool use, step boundaries, token usage, and elapsed time to
-  `jeeves.log`.
+  `jeeves.log`, with conservative secret redaction applied to normalized log text.
 - Runs a review pass against the latest commit after implementation.
 - Verifies implementation and review postconditions against git state and issue-file updates.
 - Supports review feedback loops by treating unchecked `[Review note]` criteria
@@ -80,6 +80,8 @@ Options:
   succeeds and before review begins. Repeat flag for multiple gates.
 - `--quality-gates-file PATH`: read one harness-owned quality gate command per
   non-empty line from file. Lines starting with `#` are ignored.
+- `--redaction-pattern REGEX`: add extra regex redaction for normalized logs
+  and `run-manifest.json`. Repeat flag for multiple project-specific patterns.
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
@@ -283,6 +285,14 @@ Budget checks are retrospective only. Jeeves does not interrupt a running backen
 process based on projected usage; it evaluates actual accumulated usage after a
 stage finishes and before any later stage starts. Cost limits stay disabled
 unless explicit pricing is configured with `--token-price-per-million`.
+
+Normalized artifacts redact common secrets before write, including bearer tokens,
+private-key blocks, password-style assignments, credential-like environment
+variables, and some provider token prefixes. Raw backend output artifacts remain
+raw by design for debugging and resume safety, including stage `.output` files,
+prompt snapshots, and quality-gate stdout/stderr captures. `run-manifest.json`
+stores redacted copies of text metadata such as final reports and postcondition
+messages; it does not rewrite existing artifact files.
 
 ## Development
 

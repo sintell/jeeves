@@ -57,6 +57,7 @@ class RuntimeConfig:
     resume_manifest: Path | None = None
     budgets: BudgetConfig = BudgetConfig()
     quality_gates: tuple[str, ...] = ()
+    redaction_patterns: tuple[str, ...] = ()
     worktree: WorktreeConfig = WorktreeConfig()
 
 
@@ -88,6 +89,7 @@ class Config:
         max_run_cost: float | None = None,
         token_price_per_million: float | None = None,
         quality_gates: tuple[str, ...] = (),
+        redaction_patterns: tuple[str, ...] = (),
         worktree_dir: Path | None = None,
         cleanup_worktree: bool = False,
         *,
@@ -115,6 +117,7 @@ class Config:
                 or max_stage_cost is not None
                 or max_run_cost is not None
                 or token_price_per_million is not None
+                or redaction_patterns
                 or worktree_dir is not None
                 or cleanup_worktree
             ):
@@ -146,6 +149,7 @@ class Config:
                     token_price_per_million=token_price_per_million,
                 ),
                 quality_gates=tuple(quality_gates),
+                redaction_patterns=tuple(redaction_patterns),
                 worktree=WorktreeConfig(
                     root_dir=worktree_dir,
                     cleanup=cleanup_worktree,

@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -36,6 +37,7 @@ from jeeves_core.loop import (
     stage_specs,
     validate_resume_plan,
 )
+from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
@@ -205,6 +207,7 @@ def _parse_config_args(
                 token_price_per_million=args.token_price_per_million,
             ),
             quality_gates=tuple(quality_gates),
+            redaction_patterns=tuple(args.redaction_pattern or []),
             worktree=WorktreeConfig(
                 root_dir=worktree_dir,
                 cleanup=args.cleanup_worktree,
@@ -381,6 +384,15 @@ def parse_args(argv: list[str] | None = None) -> Config:
         help="read one quality gate command per non-empty line",
     )
     parser.add_argument(
+        "--redaction-pattern",
+        action="append",
+        default=[],
+        help=(
+            "extra regex pattern to redact in normalized logs and manifests; "
+            "repeatable"
+        ),
+    )
+    parser.add_argument(
         "--resume", type=Path, help="resume an interrupted run manifest"
     )
     parser.add_argument(
@@ -421,6 +433,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 resume_manifest=args.resume,
                 budgets=resumed.runtime.budgets,
                 quality_gates=resumed.runtime.quality_gates,
+                redaction_patterns=resumed.runtime.redaction_patterns,
                 worktree=resumed.runtime.worktree,
             ),
             opencode=resumed.opencode,
@@ -502,6 +515,13 @@ def validate_config(config: Config) -> None:
             "--dry-run-artifact-dir must point to a directory path",
             classification="invalid_config",
         )
+    try:
+        build_redactor(config.runtime.redaction_patterns)
+    except re.error as error:
+        die(
+            f"invalid redaction pattern: {error}",
+            classification="invalid_config",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -520,12 +540,13 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        redactor = build_redactor(config.runtime.redaction_patterns)
         temp_dir_context = (
             nullcontext(resume_manifest.artifact_dir)
             if resume_manifest is not None
             else make_temp_dir(config.runtime.keep_temp)
         )
-        with temp_dir_context as tmp_dir, LogWriter(log_file) as log:
+        with temp_dir_context as tmp_dir, LogWriter(log_file, redactor=redactor) as log:
             manifest = resume_manifest or RunManifest(
                 tmp_dir,
                 cwd=Path.cwd(),
@@ -535,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:
                 worktree_path=config.runtime.worktree.root_dir,
                 worktree_cleanup=config.runtime.worktree.cleanup,
             )
+            manifest.set_redactor(redactor)
             if resume_manifest is None:
                 manifest.record_budget_config(
                     budgets={
