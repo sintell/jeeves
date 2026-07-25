@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import jeeves_core.loop as loop_module
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import parse_args, validate_config
@@ -510,6 +511,16 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert "Implementation commit: abc123" in log_text
     assert "Review commit: abc123" in log_text
     assert "Review findings: none" in log_text
+    assert "from=<start> to=selected" in log_text
+    assert "from=selected to=implementation_running" in log_text
+    assert "from=implementation_running to=implementation_done" in log_text
+    assert "from=implementation_done to=review_running" in log_text
+    assert "from=review_running to=review_done" in log_text
+    assert "issue_title='Isolate OpenCode backend'" in log_text
+    assert f"issue_file={issue_file}" in log_text
+    assert "stage=implementation" in log_text
+    assert "stage=review" in log_text
+    assert "timestamp=" in log_text
 
     output = capsys.readouterr().out
     assert "Implemented issue: Isolate OpenCode backend" in output
@@ -853,6 +864,195 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         ("Implemented issue", "iteration-001-implement.output"),
         ("Reviewed issue", "iteration-001-review.output"),
     ]
+
+
+def test_run_iteration_marks_failed_when_implementation_stage_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-22-stage-state-machine",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "022-issue.md"
+    issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    requests: list[AgentRequest] = []
+
+    class FailingImplementationBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            return AgentResult(
+                returncode=1,
+                report=None,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                FailingImplementationBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert [request.report_prefixes for request in requests] == [("Implemented issue",)]
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=selected to=implementation_running" in log_text
+    assert "from=implementation_running to=failed" in log_text
+    assert "review_running" not in log_text
+
+
+def test_run_iteration_marks_failed_when_review_stage_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-22-stage-state-machine",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "022-issue.md"
+    issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    requests: list[AgentRequest] = []
+    implementation_report = "\n".join(
+        [
+            "Implemented issue: Add stage state machine",
+            "Branch: issue-22-stage-state-machine",
+            "Commit: abc123",
+            "Quality gates: poetry run pytest",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+
+    class FailingReviewBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                return AgentResult(
+                    returncode=0,
+                    report=implementation_report,
+                    usage=UsageTotals(total_tokens=1),
+                    elapsed_seconds=0.1,
+                )
+            return AgentResult(
+                returncode=1,
+                report=None,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                FailingReviewBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert [request.report_prefixes for request in requests] == [
+        ("Implemented issue",),
+        ("Reviewed issue",),
+    ]
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=implementation_done to=review_running" in log_text
+    assert "from=review_running to=failed" in log_text
+
+
+def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-22-stage-state-machine",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "022-issue.md"
+    issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add stage state machine",
+                    "Branch: issue-22-stage-state-machine",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    original_stage_specs = loop_module.stage_specs
+    monkeypatch.setattr(
+        loop_module,
+        "stage_specs",
+        lambda: (original_stage_specs()[0], original_stage_specs()[0]),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(RuntimeError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert len(requests) == 1
+    assert str(excinfo.value) == (
+        "internal harness error: invalid stage transition from "
+        "implementation_done to implementation_running"
+    )
 
 
 def test_opencode_backend_owns_server_lifecycle_and_status_reporting(

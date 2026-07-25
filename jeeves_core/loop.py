@@ -5,8 +5,9 @@ import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest
 from jeeves_core.config import Config
@@ -63,6 +64,59 @@ class StageSpec:
     report_parser: Callable[[str], object]
     report_validator: Callable[[object, str, str, str], None]
     report_logger: Callable[[LogWriter, object], None]
+
+
+StageState = Literal[
+    "selected",
+    "implementation_running",
+    "implementation_done",
+    "review_running",
+    "review_done",
+    "failed",
+    "interrupted",
+]
+
+
+VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
+    None: frozenset({"selected"}),
+    "selected": frozenset({"implementation_running", "failed", "interrupted"}),
+    "implementation_running": frozenset(
+        {"implementation_done", "failed", "interrupted"}
+    ),
+    "implementation_done": frozenset({"review_running", "failed", "interrupted"}),
+    "review_running": frozenset({"review_done", "failed", "interrupted"}),
+    "review_done": frozenset(),
+    "failed": frozenset(),
+    "interrupted": frozenset(),
+}
+
+
+@dataclass
+class IterationStateMachine:
+    issue_title: str
+    issue_file: Path
+    log: LogWriter
+    state: StageState | None = None
+
+    def transition(self, next_state: StageState, *, stage_name: str) -> None:
+        allowed = VALID_STAGE_TRANSITIONS[self.state]
+        if next_state not in allowed:
+            raise RuntimeError(
+                "internal harness error: invalid stage transition "
+                f"from {self.state or '<start>'} to {next_state}"
+            )
+
+        timestamp = datetime.now(timezone.utc).isoformat()
+        self.log.line(
+            "State transition: "
+            f"issue_title={self.issue_title!r} "
+            f"issue_file={self.issue_file} "
+            f"stage={stage_name} "
+            f"timestamp={timestamp} "
+            f"from={self.state or '<start>'} "
+            f"to={next_state}"
+        )
+        self.state = next_state
 
 
 def _build_implementation_stage_prompt(
@@ -205,6 +259,14 @@ def load_stage_issue_text(spec: StageSpec, issue_file: Path, issue_heading: str)
     return issue_text
 
 
+def running_stage_state(spec: StageSpec) -> StageState:
+    return cast(StageState, f"{spec.name}_running")
+
+
+def completed_stage_state(spec: StageSpec) -> StageState:
+    return cast(StageState, f"{spec.name}_done")
+
+
 def run_stage(
     *,
     spec: StageSpec,
@@ -283,6 +345,8 @@ def run_iteration(
     issue_text: str,
 ) -> None:
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    state_machine = IterationStateMachine(selected_issue_title, issue_file, log)
+    state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
 
     log.line(f"=== Iteration {iteration_number}/{config.runtime.iterations} ===")
@@ -292,21 +356,30 @@ def run_iteration(
 
     stage_issue_text = issue_text
     for spec in stage_specs():
+        state_machine.transition(running_stage_state(spec), stage_name=spec.name)
         if spec.requires_issue_reload:
             stage_issue_text = load_stage_issue_text(spec, issue_file, issue_heading)
 
-        run_stage(
-            spec=spec,
-            config=config,
-            log=log,
-            tmp_dir=tmp_dir,
-            backend=backend,
-            iteration_number=iteration_number,
-            issue_file=issue_file,
-            issue_heading=issue_heading,
-            issue_title=selected_issue_title,
-            issue_text=stage_issue_text,
-        )
+        try:
+            run_stage(
+                spec=spec,
+                config=config,
+                log=log,
+                tmp_dir=tmp_dir,
+                backend=backend,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_heading=issue_heading,
+                issue_title=selected_issue_title,
+                issue_text=stage_issue_text,
+            )
+        except InterruptedRunError:
+            state_machine.transition("interrupted", stage_name=spec.name)
+            raise
+        except SystemExit:
+            state_machine.transition("failed", stage_name=spec.name)
+            raise
+        state_machine.transition(completed_stage_state(spec), stage_name=spec.name)
 
 
 def run_loop(

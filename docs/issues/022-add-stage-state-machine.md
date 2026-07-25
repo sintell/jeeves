@@ -1,22 +1,22 @@
 # Issue 22: Add stage state machine
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 12, Issue 14, Issue 18
 - **Related issues**: Builds on loop extraction in Issue 12, structured reports in Issue 14, and stage contracts in Issue 18. Feeds run manifest state in Issue 23 and failure classification in Issue 25.
 - **Problem**: The harness currently treats implementation and review as procedural steps. Stage state is implicit in call order, making failure handling, interruption, resumability, and diagnostics harder to reason about.
 - **What to build**: Add an explicit state machine for one issue iteration and its stages.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add iteration state definitions and single transition map in `jeeves_core.loop`, drive implementation and review through that state machine with transition logging and failure/interruption handling, keep existing prompt/report behavior unchanged, cover success and failure paths with fake-backend tests including invalid transitions, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added explicit iteration stage states and centralized transition rules in `jeeves_core.loop`, logged every transition with issue metadata and timestamps, prevented review after implementation failure by moving failures and interrupts into terminal states, and added fake-backend tests for success, implementation failure, review failure, and invalid transitions. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] State names exist for at least `selected`, `implementation_running`, `implementation_done`, `review_running`, `review_done`, `failed`, and `interrupted` or equivalent stage-aware names.
-  - [ ] Valid state transitions are encoded in one place.
-  - [ ] Invalid transitions fail with a clear internal harness error.
-  - [ ] State transitions are logged with issue title, issue file, stage name, and timestamp.
-  - [ ] Successful implementation and review paths produce the same externally visible behavior as before.
-  - [ ] Failed implementation does not transition to review.
-  - [ ] Tests use a fake backend to cover successful path, implementation failure, review failure, and invalid transition handling.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] State names exist for at least `selected`, `implementation_running`, `implementation_done`, `review_running`, `review_done`, `failed`, and `interrupted` or equivalent stage-aware names.
+  - [x] Valid state transitions are encoded in one place.
+  - [x] Invalid transitions fail with a clear internal harness error.
+  - [x] State transitions are logged with issue title, issue file, stage name, and timestamp.
+  - [x] Successful implementation and review paths produce the same externally visible behavior as before.
+  - [x] Failed implementation does not transition to review.
+  - [x] Tests use a fake backend to cover successful path, implementation failure, review failure, and invalid transition handling.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement resumable runs in this issue. Do not persist run state outside logs unless Issue 23 is completed in the same change and explicitly documented.
