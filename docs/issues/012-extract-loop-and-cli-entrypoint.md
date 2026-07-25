@@ -1,23 +1,23 @@
 # Issue 12: Extract loop and CLI entrypoint
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 5, Issue 6, Issue 7
 - **Related issues**: Completes the single-responsibility split started in Issue 5. Future harness hardening in Issue 13 through Issue 16 should build on this structure.
 - **Problem**: The top-level script still owns application orchestration, CLI parsing, temp directory lifecycle, and stage sequencing after lower-level modules are extracted.
 - **What to build**: Move CLI and loop orchestration into package modules, leaving `jeeves.py` as a compatibility shim.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Move argument parsing, config validation, and process entrypoint into `jeeves_core.cli`; move iteration orchestration into `jeeves_core.loop`; move temp directory lifecycle into `jeeves_core.tempfiles`; reduce `jeeves.py` to shim; add console script entrypoint and loop sequencing coverage with fake backend; run `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`, plus `./jeeves.py --help` and `poetry run jeeves --help`.
+- **Results**: Split CLI entrypoint into `jeeves_core.cli`, moved iteration orchestration into `jeeves_core.loop`, moved temp directory handling into `jeeves_core.tempfiles`, reduced `jeeves.py` to compatibility shim, added Poetry `jeeves` console script, and added loop-level fake-backend coverage for implementation-before-review sequencing. Passed `./jeeves.py --help`, `poetry run jeeves --help`, `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `parse_args`, `validate_config`, and `main` move to `jeeves_core/cli.py`.
-  - [ ] `run_iteration` and the multi-iteration loop move to `jeeves_core/loop.py` or another focused orchestration module.
-  - [ ] Temp directory lifecycle moves to `jeeves_core/tempfiles.py` or remains in CLI only if clearly justified.
-  - [ ] Root `jeeves.py` contains only the shebang, import of `jeeves_core.cli.main`, and `SystemExit(main())` wrapper.
-  - [ ] Poetry exposes a `jeeves = "jeeves_core.cli:main"` console script when package mode is enabled.
-  - [ ] `./jeeves.py --help` and `poetry run jeeves --help` both work.
-  - [ ] The implementation stage still runs before the review stage for each selected issue.
-  - [ ] A loop-level test uses a fake backend to verify implementation/review sequencing without live OpenCode.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `parse_args`, `validate_config`, and `main` move to `jeeves_core/cli.py`.
+  - [x] `run_iteration` and the multi-iteration loop move to `jeeves_core/loop.py` or another focused orchestration module.
+  - [x] Temp directory lifecycle moves to `jeeves_core/tempfiles.py` or remains in CLI only if clearly justified.
+  - [x] Root `jeeves.py` contains only the shebang, import of `jeeves_core.cli.main`, and `SystemExit(main())` wrapper.
+  - [x] Poetry exposes a `jeeves = "jeeves_core.cli:main"` console script when package mode is enabled.
+  - [x] `./jeeves.py --help` and `poetry run jeeves --help` both work.
+  - [x] The implementation stage still runs before the review stage for each selected issue.
+  - [x] A loop-level test uses a fake backend to verify implementation/review sequencing without live OpenCode.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change prompt wording, issue selection, or OpenCode commands in this issue except where required by imports.

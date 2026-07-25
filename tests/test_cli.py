@@ -9,7 +9,10 @@ import pytest
 
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
+from jeeves_core.cli import parse_args
 from jeeves_core.config import Config
+from jeeves_core.issues import IssueSelection
+from jeeves_core.loop import run_iteration, run_loop
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 
@@ -21,8 +24,6 @@ assert JEEVES_SPEC.loader is not None
 jeeves = importlib.util.module_from_spec(JEEVES_SPEC)
 sys.modules["jeeves"] = jeeves
 JEEVES_SPEC.loader.exec_module(jeeves)
-parse_args = jeeves.parse_args
-run_iteration = jeeves.run_iteration
 
 
 def test_help_output() -> None:
@@ -163,6 +164,52 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     output = capsys.readouterr().out
     assert "Implemented issue: Isolate OpenCode backend" in output
     assert "Reviewed issue: Isolate OpenCode backend" in output
+
+
+def test_run_loop_keeps_implementation_before_review_for_each_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "012-issue.md"
+    issue_text = "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    selections = [IssueSelection(issue_file=issue_file, text=issue_text), None]
+    calls: list[tuple[str, str]] = []
+
+    class FakeLoopBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            stage = request.report_prefixes[0]
+            calls.append((stage, request.output_file.name))
+            return AgentResult(
+                returncode=0,
+                report=f"{stage}: Extract loop and CLI entrypoint",
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    def fake_find_next_issue(_: Config) -> object | None:
+        return selections.pop(0)
+
+    monkeypatch.setattr("jeeves_core.loop.find_next_issue", fake_find_next_issue)
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(config, log, tmp_path, FakeLoopBackend())
+
+    assert completed == 1
+    assert calls == [
+        ("Implemented issue", "opencode.output"),
+        ("Reviewed issue", "opencode.review.output"),
+    ]
 
 
 def test_opencode_backend_owns_server_lifecycle_and_status_reporting(

@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from jeeves_core.agent.opencode import OpenCodeBackend
+from jeeves_core.config import Config
+from jeeves_core.errors import die
+from jeeves_core.loop import run_loop
+from jeeves_core.runlog import LogWriter
+from jeeves_core.tempfiles import make_temp_dir
+
+
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive integer") from error
+
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def parse_args(argv: list[str] | None = None) -> Config:
+    parser = argparse.ArgumentParser(
+        prog=Path(sys.argv[0]).name,
+        usage=(
+            "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
+            "INSTRUCTION_FILE ITERATIONS\n"
+            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE ITERATIONS"
+        ),
+        description="Run opencode against incomplete issues from issue markdown files.",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="positional arguments; see usage forms above",
+    )
+    parser.add_argument("--issues-file", type=Path, help="read issues from one file")
+    parser.add_argument(
+        "--issues-dir", type=Path, help="read issues from files in a directory"
+    )
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument("--model", default="openai/gpt-5.4")
+    args = parser.parse_args(argv)
+
+    issues_file = args.issues_file
+    issues_dir = args.issues_dir
+
+    if issues_file is not None or issues_dir is not None:
+        if len(args.paths) != 2:
+            parser.error(
+                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or "
+                "--issues-dir"
+            )
+        instruction_file = Path(args.paths[0])
+        iterations_arg = args.paths[1]
+    else:
+        if len(args.paths) != 3:
+            parser.error("expected ISSUES_FILE INSTRUCTION_FILE ITERATIONS")
+        issues_file = Path(args.paths[0])
+        instruction_file = Path(args.paths[1])
+        iterations_arg = args.paths[2]
+
+    try:
+        iterations = positive_int(iterations_arg)
+    except argparse.ArgumentTypeError as error:
+        parser.error(f"argument ITERATIONS: {error}")
+
+    return Config(
+        issues_file=issues_file,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=iterations,
+        model=args.model,
+        debug=args.debug,
+        keep_temp=args.keep_temp,
+    )
+
+
+def validate_config(config: Config) -> None:
+    if config.issues_file is not None:
+        if not config.issues_file.is_file() or not os.access(
+            config.issues_file, os.R_OK
+        ):
+            die(f"issues file is not readable: {config.issues_file}")
+    elif config.issues_dir is not None:
+        if not config.issues_dir.is_dir() or not os.access(config.issues_dir, os.R_OK):
+            die(f"issues dir is not readable: {config.issues_dir}")
+    else:
+        die("issues file or issues dir is required")
+
+    if not config.instruction_file.is_file() or not os.access(
+        config.instruction_file, os.R_OK
+    ):
+        die(f"instruction file is not readable: {config.instruction_file}")
+    if shutil.which("opencode") is None:
+        die("opencode is not available on PATH")
+
+
+def main(argv: list[str] | None = None) -> int:
+    config = parse_args(argv)
+    validate_config(config)
+
+    log_file = Path.cwd() / "jeeves.log"
+
+    with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
+        with OpenCodeBackend(config, log, tmp_dir) as backend:
+            completed = run_loop(config, log, tmp_dir, backend)
+        log.line(f"Completed iterations: {completed}")
+    return 0
