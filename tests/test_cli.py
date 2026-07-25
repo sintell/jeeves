@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -103,12 +104,20 @@ def test_parse_args_rejects_invalid_iterations(
 
 
 class FakeBackend:
-    def __init__(self, requests: list[AgentRequest], reports: list[str]) -> None:
+    def __init__(
+        self,
+        requests: list[AgentRequest],
+        reports: list[str],
+        on_run: Callable[[], None] | None = None,
+    ) -> None:
         self._requests = requests
         self._reports = reports
+        self._on_run = on_run
 
     def run(self, request: AgentRequest) -> AgentResult:
         self._requests.append(request)
+        if self._on_run is not None:
+            self._on_run()
         return AgentResult(
             returncode=0,
             report=self._reports.pop(0),
@@ -603,3 +612,149 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
 
     assert excinfo.value.code == 1
     assert expected_error in capsys.readouterr().err
+
+
+def test_run_iteration_validates_implementation_report_against_pre_run_git_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git_context = {"branch": "issue-14-report-parsing", "commit": "abc123"}
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: git_context["branch"],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit",
+        lambda: git_context["commit"],
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "014-issue.md"
+    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add structured final report parsing",
+                    "Branch: switched-branch",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+        on_run=lambda: git_context.update(branch="switched-branch", commit="def456"),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: implementation final report Branch mismatch: expected "
+        "'issue-14-report-parsing', got 'switched-branch'"
+    ) in capsys.readouterr().err
+
+
+def test_run_iteration_validates_review_report_against_pre_run_git_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git_context = {"branch": "issue-14-report-parsing", "commit": "abc123"}
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: git_context["branch"],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit",
+        lambda: git_context["commit"],
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "014-issue.md"
+    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    run_count = 0
+
+    def mutate_review_context() -> None:
+        nonlocal run_count
+        run_count += 1
+        if run_count == 2:
+            git_context.update(branch="switched-branch", commit="def456")
+
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add structured final report parsing",
+                    "Branch: issue-14-report-parsing",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add structured final report parsing",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=mutate_review_context,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: review final report Commit mismatch: expected 'abc123', got "
+        "'def456'"
+    ) in capsys.readouterr().err

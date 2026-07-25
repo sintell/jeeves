@@ -60,6 +60,10 @@ def current_git_commit() -> str:
     return result.stdout.strip()
 
 
+def current_git_context() -> tuple[str, str]:
+    return current_git_branch(), current_git_commit()
+
+
 def issue_heading_title(issue_text: str) -> tuple[str, str]:
     issue_heading = issue_text.splitlines()[0]
     if ": " not in issue_heading:
@@ -100,6 +104,7 @@ def run_iteration(
     log.line(f"Temp dir: {tmp_dir}")
     log.line(f"Implementation prompt: {prompt_snapshot}")
     log.line(f"Implementation output: {output_tmp}")
+    implementation_branch, implementation_commit = current_git_context()
 
     result = backend.run(
         AgentRequest(
@@ -122,8 +127,8 @@ def run_iteration(
         validate_implementation_report(
             implementation_report,
             issue_title=selected_issue_title,
-            branch=current_git_branch(),
-            commit=current_git_commit(),
+            branch=implementation_branch,
+            commit=implementation_commit,
         )
     except (ReportParseError, ReportValidationError) as exc:
         die(str(exc))
@@ -154,6 +159,7 @@ def run_iteration(
     log.line(f"=== Review {iteration_number}/{config.iterations} ===")
     log.line(f"Review prompt: {review_prompt_snapshot}")
     log.line(f"Review output: {review_output_tmp}")
+    _, review_commit = current_git_context()
 
     review_result = backend.run(
         AgentRequest(
@@ -176,7 +182,7 @@ def run_iteration(
         validate_review_report(
             parsed_review_report,
             issue_title=selected_issue_title,
-            commit=current_git_commit(),
+            commit=review_commit,
         )
     except (ReportParseError, ReportValidationError) as exc:
         die(str(exc))
