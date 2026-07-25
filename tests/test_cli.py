@@ -991,6 +991,71 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
     assert "from=review_running to=failed" in log_text
 
 
+def test_run_iteration_marks_failed_when_review_issue_reload_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-22-stage-state-machine",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "022-issue.md"
+    issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    def replace_issue_file() -> None:
+        issue_file.write_text(
+            "# Issue 99: Different issue\n- **Status**: Open\n",
+            encoding="utf-8",
+        )
+
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add stage state machine",
+                    "Branch: issue-22-stage-state-machine",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+        on_run=replace_issue_file,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert [request.report_prefixes for request in requests] == [("Implemented issue",)]
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=implementation_done to=review_running" in log_text
+    assert "from=review_running to=failed" in log_text
+
+
 def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

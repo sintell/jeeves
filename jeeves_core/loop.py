@@ -357,10 +357,11 @@ def run_iteration(
     stage_issue_text = issue_text
     for spec in stage_specs():
         state_machine.transition(running_stage_state(spec), stage_name=spec.name)
-        if spec.requires_issue_reload:
-            stage_issue_text = load_stage_issue_text(spec, issue_file, issue_heading)
-
         try:
+            if spec.requires_issue_reload:
+                stage_issue_text = load_stage_issue_text(
+                    spec, issue_file, issue_heading
+                )
             run_stage(
                 spec=spec,
                 config=config,

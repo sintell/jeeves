@@ -6,8 +6,8 @@
 - **Related issues**: Builds on loop extraction in Issue 12, structured reports in Issue 14, and stage contracts in Issue 18. Feeds run manifest state in Issue 23 and failure classification in Issue 25.
 - **Problem**: The harness currently treats implementation and review as procedural steps. Stage state is implicit in call order, making failure handling, interruption, resumability, and diagnostics harder to reason about.
 - **What to build**: Add an explicit state machine for one issue iteration and its stages.
-- **Action plan**: Add iteration state definitions and single transition map in `jeeves_core.loop`, drive implementation and review through that state machine with transition logging and failure/interruption handling, keep existing prompt/report behavior unchanged, cover success and failure paths with fake-backend tests including invalid transitions, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added explicit iteration stage states and centralized transition rules in `jeeves_core.loop`, logged every transition with issue metadata and timestamps, prevented review after implementation failure by moving failures and interrupts into terminal states, and added fake-backend tests for success, implementation failure, review failure, and invalid transitions. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Action plan**: Move review-stage issue reload into `run_iteration(...)` state-machine guarded failure path in `jeeves_core.loop`, add fake-backend regression coverage for reload failure leaving review in terminal `failed`, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added explicit iteration stage states and centralized transition rules in `jeeves_core.loop`, logged every transition with issue metadata and timestamps, prevented review after implementation failure by moving failures and interrupts into terminal states, and added fake-backend tests for success, implementation failure, review failure, and invalid transitions. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`. Follow-up fix moved review-stage issue reload into state-machine guarded failure handling so `load_stage_issue_text(...)` now transitions `review_running` to `failed`, with regression coverage. Quality gates passed again: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] State names exist for at least `selected`, `implementation_running`, `implementation_done`, `review_running`, `review_done`, `failed`, and `interrupted` or equivalent stage-aware names.
   - [x] Valid state transitions are encoded in one place.
@@ -19,4 +19,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Move review-stage issue reload failure handling into the state-machine guarded path so `load_stage_issue_text(...)` failures transition the iteration to `failed` instead of leaving it in `review_running`.
 - **Non-goals**: Do not implement resumable runs in this issue. Do not persist run state outside logs unless Issue 23 is completed in the same change and explicitly documented.
