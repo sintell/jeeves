@@ -6,17 +6,17 @@
 - **Related issues**: Protects Issue 5 and Issue 12 while the CLI and package entrypoint are moved. Complements Issue 2 and Issue 3 by covering user-facing configuration behavior.
 - **Problem**: `parse_args` supports several calling forms and validation rules, but there are no tests to prevent regressions during the package split.
 - **What to build**: Add pytest coverage for argument parsing and configuration defaults.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Extend `tests/test_cli.py` with direct `parse_args` characterization coverage for positional and flag-based CLI forms, parser errors, default model, and debug/temp flags; keep tests isolated from `opencode` validation by exercising parsing only; run `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added direct `parse_args` characterization tests in `tests/test_cli.py` for legacy positional and flag-driven invocation forms, optional model/debug/temp flags, and invalid iteration errors. Tests load `jeeves.py` directly so parsing coverage stays independent from `opencode` installation or runtime validation. Quality gates passed: `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Tests cover the legacy positional form `ISSUES_FILE INSTRUCTION_FILE ITERATIONS`.
-  - [ ] Tests cover `--issues-file INSTRUCTION_FILE ITERATIONS`.
-  - [ ] Tests cover `--issues-dir INSTRUCTION_FILE ITERATIONS`.
-  - [ ] Tests cover `--model`, `--debug`, and `--keep-temp`.
-  - [ ] Tests cover invalid iteration values failing with an argparse error.
-  - [ ] Tests verify the default model remains unchanged unless a separate issue changes it.
-  - [ ] Tests do not require `opencode` to be installed because validation is not part of argument parsing.
-  - [ ] `poetry run pytest tests/test_cli.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+  - [x] Tests cover the legacy positional form `ISSUES_FILE INSTRUCTION_FILE ITERATIONS`.
+  - [x] Tests cover `--issues-file INSTRUCTION_FILE ITERATIONS`.
+  - [x] Tests cover `--issues-dir INSTRUCTION_FILE ITERATIONS`.
+  - [x] Tests cover `--model`, `--debug`, and `--keep-temp`.
+  - [x] Tests cover invalid iteration values failing with an argparse error.
+  - [x] Tests verify the default model remains unchanged unless a separate issue changes it.
+  - [x] Tests do not require `opencode` to be installed because validation is not part of argument parsing.
+  - [x] `poetry run pytest tests/test_cli.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
 - **Non-goals**: Do not move CLI code into a package in this issue. Do not change command-line compatibility.
