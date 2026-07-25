@@ -16,6 +16,10 @@ def event_text(event: OpenCodeEvent) -> str:
     return text if isinstance(text, str) else ""
 
 
+def event_text_preview(event: OpenCodeEvent) -> str:
+    return str(event.part.get("text") or "")
+
+
 def event_tool(event: OpenCodeEvent) -> str:
     return str(event.part.get("tool") or "")
 
@@ -92,7 +96,7 @@ def log_opencode_event(
 ) -> None:
     part = event.part
     if is_text_event(event):
-        text = event_text(event)
+        text = event_text_preview(event)
         if not text:
             return
         log.block("text", text)
@@ -145,7 +149,7 @@ def describe_opencode_output_line(raw_line: str) -> str:
         return f"raw len={len(json_line)}"
 
     part_type = event_part_type(event)
-    text = event_text(event)
+    text = event_text_preview(event)
     title = event_title(event)
     tool = event_tool(event)
     phase = event_openai_phase(event)

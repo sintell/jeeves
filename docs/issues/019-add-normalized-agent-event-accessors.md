@@ -6,8 +6,8 @@
 - **Related issues**: Builds on event extraction from Issue 9 and prepares normalized timelines in Issue 33. Keeps backend isolation in Issue 11 simpler by making event-field access consistent.
 - **Problem**: Event handling repeatedly reaches into raw event dictionaries for `part.type`, `part.text`, tool metadata, and OpenAI phase metadata. The repeated access pattern is noisy and increases the risk that future event handling code interprets missing or malformed fields differently.
 - **What to build**: Add small event accessor helpers and use them throughout event reporting, live-message filtering, logging, and debug descriptions.
-- **Action plan**: Add small accessor helpers in `jeeves_core.agent.events`, refactor report/live/debug/logging paths to use them and centralize thinking detection, extend event tests for missing or malformed fields and reasoning metadata, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added normalized event accessor helpers in `jeeves_core.agent.events`, refactored report/live/debug/logging paths and thinking detection to use them while preserving logging output, expanded event characterization tests for missing and malformed fields plus reasoning/tool cases, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Restore malformed non-string `part.text` visibility only in `describe_opencode_output_line()` and `log_opencode_event()`, keep normalized `event_text()` behavior for report/live paths, extend event tests for the review note, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added normalized event accessor helpers in `jeeves_core.agent.events`, refactored report/live/debug/logging paths and thinking detection to use them while preserving logging output, expanded event characterization tests for missing and malformed fields plus reasoning/tool cases, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review fix: restored malformed non-string `part.text` visibility in `describe_opencode_output_line()` and `log_opencode_event()` while keeping normalized `event_text()` behavior for report and live-message extraction, and extended event tests to cover the restored behavior.
 - **Acceptance criteria**:
   - [x] Helpers exist for `event_text(event)`, `event_part_type(event)`, `event_tool(event)`, `event_title(event)`, `event_openai_phase(event)`, and `is_text_event(event)` or equivalent names.
   - [x] Thinking/reasoning detection uses normalized accessors instead of manually traversing metadata in multiple places.
@@ -19,4 +19,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Preserve malformed non-string `part.text` visibility in `describe_opencode_output_line()` and `log_opencode_event()` instead of normalizing those cases to an empty string.
 - **Non-goals**: Do not change the raw OpenCode JSON event schema. Do not implement provider-neutral event normalization beyond helpers needed by current code.

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from jeeves_core.agent.events import (
@@ -12,9 +14,11 @@ from jeeves_core.agent.events import (
     event_tool,
     is_text_event,
     is_thinking_text_part,
+    log_opencode_event,
     parse_opencode_event,
 )
 from jeeves_core.reports import UsageTotals
+from jeeves_core.runlog import LogWriter
 
 
 def test_parse_opencode_event_returns_event_for_valid_json() -> None:
@@ -190,6 +194,31 @@ def test_describe_opencode_output_line_includes_reasoning_phase() -> None:
         "event=text part=text phase=reasoning text_len=14 "
         "text_preview='hide reasoning'"
     )
+
+
+def test_describe_opencode_output_line_preserves_non_string_text_visibility() -> None:
+    summary = describe_opencode_output_line(
+        '{"type":"text","part":{"type":"text","text":123}}\n'
+    )
+
+    assert summary == "event=text part=text text_len=3 text_preview='123'"
+
+
+def test_log_opencode_event_preserves_non_string_text_visibility(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "run.log"
+    usage = UsageTotals()
+    event = OpenCodeEvent(
+        event_type="text",
+        part={"type": "text", "text": 123},
+        json_line="{}",
+    )
+
+    with LogWriter(log_path) as log:
+        log_opencode_event(log, event, usage)
+
+    assert log_path.read_text(encoding="utf-8") == "[text]\n123\n"
 
 
 def test_describe_opencode_output_line_summarizes_raw_lines() -> None:
