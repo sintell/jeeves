@@ -6,17 +6,17 @@
 - **Related issues**: Protects Issue 9 and Issue 10 from changing streaming/report behavior. Complements Issue 2 by covering LLM backend event semantics.
 - **Problem**: OpenCode JSON event parsing determines live terminal output, final report detection, logging, and token accounting. Those contracts are not tested before extraction.
 - **What to build**: Add pytest coverage for current OpenCode event parsing and usage aggregation behavior.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add isolated pytest coverage for `parse_opencode_event`, `event_report`, `event_live_message`, `UsageTotals.add_event`, and `describe_opencode_output_line` in `tests/test_opencode_events.py`; reuse direct module import pattern from existing tests; verify report-prefix and thinking/reasoning edge cases without spawning OpenCode or PTY; run `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `tests/test_opencode_events.py` with isolated characterization coverage for OpenCode JSON parsing, invalid-line handling, configurable final-report detection, live-message filtering of thinking/reasoning parts, usage token aggregation including cache read/write counters, and debug-line summaries. Tests do not spawn OpenCode or use a PTY. Passed `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Tests cover valid JSON event parsing into `OpenCodeEvent`.
-  - [ ] Tests cover invalid JSON returning `None` rather than raising.
-  - [ ] Tests cover final report extraction using configurable report prefixes.
-  - [ ] Tests cover live-message extraction ignoring thinking/reasoning text parts.
-  - [ ] Tests cover `UsageTotals.add_event` including cache read/write tokens.
-  - [ ] Tests cover `describe_opencode_output_line` producing useful debug summaries.
-  - [ ] Tests do not spawn OpenCode or depend on a PTY.
-  - [ ] `poetry run pytest tests/test_opencode_events.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+  - [x] Tests cover valid JSON event parsing into `OpenCodeEvent`.
+  - [x] Tests cover invalid JSON returning `None` rather than raising.
+  - [x] Tests cover final report extraction using configurable report prefixes.
+  - [x] Tests cover live-message extraction ignoring thinking/reasoning text parts.
+  - [x] Tests cover `UsageTotals.add_event` including cache read/write tokens.
+  - [x] Tests cover `describe_opencode_output_line` producing useful debug summaries.
+  - [x] Tests do not spawn OpenCode or depend on a PTY.
+  - [x] `poetry run pytest tests/test_opencode_events.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
 - **Non-goals**: Do not change event parsing semantics in this issue. Do not introduce a backend abstraction yet.
