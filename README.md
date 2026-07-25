@@ -161,7 +161,8 @@ poetry run python jeeves.py --resume /path/to/run-manifest.json
 
 Resume reuses stored command inputs from manifest, validates current repository,
  selected issue file, selected issue title, and expected git branch and commit
- before any agent run, then continues only remaining stages for last incomplete
+ before any agent run, refuses manifests whose last recorded stage already
+ failed, then continues only remaining stages for last validated incomplete
  issue. Resumed stage artifacts append attempt suffixes like
  `iteration-001-review-attempt-02.output` so earlier prompt snapshots and raw
  outputs stay available for inspection.

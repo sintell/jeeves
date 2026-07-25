@@ -1570,6 +1570,83 @@ def test_main_refuses_unsafe_resume_without_starting_backend(
     assert "resume_git_state_mismatch" in capsys.readouterr().err
 
 
+def test_main_refuses_resume_from_failed_stage_without_starting_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="failed",
+        returncode=1,
+        final_report_text=None,
+        parsed_report=None,
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "failed")
+    backend_events: list[str] = []
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            backend_events.append("enter")
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            backend_events.append("exit")
+
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
+    with pytest.raises(SystemExit) as excinfo:
+        jeeves.main(["--resume", str(manifest.path)])
+
+    assert excinfo.value.code == 1
+    assert backend_events == []
+    assert "resume_failed_stage" in capsys.readouterr().err
+
+
 def test_run_iteration_marks_failed_when_implementation_stage_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

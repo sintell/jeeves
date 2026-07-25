@@ -317,6 +317,12 @@ def infer_resume_target(
             "manifest selected issue has invalid stage metadata",
         )
 
+    if stage_status == "failed":
+        raise ResumeValidationError(
+            "resume_failed_stage",
+            "manifest last recorded stage failed and cannot be resumed safely",
+        )
+
     if stage_name == "implementation":
         if stage_status == "completed":
             return "implementation_done", stage_index_by_name("review")
