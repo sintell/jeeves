@@ -314,6 +314,7 @@ class RunManifest:
         parsed_report: object | None,
         usage: UsageTotals | None,
         elapsed_seconds: float | None,
+        canonical_commit: str | None = None,
         failure_category: str | None = None,
         failure_message: str | None = None,
     ) -> None:
@@ -332,7 +333,11 @@ class RunManifest:
         issue_entry["failure_message"] = failure_message
         if isinstance(parsed_report, ImplementationReport):
             issue_entry["implementation_branch"] = parsed_report.branch
-            issue_entry["implementation_commit"] = parsed_report.commit
+            issue_entry["implementation_commit"] = (
+                canonical_commit
+                if canonical_commit is not None
+                else parsed_report.commit
+            )
         elif isinstance(parsed_report, ReviewReport):
             issue_entry["review_commit"] = parsed_report.reviewed_commit
 

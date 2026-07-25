@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from jeeves_core.git_refs import git_commit_exists, resolve_git_commit
 from jeeves_core.issues import extract_issue_by_title
 from jeeves_core.reports import ImplementationReport, ReviewReport
 
@@ -37,19 +38,6 @@ def git_branch_exists(repository_root: Path, branch: str) -> bool:
         text=True,
     )
     return result.returncode == 0
-
-
-def git_commit_exists(repository_root: Path, commit: str) -> bool:
-    result = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"],
-        capture_output=True,
-        check=False,
-        cwd=repository_root,
-        text=True,
-    )
-    return result.returncode == 0
-
-
 def validate_implementation_postconditions(
     report: ImplementationReport,
     *,
@@ -135,7 +123,13 @@ def validate_implementation_postconditions(
             )
         )
 
-    if report.commit.strip() == head_commit.strip():
+    resolved_report_commit = resolve_git_commit(repository_root, report.commit)
+    resolved_head_commit = resolve_git_commit(repository_root, head_commit)
+    if (
+        resolved_report_commit is not None
+        and resolved_head_commit is not None
+        and resolved_report_commit == resolved_head_commit
+    ):
         results.append(
             _result(
                 stage="implementation",
@@ -239,7 +233,15 @@ def validate_review_postconditions(
             )
         )
 
-    if report.reviewed_commit.strip() == implementation_commit.strip():
+    resolved_review_commit = resolve_git_commit(repository_root, report.reviewed_commit)
+    resolved_implementation_commit = resolve_git_commit(
+        repository_root, implementation_commit
+    )
+    if (
+        resolved_review_commit is not None
+        and resolved_implementation_commit is not None
+        and resolved_review_commit == resolved_implementation_commit
+    ):
         results.append(
             _result(
                 stage="review",

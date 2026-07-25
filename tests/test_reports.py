@@ -176,6 +176,28 @@ def test_validate_implementation_report_accepts_matching_context() -> None:
             follow_up="none",
         ),
         issue_title="Example",
+        branch="feature/report-parser",
+        commit="abc123",
+    )
+
+
+def test_validate_implementation_report_accepts_unambiguous_short_commit() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Example",
+        branch="feature/report-parser",
+        commit="abc123def456",
+        resolve_commit=lambda commit: {
+            "abc123": "abc123def456",
+            "abc123def456": "abc123def456",
+        }.get(commit),
     )
 
 
@@ -203,7 +225,41 @@ def test_validate_implementation_report_rejects_context_mismatch(
     expected_error: str,
 ) -> None:
     with pytest.raises(ReportValidationError, match=expected_error):
-        validate_implementation_report(report, issue_title="Example")
+        validate_implementation_report(
+            report,
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="abc123",
+        )
+
+
+def test_validate_implementation_report_rejects_commit_resolving_to_other_commit(
+) -> None:
+    report = ImplementationReport(
+        issue_title="Example",
+        branch="feature/report-parser",
+        commit="def456",
+        quality_gates="pytest",
+        assumptions="none",
+        follow_up="none",
+    )
+
+    with pytest.raises(
+        ReportValidationError,
+        match=(
+            "implementation final report Commit mismatch: expected "
+            "'abc123', got 'def456'"
+        ),
+    ):
+        validate_implementation_report(
+            report,
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="abc123",
+            resolve_commit=lambda commit: {"abc123": "abc123", "def456": "def456"}.get(
+                commit
+            ),
+        )
 
 
 def test_validate_review_report_accepts_matching_context() -> None:
@@ -215,6 +271,7 @@ def test_validate_review_report_accepts_matching_context() -> None:
             review_notes="none",
         ),
         issue_title="Example",
+        commit="abc123",
     )
 
 
@@ -239,4 +296,21 @@ def test_validate_review_report_rejects_context_mismatch(
     report: ReviewReport, expected_error: str
 ) -> None:
     with pytest.raises(ReportValidationError, match=expected_error):
-        validate_review_report(report, issue_title="Example")
+        validate_review_report(report, issue_title="Example", commit="abc123")
+
+
+def test_validate_review_report_accepts_unambiguous_short_commit() -> None:
+    validate_review_report(
+        ReviewReport(
+            issue_title="Example",
+            reviewed_commit="abc123",
+            findings="none",
+            review_notes="none",
+        ),
+        issue_title="Example",
+        commit="abc123def456",
+        resolve_commit=lambda commit: {
+            "abc123": "abc123def456",
+            "abc123def456": "abc123def456",
+        }.get(commit),
+    )

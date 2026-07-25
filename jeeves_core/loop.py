@@ -14,6 +14,7 @@ from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
 from jeeves_core.config import Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.git_refs import resolve_git_commit
 from jeeves_core.issues import (
     extract_issue_by_title,
     find_next_issue,
@@ -93,7 +94,9 @@ class StageSpec:
     artifact_slug: str
     requires_issue_reload: bool
     report_parser: Callable[[str], object]
-    report_validator: Callable[[object, str, str, str], None]
+    report_validator: Callable[
+        [object, str, str, str, Callable[[str], str | None]], None
+    ]
     report_logger: Callable[[LogWriter, object], None]
 
 
@@ -167,24 +170,37 @@ def _build_review_stage_prompt(
 
 
 def _validate_implementation_stage_report(
-    report: object, issue_title: str, branch: str, commit: str
+    report: object,
+    issue_title: str,
+    branch: str,
+    commit: str,
+    resolve_commit: Callable[[str], str | None],
 ) -> None:
     implementation_report = cast(ImplementationReport, report)
-    del branch
-    del commit
     validate_implementation_report(
         implementation_report,
         issue_title=issue_title,
+        branch=branch,
+        commit=commit,
+        resolve_commit=resolve_commit,
     )
 
 
 def _validate_review_stage_report(
-    report: object, issue_title: str, branch: str, commit: str
+    report: object,
+    issue_title: str,
+    branch: str,
+    commit: str,
+    resolve_commit: Callable[[str], str | None],
 ) -> None:
     del branch
-    del commit
     review_report = cast(ReviewReport, report)
-    validate_review_report(review_report, issue_title=issue_title)
+    validate_review_report(
+        review_report,
+        issue_title=issue_title,
+        commit=commit,
+        resolve_commit=resolve_commit,
+    )
 
 
 def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
@@ -365,6 +381,10 @@ def current_git_repository_root() -> Path:
 
 def current_git_context() -> tuple[str, str]:
     return current_git_branch(), current_git_commit()
+
+
+def resolve_repository_commit(repository_root: Path, commit: str) -> str | None:
+    return resolve_git_commit(repository_root, commit)
 
 
 def stage_index_by_name(stage_name: str) -> int:
@@ -913,7 +933,7 @@ def run_stage(
             f"{stage_label} reusing persisted backend result from attempt "
             f"{attempt_number}"
         )
-    branch, commit = current_git_context()
+    pre_stage_branch, pre_stage_commit = current_git_context()
     stage_artifacts = (prompt_snapshot, output_tmp)
 
     with interrupt_guard(
@@ -1032,7 +1052,20 @@ def run_stage(
 
         try:
             parsed_report = spec.report_parser(result.report)
-            spec.report_validator(parsed_report, issue_title, branch, commit)
+            validation_branch, validation_commit = (
+                current_git_context()
+                if spec.name == "implementation"
+                else (pre_stage_branch, pre_stage_commit)
+            )
+            spec.report_validator(
+                parsed_report,
+                issue_title,
+                validation_branch,
+                validation_commit,
+                lambda candidate: resolve_repository_commit(
+                    manifest.repository_root, candidate
+                ),
+            )
             postcondition_results = validate_stage_postconditions(
                 spec=spec,
                 parsed_report=parsed_report,
@@ -1139,6 +1172,9 @@ def run_stage(
             parsed_report=parsed_report,
             usage=result.usage,
             elapsed_seconds=result.elapsed_seconds,
+            canonical_commit=(
+                validation_commit if spec.name == "implementation" else None
+            ),
         )
         enforce_budget_checks(
             config=config,

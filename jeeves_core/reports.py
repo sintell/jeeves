@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 FIELD_LINE_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z -]+): (?P<value>.*)$")
+CommitResolver = Callable[[str], str | None]
 
 
 def int_value(value: object) -> int:
@@ -208,10 +209,44 @@ def _validate_field(stage: str, field: str, actual: str, expected: str) -> None:
         )
 
 
+def _validate_commit_field(
+    stage: str,
+    actual: str,
+    expected: str,
+    resolve_commit: CommitResolver | None,
+) -> None:
+    actual_commit = actual.strip()
+    expected_commit = expected.strip()
+    if actual_commit == expected_commit:
+        return
+    if resolve_commit is None:
+        raise ReportValidationError(
+            stage=stage,
+            field="Commit",
+            expected=expected_commit,
+            actual=actual_commit,
+        )
+
+    resolved_actual = resolve_commit(actual_commit)
+    resolved_expected = resolve_commit(expected_commit)
+    if resolved_actual == resolved_expected and resolved_actual is not None:
+        return
+
+    raise ReportValidationError(
+        stage=stage,
+        field="Commit",
+        expected=expected_commit,
+        actual=actual_commit,
+    )
+
+
 def validate_implementation_report(
     report: ImplementationReport,
     *,
     issue_title: str,
+    branch: str,
+    commit: str,
+    resolve_commit: CommitResolver | None = None,
 ) -> None:
     _validate_field(
         "implementation",
@@ -219,14 +254,19 @@ def validate_implementation_report(
         report.issue_title,
         issue_title,
     )
+    _validate_field("implementation", "Branch", report.branch, branch)
+    _validate_commit_field("implementation", report.commit, commit, resolve_commit)
 
 
 def validate_review_report(
     report: ReviewReport,
     *,
     issue_title: str,
+    commit: str,
+    resolve_commit: CommitResolver | None = None,
 ) -> None:
     _validate_field("review", "Reviewed issue", report.issue_title, issue_title)
+    _validate_commit_field("review", report.reviewed_commit, commit, resolve_commit)
 
 
 def format_report(
