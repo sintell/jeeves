@@ -716,6 +716,74 @@ def run_quality_gates(
             )
 
 
+def run_resumed_quality_gates_before_review(
+    *,
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    iteration_number: int,
+    issue_heading: str,
+    issue_title: str,
+    manifest: RunManifest,
+    issue_index: int,
+    state_machine: IterationStateMachine,
+) -> None:
+    try:
+        run_quality_gates(
+            config=config,
+            log=log,
+            tmp_dir=tmp_dir,
+            iteration_number=iteration_number,
+            issue_title=issue_title,
+            manifest=manifest,
+            issue_index=issue_index,
+        )
+    except KeyboardInterrupt as exc:
+        log_stage_interrupt(log, issue_heading=issue_heading, stage="implementation")
+        record_interrupted_stage_if_started(manifest, issue_index, "implementation")
+        record_issue_failure(
+            manifest,
+            issue_index,
+            failure_category="interrupted",
+            failure_message="interrupted during implementation",
+        )
+        state_machine.transition("interrupted", stage_name="implementation")
+        raise InterruptedRunError(
+            issue_heading=issue_heading, stage="implementation"
+        ) from exc
+    except InterruptedRunError:
+        record_interrupted_stage_if_started(manifest, issue_index, "implementation")
+        record_issue_failure(
+            manifest,
+            issue_index,
+            failure_category="interrupted",
+            failure_message="interrupted during implementation",
+        )
+        state_machine.transition("interrupted", stage_name="implementation")
+        raise
+    except JeevesExit as error:
+        record_issue_failure(
+            manifest,
+            issue_index,
+            failure_category=error.details.classification or "internal_error",
+            failure_message=error.details.message,
+        )
+        state_machine.transition("failed", stage_name="implementation")
+        raise
+    except SystemExit:
+        state_machine.transition("failed", stage_name="implementation")
+        raise
+    except Exception as error:
+        record_issue_failure(
+            manifest,
+            issue_index,
+            failure_category="internal_error",
+            failure_message=f"internal harness error: {error}",
+        )
+        state_machine.transition("failed", stage_name="implementation")
+        raise
+
+
 def run_stage(
     *,
     spec: StageSpec,
@@ -1052,14 +1120,16 @@ def run_selected_iteration(
         state_before_resume == "implementation_done"
         and start_stage_index == stage_index_by_name("review")
     ):
-        run_quality_gates(
+        run_resumed_quality_gates_before_review(
             config=config,
             log=log,
             tmp_dir=tmp_dir,
             iteration_number=iteration_number,
+            issue_heading=issue_heading,
             issue_title=selected_issue_title,
             manifest=manifest,
             issue_index=issue_index,
+            state_machine=state_machine,
         )
 
     stage_issue_text = issue_text

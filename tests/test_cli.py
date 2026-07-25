@@ -2511,6 +2511,262 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     assert "from=implementation_done to=review_running" in log_text
 
 
+def test_run_loop_records_failure_when_resumed_quality_gate_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+
+    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=1,
+            stdout="gate stdout\n",
+            stderr="gate stderr\n",
+        )
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "027-issue.md"
+    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        quality_gates=("poetry run pytest",),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--quality-gate",
+            "poetry run pytest",
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_quality_gate_config(commands=config.runtime.quality_gates)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add harness-owned quality gates",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add harness-owned quality gates",
+                    "Branch: issue-27-quality-gates",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add harness-owned quality gates",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_loop(
+                config,
+                log,
+                tmp_path,
+                backend,
+                manifest,
+                loop_module.validate_resume_plan(config, manifest),
+            )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: validation_failed: quality gate failed: poetry run pytest "
+        "(exit 1)" in capsys.readouterr().err
+    )
+    assert requests == []
+    resumed_manifest = read_manifest(tmp_path)
+    issue_entry = resumed_manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "failed"
+    assert issue_entry["failure_category"] == "validation_failed"
+    assert issue_entry["failure_message"] == (
+        "quality gate failed: poetry run pytest (exit 1)"
+    )
+    assert issue_entry["stages"][0]["status"] == "completed"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=implementation_done to=failed" in log_text
+    assert "review_running" not in log_text
+
+
+def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+
+    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "027-issue.md"
+    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        quality_gates=("poetry run pytest",),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--quality-gate",
+            "poetry run pytest",
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_quality_gate_config(commands=config.runtime.quality_gates)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add harness-owned quality gates",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add harness-owned quality gates",
+                    "Branch: issue-27-quality-gates",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add harness-owned quality gates",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_loop(
+                config,
+                log,
+                tmp_path,
+                backend,
+                manifest,
+                loop_module.validate_resume_plan(config, manifest),
+            )
+
+    assert excinfo.value.stage == "implementation"
+    assert requests == []
+    resumed_manifest = read_manifest(tmp_path)
+    issue_entry = resumed_manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["failure_category"] == "interrupted"
+    assert issue_entry["failure_message"] == "interrupted during implementation"
+    assert issue_entry["stages"][0]["status"] == "interrupted"
+    assert issue_entry["stages"][0]["failure_category"] == "interrupted"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=implementation_done to=interrupted" in log_text
+    assert "review_running" not in log_text
+
+
 def test_run_loop_checks_run_budget_before_starting_resumed_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
