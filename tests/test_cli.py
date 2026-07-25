@@ -103,6 +103,29 @@ def test_parse_args_supports_legacy_positional_form(
     assert config.opencode == OpenCodeConfig(model="openai/gpt-5.4")
 
 
+def test_public_config_supports_legacy_flat_constructor() -> None:
+    config = Config(
+        issues_file=Path("docs/issues.md"),
+        instruction_file=Path("instructions.md"),
+        iterations=3,
+        model="test-model",
+        debug=True,
+        keep_temp=True,
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=Path("docs/issues.md"),
+        issues_dir=None,
+    )
+    assert config.runtime == RuntimeConfig(
+        instruction_file=Path("instructions.md"),
+        iterations=3,
+        debug=True,
+        keep_temp=True,
+    )
+    assert config.opencode == OpenCodeConfig(model="test-model")
+
+
 def test_parse_args_supports_issues_file_flag_form() -> None:
     config = parse_args(["--issues-file", "docs/issues.md", "instructions.md", "2"])
 

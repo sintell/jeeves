@@ -1,13 +1,13 @@
 # Issue 20: Decompose runtime configuration
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 5
 - **Related issues**: Builds on shared config extraction in Issue 5. Reduces coupling before issue parsing in Issue 6, backend isolation in Issue 11, and CLI extraction in Issue 12 become harder to change.
 - **Problem**: The current `Config` dataclass mixes issue source configuration, instruction file path, iteration count, OpenCode model, debug behavior, and temp retention. Modules that only need one concern receive the whole configuration object.
 - **What to build**: Split configuration into focused dataclasses while preserving command-line compatibility and existing defaults.
-- **Action plan**: Split `jeeves_core.config.Config` into focused issue-source, runtime, and OpenCode dataclasses composed by top-level `Config`; update CLI parsing/validation plus issue, loop, and OpenCode modules to accept narrower config objects where practical; adjust Issue 4 characterization tests and README only for explicit config structure impact; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Split runtime configuration into `IssueSourceConfig`, `RuntimeConfig`, and `OpenCodeConfig` composed by top-level `Config`; moved issue source file-listing and description behavior into `IssueSourceConfig`; updated CLI parsing/validation, loop usage, and OpenCode backend wiring to consume focused config objects; updated CLI characterization tests for nested config assertions and constructor compatibility helper; confirmed README usage still matches unchanged CLI surface; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Restore backward-compatible flat `jeeves_core.Config(...)` construction while keeping composed `IssueSourceConfig`, `RuntimeConfig`, and `OpenCodeConfig`; preserve current nested constructor path for CLI wiring; cover public import-based construction with characterization test; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split runtime configuration into `IssueSourceConfig`, `RuntimeConfig`, and `OpenCodeConfig` composed by top-level `Config`; moved issue source file-listing and description behavior into `IssueSourceConfig`; updated CLI parsing/validation, loop usage, and OpenCode backend wiring to consume focused config objects; updated CLI characterization tests for nested config assertions and constructor compatibility helper; confirmed README usage still matches unchanged CLI surface; restored backward-compatible flat `jeeves_core.Config(...)` construction for import-based callers while keeping composed config support; added public API characterization coverage for flat construction; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] `IssueSourceConfig` or equivalent owns `issues_file`, `issues_dir`, and source-description behavior.
   - [x] `OpenCodeConfig` or equivalent owns model selection and OpenCode-specific settings.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Restore backward-compatible flat `jeeves_core.Config(...)` construction or stop exporting it as a public package API, because `HEAD` now breaks import-based callers that previously passed `issues_file`, `instruction_file`, `iterations`, `model`, `debug`, and `keep_temp` directly.
 - **Non-goals**: Do not change CLI flags or defaults. Do not add config files. Do not change OpenCode command construction in this issue.

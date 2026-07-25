@@ -44,11 +44,64 @@ class OpenCodeConfig:
     model: str
 
 
-@dataclass(frozen=True)
+@dataclass(init=False, frozen=True)
 class Config:
     issue_source: IssueSourceConfig
     runtime: RuntimeConfig
     opencode: OpenCodeConfig
+
+    def __init__(
+        self,
+        *,
+        issue_source: IssueSourceConfig | None = None,
+        runtime: RuntimeConfig | None = None,
+        opencode: OpenCodeConfig | None = None,
+        issues_file: Path | None = None,
+        issues_dir: Path | None = None,
+        instruction_file: Path | None = None,
+        iterations: int | None = None,
+        model: str | None = None,
+        debug: bool = False,
+        keep_temp: bool = False,
+    ) -> None:
+        if issue_source is not None or runtime is not None or opencode is not None:
+            if issue_source is None or runtime is None or opencode is None:
+                raise TypeError(
+                    "issue_source, runtime, and opencode must be provided together"
+                )
+            if (
+                issues_file is not None
+                or issues_dir is not None
+                or instruction_file is not None
+                or iterations is not None
+                or model is not None
+                or debug
+                or keep_temp
+            ):
+                raise TypeError(
+                    "use either composed config objects or flat Config fields, not both"
+                )
+        else:
+            if instruction_file is None or iterations is None:
+                raise TypeError(
+                    "instruction_file and iterations are required "
+                    "for flat Config construction"
+                )
+            issue_source = IssueSourceConfig(
+                issues_file=issues_file,
+                issues_dir=issues_dir,
+            )
+            runtime = RuntimeConfig(
+                instruction_file=instruction_file,
+                iterations=iterations,
+                debug=debug,
+                keep_temp=keep_temp,
+            )
+            opencode = OpenCodeConfig(model=model or "openai/gpt-5.4")
+
+        object.__setattr__(self, "issue_source", issue_source)
+        object.__setattr__(self, "runtime", runtime)
+        object.__setattr__(self, "opencode", opencode)
 
     @property
     def issues_file(self) -> Path | None:
