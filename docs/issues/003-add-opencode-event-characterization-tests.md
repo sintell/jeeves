@@ -1,13 +1,13 @@
 # Issue 3: Add OpenCode event characterization tests
 
 - **Type**: Test
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 1
 - **Related issues**: Protects Issue 9 and Issue 10 from changing streaming/report behavior. Complements Issue 2 by covering LLM backend event semantics.
 - **Problem**: OpenCode JSON event parsing determines live terminal output, final report detection, logging, and token accounting. Those contracts are not tested before extraction.
 - **What to build**: Add pytest coverage for current OpenCode event parsing and usage aggregation behavior.
-- **Action plan**: Add isolated pytest coverage for `parse_opencode_event`, `event_report`, `event_live_message`, `UsageTotals.add_event`, and `describe_opencode_output_line` in `tests/test_opencode_events.py`; reuse direct module import pattern from existing tests; verify report-prefix and thinking/reasoning edge cases without spawning OpenCode or PTY; run `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added `tests/test_opencode_events.py` with isolated characterization coverage for OpenCode JSON parsing, invalid-line handling, configurable final-report detection, live-message filtering of thinking/reasoning parts, usage token aggregation including cache read/write counters, and debug-line summaries. Tests do not spawn OpenCode or use a PTY. Passed `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Extend `tests/test_opencode_events.py` to cover repeated `UsageTotals.add_event` accumulation and current `parse_opencode_event` behavior for valid non-object JSON lines (`[]`, `"x"`, `null`) without changing parser semantics; keep direct module import pattern and no-PTY isolation; run `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `tests/test_opencode_events.py` with isolated characterization coverage for OpenCode JSON parsing, invalid-line handling, configurable final-report detection, live-message filtering of thinking/reasoning parts, usage token aggregation including cache read/write counters, and debug-line summaries. Tests do not spawn OpenCode or use a PTY. Follow-up review fixes added multi-event `UsageTotals.add_event` accumulation coverage and explicit characterization for syntactically valid non-object JSON inputs (`[]`, `"x"`, `null`) that currently raise `AttributeError`. Passed `poetry run pytest tests/test_opencode_events.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Tests cover valid JSON event parsing into `OpenCodeEvent`.
   - [x] Tests cover invalid JSON returning `None` rather than raising.
@@ -19,4 +19,6 @@
   - [x] `poetry run pytest tests/test_opencode_events.py` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+  - [x] [Review note] Add a `UsageTotals.add_event` test that calls the method multiple times and asserts token counters accumulate across events, so the characterization suite actually locks in aggregation behavior.
+  - [x] [Review note] Add invalid-line coverage for syntactically valid non-object JSON inputs like `[]`, `"x"`, and `null`, because `parse_opencode_event` currently raises on those lines and the existing malformed-JSON test does not catch that crash path.
 - **Non-goals**: Do not change event parsing semantics in this issue. Do not introduce a backend abstraction yet.

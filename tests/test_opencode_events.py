@@ -38,6 +38,12 @@ def test_parse_opencode_event_returns_none_for_invalid_json() -> None:
     assert parse_opencode_event("not json\n") is None
 
 
+@pytest.mark.parametrize("raw_line", ["[]\n", '"x"\n', "null\n"])
+def test_parse_opencode_event_raises_for_valid_non_object_json(raw_line: str) -> None:
+    with pytest.raises(AttributeError):
+        parse_opencode_event(raw_line)
+
+
 def test_event_report_uses_configurable_prefixes() -> None:
     event = OpenCodeEvent(
         event_type="text",
@@ -91,6 +97,36 @@ def test_usage_totals_add_event_tracks_cache_tokens() -> None:
     assert usage.total_tokens == 23
     assert usage.cache_write_tokens == 3
     assert usage.cache_read_tokens == 2
+
+
+def test_usage_totals_add_event_accumulates_across_multiple_events() -> None:
+    usage = UsageTotals()
+
+    usage.add_event(
+        {
+            "input": 11,
+            "output": 7,
+            "reasoning": 5,
+            "total": 23,
+            "cache": {"write": 3, "read": 2},
+        }
+    )
+    usage.add_event(
+        {
+            "input": 2,
+            "output": 13,
+            "reasoning": 0,
+            "total": 15,
+            "cache": {"write": 1, "read": 4},
+        }
+    )
+
+    assert usage.input_tokens == 13
+    assert usage.output_tokens == 20
+    assert usage.reasoning_tokens == 5
+    assert usage.total_tokens == 38
+    assert usage.cache_write_tokens == 4
+    assert usage.cache_read_tokens == 6
 
 
 def test_describe_opencode_output_line_summarizes_event_fields() -> None:
