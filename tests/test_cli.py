@@ -126,6 +126,30 @@ def test_public_config_supports_legacy_flat_constructor() -> None:
     assert config.opencode == OpenCodeConfig(model="test-model")
 
 
+def test_public_config_supports_legacy_positional_constructor() -> None:
+    config = Config(
+        Path("docs/issues.md"),
+        None,
+        Path("instructions.md"),
+        3,
+        "test-model",
+        True,
+        True,
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=Path("docs/issues.md"),
+        issues_dir=None,
+    )
+    assert config.runtime == RuntimeConfig(
+        instruction_file=Path("instructions.md"),
+        iterations=3,
+        debug=True,
+        keep_temp=True,
+    )
+    assert config.opencode == OpenCodeConfig(model="test-model")
+
+
 def test_parse_args_supports_issues_file_flag_form() -> None:
     config = parse_args(["--issues-file", "docs/issues.md", "instructions.md", "2"])
 

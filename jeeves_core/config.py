@@ -52,10 +52,6 @@ class Config:
 
     def __init__(
         self,
-        *,
-        issue_source: IssueSourceConfig | None = None,
-        runtime: RuntimeConfig | None = None,
-        opencode: OpenCodeConfig | None = None,
         issues_file: Path | None = None,
         issues_dir: Path | None = None,
         instruction_file: Path | None = None,
@@ -63,6 +59,10 @@ class Config:
         model: str | None = None,
         debug: bool = False,
         keep_temp: bool = False,
+        *,
+        issue_source: IssueSourceConfig | None = None,
+        runtime: RuntimeConfig | None = None,
+        opencode: OpenCodeConfig | None = None,
     ) -> None:
         if issue_source is not None or runtime is not None or opencode is not None:
             if issue_source is None or runtime is None or opencode is None:
