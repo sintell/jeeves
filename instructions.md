@@ -87,7 +87,7 @@ If issue blocked other issues, update their `Blocked by` field.
 
 Update docs still needing completed implementation.
 
-Commit all task work.
+Commit all task work using Conventional Commits style.
 
 Before commit:
 
@@ -95,10 +95,13 @@ Before commit:
 - inspect full diff
 - ensure only intended files staged
 - include no secrets
+- choose a Conventional Commit subject (`type(scope): summary` when scope is useful; `type: summary` otherwise)
+- include an extended commit message body that lists important implementation changes
+- include every config, setting, environment, deployment, API, or operational change important for a human writing a CHANGELOG from commit messages
 - do not amend previous commits unless explicitly instructed
 - do not force-push
 
-Create concise git commit for completed task.
+Create git commit for completed task with a concise Conventional Commit subject and required extended message body.
 
 When finished, report in this format only:
 
