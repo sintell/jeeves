@@ -33,6 +33,9 @@ library.
 
 ## Usage
 
+Run Jeeves from inside git repository. Harness exits before starting OpenCode if
+current working directory is not in repo.
+
 ```sh
 ./jeeves.py --issues-file ISSUES.md instructions.md ITERATIONS
 ./jeeves.py --issues-dir issues/ instructions.md ITERATIONS
@@ -58,8 +61,7 @@ Options:
 - `--issues-dir DIR`: read issues from multiple readable files in a directory,
   in sorted filename order. Each selected issue is updated and reviewed in the
   file it came from.
-- If both `--issues-file` and `--issues-dir` are provided, `--issues-file` takes
-  precedence.
+- Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
 

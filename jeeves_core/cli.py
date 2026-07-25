@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,6 +24,26 @@ def positive_int(value: str) -> int:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return parsed
+
+
+def format_path(path: Path) -> str:
+    resolved = path.resolve()
+
+    try:
+        return str(resolved.relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(resolved)
+
+
+def in_git_repository(cwd: Path) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        check=False,
+        text=True,
+        cwd=cwd,
+    )
+    return result.returncode == 0
 
 
 def parse_args(argv: list[str] | None = None) -> Config:
@@ -52,6 +73,9 @@ def parse_args(argv: list[str] | None = None) -> Config:
 
     issues_file = args.issues_file
     issues_dir = args.issues_dir
+
+    if issues_file is not None and issues_dir is not None:
+        parser.error("use exactly one of --issues-file or --issues-dir")
 
     if issues_file is not None or issues_dir is not None:
         if len(args.paths) != 2:
@@ -85,21 +109,30 @@ def parse_args(argv: list[str] | None = None) -> Config:
 
 
 def validate_config(config: Config) -> None:
+    if not in_git_repository(Path.cwd()):
+        die(
+            "current working directory is not inside a git repository: "
+            f"{format_path(Path.cwd())}"
+        )
+
     if config.issues_file is not None:
         if not config.issues_file.is_file() or not os.access(
             config.issues_file, os.R_OK
         ):
-            die(f"issues file is not readable: {config.issues_file}")
+            die(f"issues file is not readable: {format_path(config.issues_file)}")
     elif config.issues_dir is not None:
         if not config.issues_dir.is_dir() or not os.access(config.issues_dir, os.R_OK):
-            die(f"issues dir is not readable: {config.issues_dir}")
+            die(f"issues dir is not readable: {format_path(config.issues_dir)}")
     else:
         die("issues file or issues dir is required")
 
     if not config.instruction_file.is_file() or not os.access(
         config.instruction_file, os.R_OK
     ):
-        die(f"instruction file is not readable: {config.instruction_file}")
+        die(
+            "instruction file is not readable: "
+            f"{format_path(config.instruction_file)}"
+        )
     if shutil.which("opencode") is None:
         die("opencode is not available on PATH")
 

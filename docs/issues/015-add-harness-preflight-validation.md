@@ -1,21 +1,21 @@
 # Issue 15: Add harness preflight validation
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 12
 - **Related issues**: Strengthens CLI behavior after orchestration is isolated. Complements Issue 16 by failing early before child processes are started.
 - **Problem**: Validation checks readable issue/instruction sources and OpenCode availability, but the harness can still fail later for avoidable reasons such as non-git workspaces or ambiguous issue-source options.
 - **What to build**: Add focused preflight checks that catch unsupported run conditions before starting OpenCode.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Tighten CLI preflight before backend startup by validating git workspace state, single issue-source selection, and readable path reporting in `jeeves_core.cli`; keep issue parsing unchanged; cover success and failure cases in `tests/test_cli.py`; update README requirements/usage text; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added CLI preflight checks for git-repository workspace state and single issue-source selection before backend startup, normalized path formatting in validation errors, covered success and failure paths in `tests/test_cli.py` without starting OpenCode, and updated README usage text for git and issue-source requirements. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Preflight verifies the current working directory is inside a git repository before any OpenCode server starts.
-  - [ ] Preflight verifies exactly one effective issue source is used and documents current precedence if both `--issues-file` and `--issues-dir` remain allowed.
-  - [ ] Preflight verifies the instruction file and selected issue source paths are reported with clear absolute or cwd-relative paths in errors.
-  - [ ] Preflight errors use consistent `jeeves:` stderr messages.
-  - [ ] Tests cover success and failure paths without requiring live OpenCode.
-  - [ ] README documents the git repository requirement near usage or requirements.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Preflight verifies the current working directory is inside a git repository before any OpenCode server starts.
+  - [x] Preflight verifies exactly one effective issue source is used and documents current precedence if both `--issues-file` and `--issues-dir` remain allowed.
+  - [x] Preflight verifies the instruction file and selected issue source paths are reported with clear absolute or cwd-relative paths in errors.
+  - [x] Preflight errors use consistent `jeeves:` stderr messages.
+  - [x] Tests cover success and failure paths without requiring live OpenCode.
+  - [x] README documents the git repository requirement near usage or requirements.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not alter issue parsing behavior. Do not start or validate OpenCode server health beyond the existing binary availability check.

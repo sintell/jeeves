@@ -10,7 +10,7 @@ import pytest
 
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.cli import parse_args
+from jeeves_core.cli import parse_args, validate_config
 from jeeves_core.config import Config
 from jeeves_core.issues import IssueSelection
 from jeeves_core.loop import build_stage_artifact_path, run_iteration, run_loop
@@ -92,6 +92,25 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
     assert config.keep_temp is True
 
 
+def test_parse_args_rejects_both_issue_source_flags(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(
+            [
+                "--issues-file",
+                "docs/issues.md",
+                "--issues-dir",
+                "docs/issues",
+                "instructions.md",
+                "1",
+            ]
+        )
+
+    assert excinfo.value.code == 2
+    assert "use exactly one of --issues-file or --issues-dir" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("iterations", ["0", "-1", "nope"])
 def test_parse_args_rejects_invalid_iterations(
     iterations: str, capsys: pytest.CaptureFixture[str]
@@ -101,6 +120,128 @@ def test_parse_args_rejects_invalid_iterations(
 
     assert excinfo.value.code == 2
     assert "argument ITERATIONS: must be a positive integer" in capsys.readouterr().err
+
+
+def test_validate_config_accepts_git_repo_with_readable_issue_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    validate_config(config)
+
+
+def test_validate_config_rejects_non_git_workspace_before_opencode_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: False)
+
+    def fail_if_checked(_name: str) -> str:
+        raise AssertionError("opencode availability checked before git preflight")
+
+    monkeypatch.setattr("jeeves_core.cli.shutil.which", fail_if_checked)
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: current working directory is not inside a git repository: ."
+        in capsys.readouterr().err
+    )
+
+
+def test_validate_config_reports_absolute_paths_for_unreadable_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing_issue_file = tmp_path / "missing-issues.md"
+    config = Config(
+        issues_file=missing_issue_file,
+        issues_dir=None,
+        instruction_file=tmp_path / "missing-instructions.md",
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        f"jeeves: issues file is not readable: {missing_issue_file.resolve()}"
+        in capsys.readouterr().err
+    )
+
+
+def test_validate_config_reports_instruction_path_with_relative_cwd_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = (
+        REPO_ROOT / "docs" / "issues" / "015-add-harness-preflight-validation.md"
+    )
+    instruction_file = REPO_ROOT / "missing-instructions.md"
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: instruction file is not readable: missing-instructions.md"
+        in capsys.readouterr().err
+    )
 
 
 class FakeBackend:
