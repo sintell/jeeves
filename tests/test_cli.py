@@ -4,7 +4,8 @@ import importlib.util
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,12 @@ from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import parse_args, validate_config
 from jeeves_core.config import Config
 from jeeves_core.issues import IssueSelection
-from jeeves_core.loop import build_stage_artifact_path, run_iteration, run_loop
+from jeeves_core.loop import (
+    InterruptedRunError,
+    build_stage_artifact_path,
+    run_iteration,
+    run_loop,
+)
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 
@@ -424,6 +430,56 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert "/caveman-review" not in output
 
 
+def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-16-graceful-interrupt-cleanup",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "016-issue.md"
+    issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+
+    class InterruptingBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            request.output_file.write_text("partial output\n", encoding="utf-8")
+            raise KeyboardInterrupt
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                InterruptingBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.stage == "implementation"
+    assert excinfo.value.issue_heading == "# Issue 16: Add graceful interrupt cleanup"
+    assert (tmp_path / "iteration-001-implement.prompt.md").is_file()
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    assert implementation_output.read_text(encoding="utf-8") == "partial output\n"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Interrupted: stage=implementation" in log_text
+    assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -568,6 +624,149 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     ]
     output = capsys.readouterr().out
     assert output.count("OpenCode web: http://127.0.0.1:4321") == 2
+
+
+def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read_fd, write_fd = os.pipe()
+    process_events: list[str] = []
+
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.stdout = None
+            self._returncode: int | None = None
+
+        def poll(self) -> int | None:
+            return self._returncode
+
+        def wait(self, timeout: float | None = None) -> int:
+            if self._returncode is None:
+                self._returncode = 130
+            return self._returncode
+
+        def terminate(self) -> None:
+            process_events.append("terminate")
+            self._returncode = 130
+
+        def kill(self) -> None:
+            process_events.append("kill")
+            self._returncode = -9
+
+    fake_process = FakeProcess()
+
+    monkeypatch.setattr(opencode_module.pty, "openpty", lambda: (read_fd, write_fd))
+    monkeypatch.setattr(
+        opencode_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: fake_process,
+    )
+    monkeypatch.setattr(
+        opencode_module,
+        "stream_process_output",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    config = Config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = opencode_module.OpenCodeRunner(
+            config,
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                )
+            )
+
+    assert process_events == ["terminate"]
+
+
+def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "016-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 16: Add graceful interrupt cleanup\n", encoding="utf-8"
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    preserved_tmp = tmp_path / "preserved-temp"
+    backend_events: list[str] = []
+    interrupted_message = (
+        "interrupted during implementation while handling "
+        "# Issue 16: Add graceful interrupt cleanup"
+    )
+
+    @contextmanager
+    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+        preserved_tmp.mkdir()
+        yield preserved_tmp
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            backend_events.append("enter")
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            backend_events.append("exit")
+
+    def fake_run_loop(
+        _config: Config, _log: LogWriter, tmp_dir: Path, _backend: object
+    ) -> int:
+        (tmp_dir / "iteration-001-implement.output").write_text(
+            "partial output\n", encoding="utf-8"
+        )
+        raise InterruptedRunError(
+            issue_heading="# Issue 16: Add graceful interrupt cleanup",
+            stage="implementation",
+        )
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr(
+        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+    )
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+
+    with pytest.raises(SystemExit) as excinfo:
+        jeeves.main([])
+
+    assert excinfo.value.code == 1
+    assert backend_events == ["enter", "exit"]
+    assert preserved_tmp.joinpath("iteration-001-implement.output").read_text(
+        encoding="utf-8"
+    ) == "partial output\n"
+    assert f"jeeves: {interrupted_message}" in capsys.readouterr().err
+    assert interrupted_message in (tmp_path / "jeeves.log").read_text(encoding="utf-8")
 
 
 def test_run_iteration_fails_with_missing_required_report_field(

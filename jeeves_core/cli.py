@@ -10,7 +10,7 @@ from pathlib import Path
 from jeeves_core.agent.opencode import OpenCodeBackend
 from jeeves_core.config import Config
 from jeeves_core.errors import die
-from jeeves_core.loop import run_loop
+from jeeves_core.loop import InterruptedRunError, run_loop
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
 
@@ -149,8 +149,19 @@ def main(argv: list[str] | None = None) -> int:
 
     log_file = Path.cwd() / "jeeves.log"
 
-    with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
-        with OpenCodeBackend(config, log, tmp_dir) as backend:
-            completed = run_loop(config, log, tmp_dir, backend)
-        log.line(f"Completed iterations: {completed}")
+    try:
+        with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
+            try:
+                with OpenCodeBackend(config, log, tmp_dir) as backend:
+                    completed = run_loop(config, log, tmp_dir, backend)
+            except InterruptedRunError as error:
+                log.line(error.message())
+                raise
+            except KeyboardInterrupt as error:
+                log.line("interrupted")
+                raise InterruptedRunError() from error
+
+            log.line(f"Completed iterations: {completed}")
+    except InterruptedRunError as error:
+        die(error.message())
     return 0

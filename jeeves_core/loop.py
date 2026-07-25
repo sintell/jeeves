@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest
@@ -29,6 +30,22 @@ from jeeves_core.reports import (
 )
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
+
+
+@dataclass
+class InterruptedRunError(Exception):
+    issue_heading: str | None = None
+    stage: str | None = None
+
+    def message(self) -> str:
+        details: list[str] = []
+        if self.stage is not None:
+            details.append(f"during {self.stage}")
+        if self.issue_heading is not None:
+            details.append(f"while handling {self.issue_heading}")
+        if not details:
+            return "interrupted"
+        return "interrupted " + " ".join(details)
 
 
 def build_stage_artifact_path(
@@ -106,13 +123,22 @@ def run_iteration(
     log.line(f"Implementation output: {output_tmp}")
     implementation_branch, implementation_commit = current_git_context()
 
-    result = backend.run(
-        AgentRequest(
-            prompt=prompt,
-            report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
-            output_file=output_tmp,
+    try:
+        result = backend.run(
+            AgentRequest(
+                prompt=prompt,
+                report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
+                output_file=output_tmp,
+            )
         )
-    )
+    except KeyboardInterrupt as exc:
+        log.line(
+            "Interrupted: stage=implementation "
+            f"issue={issue_heading} output={output_tmp}"
+        )
+        raise InterruptedRunError(
+            issue_heading=issue_heading, stage="implementation"
+        ) from exc
 
     if result.returncode != 0:
         die(f"opencode run failed while handling: {issue_heading}")
@@ -161,13 +187,20 @@ def run_iteration(
     log.line(f"Review output: {review_output_tmp}")
     _, review_commit = current_git_context()
 
-    review_result = backend.run(
-        AgentRequest(
-            prompt=review_prompt,
-            report_prefixes=REVIEW_REPORT_PREFIXES,
-            output_file=review_output_tmp,
+    try:
+        review_result = backend.run(
+            AgentRequest(
+                prompt=review_prompt,
+                report_prefixes=REVIEW_REPORT_PREFIXES,
+                output_file=review_output_tmp,
+            )
         )
-    )
+    except KeyboardInterrupt as exc:
+        log.line(
+            "Interrupted: stage=review "
+            f"issue={issue_heading} output={review_output_tmp}"
+        )
+        raise InterruptedRunError(issue_heading=issue_heading, stage="review") from exc
 
     if review_result.returncode != 0:
         die(f"opencode review failed while handling: {issue_heading}")

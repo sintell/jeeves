@@ -1,21 +1,21 @@
 # Issue 16: Add graceful interrupt cleanup
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 12
 - **Related issues**: Uses the backend/server lifecycle boundary from Issue 11 and the loop ownership from Issue 12. Complements Issue 13 because preserved artifacts should remain useful after interrupted runs.
 - **Problem**: Long-running agent harnesses need predictable behavior when interrupted. The current code attempts cleanup in normal `finally` paths but does not define a clear cancellation contract for Ctrl-C or termination during implementation/review stages.
 - **What to build**: Add explicit interrupt handling that stops child processes, stops the OpenCode server, logs partial state, and exits with a clear status.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add loop-level interrupt context for issue/stage logging, add backend/runner cancellation hooks so Ctrl-C terminates the active `opencode run` child and then closes the shared web server, keep temp artifacts through existing `--keep-temp` handling, and cover interruption paths with fake backend/server tests before running `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added loop and CLI interrupt handling that records the active issue/stage in `jeeves.log`, raises a clear non-zero `jeeves:` exit on interruption, terminates the active `opencode run` child before unwinding, and closes the shared OpenCode web server through backend teardown. Added cancellation tests for interrupted implementation runs, CLI shutdown with preserved temp artifacts, and runner child termination. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Keyboard interrupt during implementation or review terminates the active `opencode run` process.
-  - [ ] Keyboard interrupt stops the OpenCode web server before process exit.
-  - [ ] Partial stage artifacts remain available when `--keep-temp` is set.
-  - [ ] `jeeves.log` records that the run was interrupted and which issue/stage was active if known.
-  - [ ] The CLI exits non-zero on interruption with a clear `jeeves:` message.
-  - [ ] Tests cover cancellation behavior through a fake backend or controllable process seam rather than live OpenCode.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Keyboard interrupt during implementation or review terminates the active `opencode run` process.
+  - [x] Keyboard interrupt stops the OpenCode web server before process exit.
+  - [x] Partial stage artifacts remain available when `--keep-temp` is set.
+  - [x] `jeeves.log` records that the run was interrupted and which issue/stage was active if known.
+  - [x] The CLI exits non-zero on interruption with a clear `jeeves:` message.
+  - [x] Tests cover cancellation behavior through a fake backend or controllable process seam rather than live OpenCode.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement resumable runs in this issue. Do not change how completed issues are selected.

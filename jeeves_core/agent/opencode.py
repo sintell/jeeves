@@ -137,6 +137,18 @@ class OpenCodeRunner:
         self._output_file = output_file
         self._server_url = server_url
 
+    @staticmethod
+    def _stop_process(process: subprocess.Popen[bytes]) -> None:
+        if process.poll() is not None:
+            return
+
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
     def run(self, request: AgentRequest) -> OpenCodeResult:
         usage = UsageTotals()
         stream_report: dict[str, str | None] = {"report": None}
@@ -176,6 +188,10 @@ class OpenCodeRunner:
 
                 stream_process_output(master_fd, on_line, self._output_file)
                 returncode = process.wait()
+            except KeyboardInterrupt:
+                if process is not None:
+                    self._stop_process(process)
+                raise
             finally:
                 if slave_fd >= 0:
                     with contextlib.suppress(OSError):
@@ -184,7 +200,7 @@ class OpenCodeRunner:
                     with contextlib.suppress(OSError):
                         os.close(master_fd)
                 if process is not None and process.poll() is None:
-                    process.wait()
+                    self._stop_process(process)
 
         elapsed_seconds = time.monotonic() - started_at
         return OpenCodeResult(
