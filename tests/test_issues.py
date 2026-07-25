@@ -53,7 +53,15 @@ def test_extract_next_issue_selects_first_issue_with_open_acceptance(
 
 @pytest.mark.parametrize(
     "terminal_status",
-    ["Closed", "Superseded", "Rejected", "Won't do", "Wont do", "Done"],
+    [
+        "Closed",
+        "Superseded",
+        "Cancelled",
+        "Rejected",
+        "Won't do",
+        "Wont do",
+        "Done",
+    ],
 )
 def test_extract_next_issue_skips_terminal_statuses(
     tmp_path: Path, terminal_status: str

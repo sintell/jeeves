@@ -1,13 +1,13 @@
 # Issue 2: Add issue parser characterization tests
 
 - **Type**: Test
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 1
 - **Related issues**: Protects Issue 6 from changing issue selection behavior. Complements Issue 3 and Issue 4 by covering another pure subsystem before module extraction.
 - **Problem**: Issue selection currently contains important domain behavior, including terminal-status skipping and review-note follow-up handling, but it has no automated tests.
 - **What to build**: Add pytest coverage for the current issue parsing and selection behavior without changing production behavior.
-- **Action plan**: Add focused pytest characterization coverage for `extract_next_issue` and `extract_issue_by_title` using temporary issue files, exercise terminal-status and `[Review note]` selection paths without changing parser logic, and run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added `tests/test_issues.py` characterization coverage for `extract_next_issue` and `extract_issue_by_title` using temporary issue files, including first-open selection, terminal-status skipping, terminal review-note follow-up selection, and exact heading matching. Passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Extend `tests/test_issues.py` terminal-status characterization coverage to include `Cancelled`, keep `extract_next_issue` and `extract_issue_by_title` behavior unchanged, then run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extended `tests/test_issues.py` terminal-status characterization coverage to include `Cancelled` in the `extract_next_issue` skip matrix while preserving existing temporary-file coverage for first-open selection, terminal review-note follow-up selection, and exact-title extraction. Passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Tests cover selecting the first issue with unchecked acceptance criteria.
   - [x] Tests cover skipping terminal statuses such as `Closed`, `Superseded`, `Rejected`, `Won't do`, `Wont do`, and `Done`.
@@ -17,4 +17,5 @@
   - [x] `poetry run pytest tests/test_issues.py` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+  - [x] [Review note] Add characterization coverage for `Cancelled` terminal-status skipping, since `extract_next_issue` and repo instructions treat it as a terminal issue state.
 - **Non-goals**: Do not refactor issue parsing into a new module in this issue. Do not alter the Markdown issue schema.
