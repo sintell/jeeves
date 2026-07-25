@@ -147,8 +147,11 @@ During each run it also prints the opencode web URL:
 OpenCode web: http://192.168.50.166:4096
 ```
 
-Use `--keep-temp` if you want those temporary output files to remain available
-after Jeeves exits.
+Use `--keep-temp` if you want temp artifacts to remain available after Jeeves
+exits. Preserved artifact directories include `run-manifest.json`, which indexes
+run metadata plus per-issue and per-stage prompt snapshots, raw outputs, final
+reports, token usage, elapsed times, return codes, and commit hashes when
+reports provide them.
 
 ## Development
 

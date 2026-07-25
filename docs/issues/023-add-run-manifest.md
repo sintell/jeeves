@@ -6,18 +6,18 @@
 - **Related issues**: Builds on per-stage artifacts from Issue 13 and the state machine from Issue 22. Enables resumability in Issue 24, issue locking in Issue 30, and event timelines in Issue 33.
 - **Problem**: Logs and raw outputs are useful for humans, but there is no machine-readable index of a Jeeves run. Debugging, resuming, and post-run validation require correlating issue files, prompts, output files, reports, commits, usage, and elapsed times manually.
 - **What to build**: Write a `run-manifest.json` artifact that captures run-level and stage-level metadata.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add run-manifest writer for run and iteration metadata, hook it into selection/state transitions and stage execution so prompt/output/report data persists incrementally, cover success/failure/interrupt paths with loop tests using fake backends, and document preserved manifest artifacts in README before running `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `run-manifest.json` generation and incremental updates for run, issue, and stage metadata; captured stage prompt/output/report usage plus implementation and review commits from structured reports; covered success, failure, interrupt, and main-entry manifest behavior with fake backends; documented preserved manifest artifacts in README; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] A manifest is created at the start of a run with a stable run id, start time, cwd, command-line inputs, and artifact directory.
-  - [ ] Each selected issue entry includes issue file, issue title, iteration number, initial state, and final state when known.
-  - [ ] Each stage entry includes stage name, prompt snapshot path, raw output path, final report text or parsed report reference, token usage, elapsed time, backend return code, and status.
-  - [ ] Manifest updates are written after each meaningful state transition so interrupted runs leave useful partial data.
-  - [ ] Manifest records implementation and review commit hashes when available from structured reports.
-  - [ ] Manifest paths are relative to the artifact directory where practical and unambiguous.
-  - [ ] Tests validate manifest creation, stage updates, failed-stage status, and interrupted partial state using fake stages/backends.
-  - [ ] README documents the manifest when `--keep-temp` is used or when artifacts are otherwise preserved.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] A manifest is created at the start of a run with a stable run id, start time, cwd, command-line inputs, and artifact directory.
+  - [x] Each selected issue entry includes issue file, issue title, iteration number, initial state, and final state when known.
+  - [x] Each stage entry includes stage name, prompt snapshot path, raw output path, final report text or parsed report reference, token usage, elapsed time, backend return code, and status.
+  - [x] Manifest updates are written after each meaningful state transition so interrupted runs leave useful partial data.
+  - [x] Manifest records implementation and review commit hashes when available from structured reports.
+  - [x] Manifest paths are relative to the artifact directory where practical and unambiguous.
+  - [x] Tests validate manifest creation, stage updates, failed-stage status, and interrupted partial state using fake stages/backends.
+  - [x] README documents the manifest when `--keep-temp` is used or when artifacts are otherwise preserved.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement `--resume` in this issue. Do not create a long-term database or external telemetry service.

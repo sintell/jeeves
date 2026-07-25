@@ -16,6 +16,7 @@ from jeeves_core.config import (
 )
 from jeeves_core.errors import die
 from jeeves_core.loop import InterruptedRunError, run_loop
+from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
 
@@ -164,6 +165,7 @@ def validate_config(config: Config) -> None:
 def main(argv: list[str] | None = None) -> int:
     config = parse_args(argv)
     validate_config(config)
+    command_line_inputs = list(sys.argv[1:] if argv is None else argv)
 
     log_file = Path.cwd() / "jeeves.log"
 
@@ -171,18 +173,34 @@ def main(argv: list[str] | None = None) -> int:
         with make_temp_dir(config.runtime.keep_temp) as tmp_dir, LogWriter(
             log_file
         ) as log:
+            manifest = RunManifest(
+                tmp_dir,
+                cwd=Path.cwd(),
+                command_line_inputs=command_line_inputs,
+            )
+            completed = 0
             try:
                 with OpenCodeBackend(
                     config.runtime, config.opencode, log, tmp_dir
                 ) as backend:
-                    completed = run_loop(config, log, tmp_dir, backend)
+                    completed = run_loop(config, log, tmp_dir, backend, manifest)
             except InterruptedRunError as error:
+                manifest.mark_finished(
+                    status="interrupted", completed_iterations=completed
+                )
                 log.line(error.message())
                 raise
             except KeyboardInterrupt as error:
+                manifest.mark_finished(
+                    status="interrupted", completed_iterations=completed
+                )
                 log.line("interrupted")
                 raise InterruptedRunError() from error
+            except BaseException:
+                manifest.mark_finished(status="failed", completed_iterations=completed)
+                raise
 
+            manifest.mark_finished(status="completed", completed_iterations=completed)
             log.line(f"Completed iterations: {completed}")
     except InterruptedRunError as error:
         die(error.message())

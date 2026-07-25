@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -63,6 +65,10 @@ def make_config(
         ),
         opencode=OpenCodeConfig(model=model),
     )
+
+
+def read_manifest(tmp_path: Path) -> dict[str, Any]:
+    return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
 
 
 def test_help_output() -> None:
@@ -469,6 +475,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             ]
         ),
     ]
+    expected_reports = list(reports)
     backend = FakeBackend(requests, reports)
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -527,6 +534,74 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert "Reviewed issue: Isolate OpenCode backend" in output
     assert "You are running one iteration" not in output
     assert "/caveman-review" not in output
+
+    manifest = read_manifest(tmp_path)
+    assert isinstance(manifest["run_id"], str)
+    assert manifest["status"] == "running"
+    assert manifest["cwd"] == str(Path.cwd().resolve())
+    assert manifest["artifact_dir"] == str(tmp_path.resolve())
+    assert manifest["command_line_inputs"] == []
+    assert manifest["completed_iterations"] == 0
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["issue_file"] == "011-issue.md"
+    assert issue_entry["issue_title"] == "Isolate OpenCode backend"
+    assert issue_entry["iteration_number"] == 1
+    assert issue_entry["initial_state"] == "selected"
+    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["implementation_commit"] == "abc123"
+    assert issue_entry["review_commit"] == "abc123"
+    assert issue_entry["stages"] == [
+        {
+            "stage_name": "implementation",
+            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+            "raw_output_path": "iteration-001-implement.output",
+            "final_report_text": expected_reports[0],
+            "parsed_report": {
+                "issue_title": "Isolate OpenCode backend",
+                "branch": "issue-14-report-parsing",
+                "commit": "abc123",
+                "quality_gates": (
+                    "poetry run pytest; poetry run ruff check .; poetry run mypy"
+                ),
+                "assumptions": "none",
+                "follow_up": "none",
+            },
+            "token_usage": {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+                "total_tokens": 3,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+            },
+            "elapsed_time_seconds": 0.25,
+            "backend_return_code": 0,
+            "status": "completed",
+        },
+        {
+            "stage_name": "review",
+            "prompt_snapshot_path": "iteration-001-review.prompt.md",
+            "raw_output_path": "iteration-001-review.output",
+            "final_report_text": expected_reports[1],
+            "parsed_report": {
+                "issue_title": "Isolate OpenCode backend",
+                "reviewed_commit": "abc123",
+                "findings": "none",
+                "review_notes": "none",
+            },
+            "token_usage": {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+                "total_tokens": 3,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+            },
+            "elapsed_time_seconds": 0.25,
+            "backend_return_code": 0,
+            "status": "completed",
+        },
+    ]
 
 
 def test_run_iteration_reloads_issue_section_before_review(
@@ -663,6 +738,23 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Interrupted: stage=implementation" in log_text
     assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["stages"] == [
+        {
+            "stage_name": "implementation",
+            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+            "raw_output_path": "iteration-001-implement.output",
+            "final_report_text": None,
+            "parsed_report": None,
+            "token_usage": None,
+            "elapsed_time_seconds": None,
+            "backend_return_code": None,
+            "status": "interrupted",
+        }
+    ]
 
 
 def test_run_iteration_keeps_implementation_interrupt_context_after_backend_returns(
@@ -917,6 +1009,106 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
     assert "from=selected to=implementation_running" in log_text
     assert "from=implementation_running to=failed" in log_text
     assert "review_running" not in log_text
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "failed"
+    assert issue_entry["stages"] == [
+        {
+            "stage_name": "implementation",
+            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+            "raw_output_path": "iteration-001-implement.output",
+            "final_report_text": None,
+            "parsed_report": None,
+            "token_usage": {
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+                "total_tokens": 1,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+            },
+            "elapsed_time_seconds": 0.1,
+            "backend_return_code": 1,
+            "status": "failed",
+        }
+    ]
+
+
+def test_main_creates_run_manifest_with_command_line_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "023-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 23: Add run manifest\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=2,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    preserved_tmp = tmp_path / "preserved-temp"
+
+    @contextmanager
+    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+        preserved_tmp.mkdir()
+        yield preserved_tmp
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr(
+        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+    )
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.cli.run_loop",
+        lambda _config, _log, _tmp_dir, _backend, manifest: (
+            manifest.record_completed_iterations(2),
+            2,
+        )[1],
+    )
+
+    assert jeeves.main(
+        [
+            "--issues-file",
+            "docs/issues/023-add-run-manifest.md",
+            "instructions.md",
+            "2",
+        ]
+    ) == 0
+
+    manifest = json.loads(
+        (preserved_tmp / "run-manifest.json").read_text(encoding="utf-8")
+    )
+    assert isinstance(manifest["run_id"], str)
+    assert manifest["started_at"]
+    assert manifest["finished_at"]
+    assert manifest["status"] == "completed"
+    assert manifest["cwd"] == str(Path.cwd().resolve())
+    assert manifest["artifact_dir"] == str(preserved_tmp.resolve())
+    assert manifest["command_line_inputs"] == [
+        "--issues-file",
+        "docs/issues/023-add-run-manifest.md",
+        "instructions.md",
+        "2",
+    ]
+    assert manifest["completed_iterations"] == 2
+    assert manifest["selected_issues"] == []
 
 
 def test_run_iteration_marks_failed_when_review_stage_fails(
@@ -1312,7 +1504,11 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
             backend_events.append("exit")
 
     def fake_run_loop(
-        _config: Config, _log: LogWriter, tmp_dir: Path, _backend: object
+        _config: Config,
+        _log: LogWriter,
+        tmp_dir: Path,
+        _backend: object,
+        _manifest: object,
     ) -> int:
         (tmp_dir / "iteration-001-implement.output").write_text(
             "partial output\n", encoding="utf-8"

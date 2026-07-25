@@ -34,6 +34,7 @@ from jeeves_core.reports import (
     validate_implementation_report,
     validate_review_report,
 )
+from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
 
@@ -96,6 +97,8 @@ class IterationStateMachine:
     issue_title: str
     issue_file: Path
     log: LogWriter
+    manifest: RunManifest
+    issue_index: int
     state: StageState | None = None
 
     def transition(self, next_state: StageState, *, stage_name: str) -> None:
@@ -117,6 +120,7 @@ class IterationStateMachine:
             f"to={next_state}"
         )
         self.state = next_state
+        self.manifest.record_issue_state(self.issue_index, next_state)
 
 
 def _build_implementation_stage_prompt(
@@ -279,6 +283,8 @@ def run_stage(
     issue_heading: str,
     issue_title: str,
     issue_text: str,
+    manifest: RunManifest,
+    issue_index: int,
 ) -> None:
     prompt_snapshot = build_stage_artifact_path(
         tmp_dir, iteration_number, spec.artifact_slug, "prompt.md"
@@ -288,6 +294,12 @@ def run_stage(
     )
     prompt = spec.prompt_builder(config, issue_file, issue_text)
     prompt_snapshot.write_text(prompt, encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name=spec.name,
+        prompt_snapshot=prompt_snapshot,
+        raw_output=output_tmp,
+    )
 
     stage_label = spec.name.capitalize()
     log.line(f"=== {stage_label} {iteration_number}/{config.runtime.iterations} ===")
@@ -309,8 +321,28 @@ def run_stage(
             )
         )
         if result.returncode != 0:
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="failed",
+                returncode=result.returncode,
+                final_report_text=result.report,
+                parsed_report=None,
+                usage=result.usage,
+                elapsed_seconds=result.elapsed_seconds,
+            )
             die(f"opencode {spec.name} failed while handling: {issue_heading}")
         if result.report is None:
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="failed",
+                returncode=result.returncode,
+                final_report_text=None,
+                parsed_report=None,
+                usage=result.usage,
+                elapsed_seconds=result.elapsed_seconds,
+            )
             die(
                 "opencode did not return a final report starting with "
                 f"'{spec.expected_report_prefixes[0]}' for: {issue_heading}"
@@ -320,6 +352,16 @@ def run_stage(
             parsed_report = spec.report_parser(result.report)
             spec.report_validator(parsed_report, issue_title, branch, commit)
         except (ReportParseError, ReportValidationError) as exc:
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="failed",
+                returncode=result.returncode,
+                final_report_text=result.report,
+                parsed_report=None,
+                usage=result.usage,
+                elapsed_seconds=result.elapsed_seconds,
+            )
             die(str(exc))
 
         final_report = format_report(
@@ -333,6 +375,16 @@ def run_stage(
         log.line(f"{stage_label} token usage: {result.usage.summary()}")
         log.line(f"{stage_label} elapsed: {result.elapsed_seconds:.2f}s")
         spec.report_logger(log, parsed_report)
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name=spec.name,
+            status="completed",
+            returncode=result.returncode,
+            final_report_text=result.report,
+            parsed_report=parsed_report,
+            usage=result.usage,
+            elapsed_seconds=result.elapsed_seconds,
+        )
 
 
 def run_iteration(
@@ -343,9 +395,24 @@ def run_iteration(
     iteration_number: int,
     issue_file: Path,
     issue_text: str,
+    manifest: RunManifest | None = None,
 ) -> None:
+    if manifest is None:
+        manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    state_machine = IterationStateMachine(selected_issue_title, issue_file, log)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title=selected_issue_title,
+        iteration_number=iteration_number,
+        initial_state="selected",
+    )
+    state_machine = IterationStateMachine(
+        selected_issue_title,
+        issue_file,
+        log,
+        manifest,
+        issue_index,
+    )
     state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
 
@@ -373,8 +440,20 @@ def run_iteration(
                 issue_heading=issue_heading,
                 issue_title=selected_issue_title,
                 issue_text=stage_issue_text,
+                manifest=manifest,
+                issue_index=issue_index,
             )
         except InterruptedRunError:
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="interrupted",
+                returncode=None,
+                final_report_text=None,
+                parsed_report=None,
+                usage=None,
+                elapsed_seconds=None,
+            )
             state_machine.transition("interrupted", stage_name=spec.name)
             raise
         except SystemExit:
@@ -388,7 +467,10 @@ def run_loop(
     log: LogWriter,
     tmp_dir: Path,
     backend: AgentBackend,
+    manifest: RunManifest | None = None,
 ) -> int:
+    if manifest is None:
+        manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
     completed = 0
 
     while completed < config.runtime.iterations:
@@ -409,7 +491,9 @@ def run_loop(
             completed + 1,
             issue.issue_file,
             issue.text,
+            manifest,
         )
         completed += 1
+        manifest.record_completed_iterations(completed)
 
     return completed
