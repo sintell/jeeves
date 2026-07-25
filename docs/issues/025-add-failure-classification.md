@@ -1,13 +1,13 @@
 # Issue 25: Add failure classification
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 14, Issue 22
 - **Related issues**: Builds on structured report parsing from Issue 14 and state tracking from Issue 22. Makes manifests in Issue 23 and resumability in Issue 24 more reliable.
 - **Problem**: Harness failures currently terminate through generic fatal messages. Users and future automation cannot reliably distinguish backend startup failure, backend run failure, missing report, invalid report, validation failure, interruption, or internal harness errors.
 - **What to build**: Introduce stable failure categories and use them consistently in errors, logs, manifests, and tests.
-- **Action plan**: Add shared failure classification model for harness exits, thread it through loop stage errors and manifest writes, split missing-report vs invalid-report and backend-start vs backend-run paths, add focused loop/CLI tests for each category, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added classified harness failures across stage execution and top-level run handling, recorded failure category/message in manifests, logged category with issue/stage/artifacts, split backend start vs run and missing report vs invalid/validation errors, covered categories with loop and CLI tests, and documented user-visible failure names in `README.md`. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Action plan**: Persist selected-issue `failure_category` and `failure_message` when stage setup fails before `run_stage()` records a stage entry, wire that through review-stage issue reload and other pre-backend setup failures without changing existing stage-finish behavior, add focused manifest coverage for interrupted/internal-error setup paths, and run targeted `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added classified harness failures across stage execution and top-level run handling, recorded failure category/message in manifests, logged category with issue/stage/artifacts, split backend start vs run and missing report vs invalid/validation errors, covered categories with loop and CLI tests, and documented user-visible failure names in `README.md`. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`. Review-fix follow-up: selected-issue manifest entries now persist `failure_category`/`failure_message` when review-stage setup aborts before `run_stage()` starts, including interrupted issue reloads and pre-backend internal errors. Follow-up quality gates passed: `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Failure categories include at least `backend_start_failed`, `backend_run_failed`, `missing_report`, `invalid_report`, `validation_failed`, `interrupted`, and `internal_error` or equivalent names.
   - [x] User-facing error messages still start with `jeeves:` and include concise context.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Persist `failure_category` and `failure_message` on the selected issue when review-stage setup fails before `run_stage()` starts, such as `load_stage_issue_text()` interruption or failure, instead of leaving the issue manifest interrupted/failed with no classification.
 - **Non-goals**: Do not add retry policy. Do not change final report prompt contracts except where needed for structured validation already covered by Issue 14.

@@ -513,6 +513,20 @@ def record_interrupted_stage_if_started(
         return
 
 
+def record_issue_failure(
+    manifest: RunManifest,
+    issue_index: int,
+    *,
+    failure_category: str,
+    failure_message: str,
+) -> None:
+    manifest.record_issue_failure(
+        issue_index,
+        failure_category=failure_category,
+        failure_message=failure_message,
+    )
+
+
 def failure_details(
     *,
     classification: str,
@@ -842,15 +856,45 @@ def run_selected_iteration(
         except KeyboardInterrupt as exc:
             log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
+            record_issue_failure(
+                manifest,
+                issue_index,
+                failure_category="interrupted",
+                failure_message=f"interrupted during {spec.name}",
+            )
             state_machine.transition("interrupted", stage_name=spec.name)
             raise InterruptedRunError(
                 issue_heading=issue_heading, stage=spec.name
             ) from exc
-        except InterruptedRunError:
+        except InterruptedRunError as error:
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
+            record_issue_failure(
+                manifest,
+                issue_index,
+                failure_category="interrupted",
+                failure_message=f"interrupted during {spec.name}",
+            )
             state_machine.transition("interrupted", stage_name=spec.name)
             raise
+        except JeevesExit as error:
+            record_issue_failure(
+                manifest,
+                issue_index,
+                failure_category=error.details.classification or "internal_error",
+                failure_message=error.details.message,
+            )
+            state_machine.transition("failed", stage_name=spec.name)
+            raise
         except SystemExit:
+            state_machine.transition("failed", stage_name=spec.name)
+            raise
+        except Exception as error:
+            record_issue_failure(
+                manifest,
+                issue_index,
+                failure_category="internal_error",
+                failure_message=f"internal harness error: {error}",
+            )
             state_machine.transition("failed", stage_name=spec.name)
             raise
         state_machine.transition(completed_stage_state(spec), stage_name=spec.name)

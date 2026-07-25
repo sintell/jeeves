@@ -1071,6 +1071,74 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["current_state"] == "interrupted"
     assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["failure_category"] == "interrupted"
+    assert issue_entry["failure_message"] == "interrupted during review"
+    assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
+        "implementation"
+    ]
+    assert issue_entry["stages"][0]["status"] == "completed"
+
+
+def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_crashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-25-failure-classification",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "025-issue.md"
+    issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add failure classification",
+                    "Branch: issue-25-failure-classification",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.load_stage_issue_text",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(RuntimeError, match="boom"):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["current_state"] == "failed"
+    assert issue_entry["final_state"] == "failed"
+    assert issue_entry["failure_category"] == "internal_error"
+    assert issue_entry["failure_message"] == "internal harness error: boom"
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
         "implementation"
     ]

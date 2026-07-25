@@ -177,6 +177,18 @@ class RunManifest:
             issue_entry["final_state"] = state
         self._write()
 
+    def record_issue_failure(
+        self,
+        issue_index: int,
+        *,
+        failure_category: str | None,
+        failure_message: str | None,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["failure_category"] = failure_category
+        issue_entry["failure_message"] = failure_message
+        self._write()
+
     def record_stage_start(
         self,
         issue_index: int,
