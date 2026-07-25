@@ -1,0 +1,24 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from jeeves_core.reports import UsageTotals
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    prompt: str
+    report_prefixes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    returncode: int
+    report: str | None
+    usage: UsageTotals
+    elapsed_seconds: float
+
+
+class AgentBackend(Protocol):
+    def run(self, request: AgentRequest) -> AgentResult: ...

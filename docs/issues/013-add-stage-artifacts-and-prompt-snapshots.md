@@ -2,7 +2,7 @@
 
 - **Type**: Harness reliability
 - **Status**: Open
-- **Blocked by**: Issue 11, Issue 12
+- **Blocked by**: Issue 12
 - **Related issues**: Builds on the stage/backend boundary from Issue 11 and Issue 12. Supports debugging structured reports in Issue 14.
 - **Problem**: Raw OpenCode output files currently use fixed names per temp directory, which makes multi-iteration artifact inspection ambiguous. Prompt text is not saved as a first-class artifact.
 - **What to build**: Create stable per-iteration, per-stage artifact paths for raw output and prompt snapshots.

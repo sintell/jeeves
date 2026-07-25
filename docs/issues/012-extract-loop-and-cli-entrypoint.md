@@ -2,7 +2,7 @@
 
 - **Type**: Refactor
 - **Status**: Open
-- **Blocked by**: Issue 5, Issue 6, Issue 7, Issue 11
+- **Blocked by**: Issue 5, Issue 6, Issue 7
 - **Related issues**: Completes the single-responsibility split started in Issue 5. Future harness hardening in Issue 13 through Issue 16 should build on this structure.
 - **Problem**: The top-level script still owns application orchestration, CLI parsing, temp directory lifecycle, and stage sequencing after lower-level modules are extracted.
 - **What to build**: Move CLI and loop orchestration into package modules, leaving `jeeves.py` as a compatibility shim.
