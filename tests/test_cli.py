@@ -1419,6 +1419,129 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
     assert issue_entry["budget_checks"][-1]["stage_name"] == "implementation"
 
 
+def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "026-issue.md"
+    issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        budgets=BudgetConfig(max_run_tokens=10),
+    )
+    original_parse_implementation_report = loop_module.parse_implementation_report
+    initial_backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add token and cost budgets",
+                    "Branch: issue-26-budgets",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.parse_implementation_report",
+        lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--max-run-tokens",
+            "10",
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                initial_backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+            )
+
+    resumed_manifest = RunManifest.load(tmp_path / "run-manifest.json")
+    resumed_config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        budgets=BudgetConfig(max_run_tokens=10),
+    )
+    requests: list[AgentRequest] = []
+    review_backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add token and cost budgets",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.parse_implementation_report",
+        original_parse_implementation_report,
+    )
+
+    with LogWriter(tmp_path / "resume.log") as log:
+        completed = run_loop(
+            resumed_config,
+            log,
+            tmp_path,
+            review_backend,
+            resumed_manifest,
+            loop_module.validate_resume_plan(resumed_config, resumed_manifest),
+        )
+
+    assert completed == 1
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-review.output"
+    ]
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
+        "implementation",
+        "review",
+    ]
+    assert issue_entry["stages"][0]["status"] == "completed"
+    assert issue_entry["stages"][0]["attempt_number"] == 1
+
+
 def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast
 
-from jeeves_core.agent.types import AgentBackend, AgentRequest
+from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
 from jeeves_core.config import Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
@@ -607,35 +607,56 @@ def run_stage(
     manifest: RunManifest,
     issue_index: int,
 ) -> None:
-    attempt_number = manifest.stage_attempt_count(issue_index, spec.name) + 1
-    prompt_snapshot = build_stage_artifact_path(
-        tmp_dir,
-        iteration_number,
-        spec.artifact_slug,
-        "prompt.md",
-        attempt_number=attempt_number,
+    persisted_result = manifest.load_persisted_stage_backend_result(
+        issue_index, spec.name
     )
-    output_tmp = build_stage_artifact_path(
-        tmp_dir,
-        iteration_number,
-        spec.artifact_slug,
-        "output",
-        attempt_number=attempt_number,
+    attempt_number = (
+        persisted_result.attempt_number
+        if persisted_result is not None
+        else manifest.stage_attempt_count(issue_index, spec.name) + 1
+    )
+    prompt_snapshot = (
+        persisted_result.prompt_snapshot
+        if persisted_result is not None
+        else build_stage_artifact_path(
+            tmp_dir,
+            iteration_number,
+            spec.artifact_slug,
+            "prompt.md",
+            attempt_number=attempt_number,
+        )
+    )
+    output_tmp = (
+        persisted_result.raw_output
+        if persisted_result is not None
+        else build_stage_artifact_path(
+            tmp_dir,
+            iteration_number,
+            spec.artifact_slug,
+            "output",
+            attempt_number=attempt_number,
+        )
     )
     prompt = spec.prompt_builder(config, issue_file, issue_text)
-    prompt_snapshot.write_text(prompt, encoding="utf-8")
-    manifest.record_stage_start(
-        issue_index,
-        stage_name=spec.name,
-        prompt_snapshot=prompt_snapshot,
-        raw_output=output_tmp,
-        attempt_number=attempt_number,
-    )
+    if persisted_result is None:
+        prompt_snapshot.write_text(prompt, encoding="utf-8")
+        manifest.record_stage_start(
+            issue_index,
+            stage_name=spec.name,
+            prompt_snapshot=prompt_snapshot,
+            raw_output=output_tmp,
+            attempt_number=attempt_number,
+        )
 
     stage_label = spec.name.capitalize()
     log.line(f"=== {stage_label} {iteration_number}/{config.runtime.iterations} ===")
     log.line(f"{stage_label} prompt: {prompt_snapshot}")
     log.line(f"{stage_label} output: {output_tmp}")
+    if persisted_result is not None:
+        log.line(
+            f"{stage_label} reusing persisted backend result from attempt "
+            f"{attempt_number}"
+        )
     branch, commit = current_git_context()
     stage_artifacts = (prompt_snapshot, output_tmp)
 
@@ -646,11 +667,20 @@ def run_stage(
         output_file=output_tmp,
     ):
         try:
-            result = backend.run(
-                AgentRequest(
-                    prompt=prompt,
-                    report_prefixes=spec.expected_report_prefixes,
-                    output_file=output_tmp,
+            result = (
+                AgentResult(
+                    returncode=persisted_result.returncode,
+                    report=persisted_result.final_report_text,
+                    usage=persisted_result.usage,
+                    elapsed_seconds=persisted_result.elapsed_seconds,
+                )
+                if persisted_result is not None
+                else backend.run(
+                    AgentRequest(
+                        prompt=prompt,
+                        report_prefixes=spec.expected_report_prefixes,
+                        output_file=output_tmp,
+                    )
                 )
             )
         except JeevesExit as error:
@@ -675,14 +705,15 @@ def run_stage(
                 failure_message=details.message,
             )
             raise JeevesExit(details) from error
-        manifest.record_stage_backend_result(
-            issue_index,
-            stage_name=spec.name,
-            returncode=result.returncode,
-            final_report_text=result.report,
-            usage=result.usage,
-            elapsed_seconds=result.elapsed_seconds,
-        )
+        if persisted_result is None:
+            manifest.record_stage_backend_result(
+                issue_index,
+                stage_name=spec.name,
+                returncode=result.returncode,
+                final_report_text=result.report,
+                usage=result.usage,
+                elapsed_seconds=result.elapsed_seconds,
+            )
         if result.returncode != 0:
             details = failure_details(
                 classification="backend_run_failed",

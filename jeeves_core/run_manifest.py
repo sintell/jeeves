@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,6 +16,17 @@ if TYPE_CHECKING:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class PersistedStageBackendResult:
+    attempt_number: int
+    prompt_snapshot: Path
+    raw_output: Path
+    returncode: int
+    final_report_text: str
+    usage: UsageTotals
+    elapsed_seconds: float
 
 
 class RunManifest:
@@ -81,6 +92,14 @@ class RunManifest:
             return str(resolved.relative_to(self._artifact_dir))
         except ValueError:
             return str(resolved)
+
+    def _resolve_recorded_path(self, path_value: object) -> Path | None:
+        if not isinstance(path_value, str) or not path_value:
+            return None
+        path = Path(path_value)
+        if path.is_absolute():
+            return path
+        return self._artifact_dir / path
 
     def _issues(self) -> list[dict[str, object]]:
         return self._data["selected_issues"]  # type: ignore[return-value]
@@ -297,6 +316,47 @@ class RunManifest:
         stage_entry["token_usage"] = None if usage is None else asdict(usage)
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
         self._write()
+
+    def load_persisted_stage_backend_result(
+        self, issue_index: int, stage_name: str
+    ) -> PersistedStageBackendResult | None:
+        try:
+            stage_entry = self._stage_entry(issue_index, stage_name)
+        except KeyError:
+            return None
+        if stage_entry.get("status") != "interrupted":
+            return None
+
+        attempt_number = stage_entry.get("attempt_number")
+        prompt_snapshot = self._resolve_recorded_path(
+            stage_entry.get("prompt_snapshot_path")
+        )
+        raw_output = self._resolve_recorded_path(stage_entry.get("raw_output_path"))
+        returncode = stage_entry.get("backend_return_code")
+        final_report_text = stage_entry.get("final_report_text")
+        usage_value = stage_entry.get("token_usage")
+        elapsed_seconds = stage_entry.get("elapsed_time_seconds")
+        if (
+            not isinstance(attempt_number, int)
+            or prompt_snapshot is None
+            or raw_output is None
+            or not isinstance(returncode, int)
+            or returncode != 0
+            or not isinstance(final_report_text, str)
+            or not isinstance(usage_value, dict)
+            or not isinstance(elapsed_seconds, int | float)
+        ):
+            return None
+
+        return PersistedStageBackendResult(
+            attempt_number=attempt_number,
+            prompt_snapshot=prompt_snapshot,
+            raw_output=raw_output,
+            returncode=returncode,
+            final_report_text=final_report_text,
+            usage=UsageTotals.from_dict(usage_value),
+            elapsed_seconds=float(elapsed_seconds),
+        )
 
     def record_stage_interrupted(
         self,
