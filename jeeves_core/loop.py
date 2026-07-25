@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +47,23 @@ class InterruptedRunError(Exception):
         if not details:
             return "interrupted"
         return "interrupted " + " ".join(details)
+
+
+@contextmanager
+def interrupt_guard(
+    log: LogWriter,
+    *,
+    issue_heading: str,
+    stage: str,
+    output_file: Path,
+):
+    try:
+        yield
+    except KeyboardInterrupt as exc:
+        log.line(
+            f"Interrupted: stage={stage} issue={issue_heading} output={output_file}"
+        )
+        raise InterruptedRunError(issue_heading=issue_heading, stage=stage) from exc
 
 
 def build_stage_artifact_path(
@@ -123,7 +141,12 @@ def run_iteration(
     log.line(f"Implementation output: {output_tmp}")
     implementation_branch, implementation_commit = current_git_context()
 
-    try:
+    with interrupt_guard(
+        log,
+        issue_heading=issue_heading,
+        stage="implementation",
+        output_file=output_tmp,
+    ):
         result = backend.run(
             AgentRequest(
                 prompt=prompt,
@@ -131,50 +154,41 @@ def run_iteration(
                 output_file=output_tmp,
             )
         )
-    except KeyboardInterrupt as exc:
-        log.line(
-            "Interrupted: stage=implementation "
-            f"issue={issue_heading} output={output_tmp}"
+        if result.returncode != 0:
+            die(f"opencode run failed while handling: {issue_heading}")
+        if result.report is None:
+            die(
+                "opencode did not return a final report starting with "
+                f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_heading}"
+            )
+
+        try:
+            implementation_report = parse_implementation_report(result.report)
+            validate_implementation_report(
+                implementation_report,
+                issue_title=selected_issue_title,
+                branch=implementation_branch,
+                commit=implementation_commit,
+            )
+        except (ReportParseError, ReportValidationError) as exc:
+            die(str(exc))
+
+        final_report = format_report(
+            result.report,
+            result.usage,
+            result.elapsed_seconds,
+            line_formatter=lambda line: style(line, MUTED),
         )
-        raise InterruptedRunError(
-            issue_heading=issue_heading, stage="implementation"
-        ) from exc
+        print(final_report, end="\n\n\n")
 
-    if result.returncode != 0:
-        die(f"opencode run failed while handling: {issue_heading}")
-    if result.report is None:
-        die(
-            "opencode did not return a final report starting with "
-            f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_heading}"
-        )
-
-    try:
-        implementation_report = parse_implementation_report(result.report)
-        validate_implementation_report(
-            implementation_report,
-            issue_title=selected_issue_title,
-            branch=implementation_branch,
-            commit=implementation_commit,
-        )
-    except (ReportParseError, ReportValidationError) as exc:
-        die(str(exc))
-
-    final_report = format_report(
-        result.report,
-        result.usage,
-        result.elapsed_seconds,
-        line_formatter=lambda line: style(line, MUTED),
-    )
-    print(final_report, end="\n\n\n")
-
-    log.line(f"Token usage: {result.usage.summary()}")
-    log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
-    log.line(f"Implementation issue title: {implementation_report.issue_title}")
-    log.line(f"Implementation branch: {implementation_report.branch}")
-    log.line(f"Implementation commit: {implementation_report.commit}")
-    log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
-    log.line(f"Implementation assumptions: {implementation_report.assumptions}")
-    log.line(f"Implementation follow-up: {implementation_report.follow_up}")
+        log.line(f"Token usage: {result.usage.summary()}")
+        log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
+        log.line(f"Implementation issue title: {implementation_report.issue_title}")
+        log.line(f"Implementation branch: {implementation_report.branch}")
+        log.line(f"Implementation commit: {implementation_report.commit}")
+        log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
+        log.line(f"Implementation assumptions: {implementation_report.assumptions}")
+        log.line(f"Implementation follow-up: {implementation_report.follow_up}")
 
     review_issue_text = extract_issue_by_title(issue_file, issue_heading)
     if review_issue_text is None:
@@ -187,7 +201,12 @@ def run_iteration(
     log.line(f"Review output: {review_output_tmp}")
     _, review_commit = current_git_context()
 
-    try:
+    with interrupt_guard(
+        log,
+        issue_heading=issue_heading,
+        stage="review",
+        output_file=review_output_tmp,
+    ):
         review_result = backend.run(
             AgentRequest(
                 prompt=review_prompt,
@@ -195,45 +214,38 @@ def run_iteration(
                 output_file=review_output_tmp,
             )
         )
-    except KeyboardInterrupt as exc:
-        log.line(
-            "Interrupted: stage=review "
-            f"issue={issue_heading} output={review_output_tmp}"
+        if review_result.returncode != 0:
+            die(f"opencode review failed while handling: {issue_heading}")
+        if review_result.report is None:
+            die(
+                "opencode did not return a final report starting with "
+                f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_heading}"
+            )
+
+        try:
+            parsed_review_report = parse_review_report(review_result.report)
+            validate_review_report(
+                parsed_review_report,
+                issue_title=selected_issue_title,
+                commit=review_commit,
+            )
+        except (ReportParseError, ReportValidationError) as exc:
+            die(str(exc))
+
+        review_final_report = format_report(
+            review_result.report,
+            review_result.usage,
+            review_result.elapsed_seconds,
+            line_formatter=lambda line: style(line, MUTED),
         )
-        raise InterruptedRunError(issue_heading=issue_heading, stage="review") from exc
+        print(review_final_report, end="\n\n\n")
 
-    if review_result.returncode != 0:
-        die(f"opencode review failed while handling: {issue_heading}")
-    if review_result.report is None:
-        die(
-            "opencode did not return a final report starting with "
-            f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_heading}"
-        )
-
-    try:
-        parsed_review_report = parse_review_report(review_result.report)
-        validate_review_report(
-            parsed_review_report,
-            issue_title=selected_issue_title,
-            commit=review_commit,
-        )
-    except (ReportParseError, ReportValidationError) as exc:
-        die(str(exc))
-
-    review_final_report = format_report(
-        review_result.report,
-        review_result.usage,
-        review_result.elapsed_seconds,
-        line_formatter=lambda line: style(line, MUTED),
-    )
-    print(review_final_report, end="\n\n\n")
-
-    log.line(f"Review token usage: {review_result.usage.summary()}")
-    log.line(f"Review elapsed: {review_result.elapsed_seconds:.2f}s")
-    log.line(f"Review issue title: {parsed_review_report.issue_title}")
-    log.line(f"Review commit: {parsed_review_report.reviewed_commit}")
-    log.line(f"Review findings: {parsed_review_report.findings}")
-    log.line(f"Review notes: {parsed_review_report.review_notes}")
+        log.line(f"Review token usage: {review_result.usage.summary()}")
+        log.line(f"Review elapsed: {review_result.elapsed_seconds:.2f}s")
+        log.line(f"Review issue title: {parsed_review_report.issue_title}")
+        log.line(f"Review commit: {parsed_review_report.reviewed_commit}")
+        log.line(f"Review findings: {parsed_review_report.findings}")
+        log.line(f"Review notes: {parsed_review_report.review_notes}")
 
 
 def run_loop(

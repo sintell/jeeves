@@ -6,8 +6,8 @@
 - **Related issues**: Uses the backend/server lifecycle boundary from Issue 11 and the loop ownership from Issue 12. Complements Issue 13 because preserved artifacts should remain useful after interrupted runs.
 - **Problem**: Long-running agent harnesses need predictable behavior when interrupted. The current code attempts cleanup in normal `finally` paths but does not define a clear cancellation contract for Ctrl-C or termination during implementation/review stages.
 - **What to build**: Add explicit interrupt handling that stops child processes, stops the OpenCode server, logs partial state, and exits with a clear status.
-- **Action plan**: Add loop-level interrupt context for issue/stage logging, add backend/runner cancellation hooks so Ctrl-C terminates the active `opencode run` child and then closes the shared web server, keep temp artifacts through existing `--keep-temp` handling, and cover interruption paths with fake backend/server tests before running `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added loop and CLI interrupt handling that records the active issue/stage in `jeeves.log`, raises a clear non-zero `jeeves:` exit on interruption, terminates the active `opencode run` child before unwinding, and closes the shared OpenCode web server through backend teardown. Added cancellation tests for interrupted implementation runs, CLI shutdown with preserved temp artifacts, and runner child termination. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Extend loop interrupt guard to cover full implementation and review stage bodies, keep issue/stage logging and `jeeves:` interruption messaging stage-specific even after `backend.run` returns, add fake-backend tests for post-run interrupts in both stages, then rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added shared loop interrupt guard around full implementation and review stage bodies so Ctrl-C during parsing, formatting, or stage logging still records active issue/stage and raises stage-specific `jeeves:` interruption errors. Added fake-backend tests for post-run interrupts in implementation and review, alongside existing cleanup coverage. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Keyboard interrupt during implementation or review terminates the active `opencode run` process.
   - [x] Keyboard interrupt stops the OpenCode web server before process exit.
@@ -18,4 +18,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Wrap the full implementation and review stage bodies in interrupt context so Ctrl-C after `backend.run` still logs the active issue/stage and exits with a stage-specific `jeeves:` message.
 - **Non-goals**: Do not implement resumable runs in this issue. Do not change how completed issues are selected.

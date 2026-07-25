@@ -480,6 +480,136 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
 
 
+def test_run_iteration_keeps_implementation_interrupt_context_after_backend_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-16-graceful-interrupt-cleanup",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "016-issue.md"
+    issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add graceful interrupt cleanup",
+                    "Branch: issue-16-graceful-interrupt-cleanup",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.parse_implementation_report",
+        lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.stage == "implementation"
+    assert excinfo.value.issue_heading == "# Issue 16: Add graceful interrupt cleanup"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Interrupted: stage=implementation" in log_text
+    assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+
+def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-16-graceful-interrupt-cleanup",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "016-issue.md"
+    issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add graceful interrupt cleanup",
+                    "Branch: issue-16-graceful-interrupt-cleanup",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add graceful interrupt cleanup",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.parse_review_report",
+        lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.stage == "review"
+    assert excinfo.value.issue_heading == "# Issue 16: Add graceful interrupt cleanup"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Interrupted: stage=review" in log_text
+    assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
