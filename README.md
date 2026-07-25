@@ -118,7 +118,7 @@ For every iteration, Jeeves:
 
 1. Reads the issues file and extracts the next actionable issue.
 2. Builds a prompt from the instruction file and issue section.
-3. Starts one `opencode web --port 0 --mdns --print-logs` server if work exists.
+3. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
 4. Runs prompts with `opencode run --attach` against that server.
 5. Streams live assistant text to the terminal.
 6. Writes raw opencode output to a temporary file.
@@ -139,10 +139,10 @@ Jeeves appends run details to:
 jeeves.log
 ```
 
-During each run it also prints the local opencode web URL:
+During each run it also prints the opencode web URL:
 
 ```sh
-OpenCode web: http://localhost:4096
+OpenCode web: http://192.168.50.166:4096
 ```
 
 Use `--keep-temp` if you want those temporary output files to remain available

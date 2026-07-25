@@ -25,7 +25,8 @@ BOLD = "\033[1m"
 MUTED = "\033[90m"
 RESET = "\033[0m"
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-LOCAL_URL_RE = re.compile(r"https?://localhost:\d+")
+OPENCODE_HOSTNAME = "192.168.50.166"
+OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 
 
 def color_enabled() -> bool:
@@ -490,6 +491,8 @@ class OpenCodeServer:
             [
                 "opencode",
                 "web",
+                "--hostname",
+                OPENCODE_HOSTNAME,
                 "--port",
                 "0",
                 "--mdns",
@@ -513,7 +516,7 @@ class OpenCodeServer:
                 break
 
         self.stop()
-        die(f"opencode web did not report a localhost URL; see {self._output_file}")
+        die(f"opencode web did not report a web URL; see {self._output_file}")
 
     def stop(self) -> None:
         if self._process is not None and self._process.poll() is None:
@@ -537,9 +540,9 @@ class OpenCodeServer:
                 output.flush()
 
                 if self.local_url is None:
-                    match = LOCAL_URL_RE.search(strip_ansi(line))
+                    match = OPENCODE_WEB_URL_RE.search(strip_ansi(line))
                     if match is not None:
-                        self.local_url = match.group(0)
+                        self.local_url = match.group(0).rstrip("/")
                         self._ready.set()
 
         self._ready.set()
