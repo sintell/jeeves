@@ -17,7 +17,10 @@ def event_text(event: OpenCodeEvent) -> str:
 
 
 def event_text_preview(event: OpenCodeEvent) -> str:
-    return str(event.part.get("text") or "")
+    text = event.part.get("text")
+    if text is None:
+        return ""
+    return text if isinstance(text, str) else str(text)
 
 
 def event_tool(event: OpenCodeEvent) -> str:

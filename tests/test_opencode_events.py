@@ -204,6 +204,23 @@ def test_describe_opencode_output_line_preserves_non_string_text_visibility() ->
     assert summary == "event=text part=text text_len=3 text_preview='123'"
 
 
+@pytest.mark.parametrize(
+    ("raw_line", "expected"),
+    [
+        ('{"type":"text","part":{"type":"text","text":0}}\n', "0"),
+        ('{"type":"text","part":{"type":"text","text":false}}\n', "False"),
+    ],
+)
+def test_describe_opencode_output_line_preserves_falsy_non_string_text_visibility(
+    raw_line: str, expected: str
+) -> None:
+    summary = describe_opencode_output_line(raw_line)
+
+    assert summary == (
+        f"event=text part=text text_len={len(expected)} text_preview={expected!r}"
+    )
+
+
 def test_log_opencode_event_preserves_non_string_text_visibility(
     tmp_path: Path,
 ) -> None:
@@ -219,6 +236,27 @@ def test_log_opencode_event_preserves_non_string_text_visibility(
         log_opencode_event(log, event, usage)
 
     assert log_path.read_text(encoding="utf-8") == "[text]\n123\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [(0, "0"), (False, "False")],
+)
+def test_log_opencode_event_preserves_falsy_non_string_text_visibility(
+    tmp_path: Path, text: object, expected: str
+) -> None:
+    log_path = tmp_path / "run.log"
+    usage = UsageTotals()
+    event = OpenCodeEvent(
+        event_type="text",
+        part={"type": "text", "text": text},
+        json_line="{}",
+    )
+
+    with LogWriter(log_path) as log:
+        log_opencode_event(log, event, usage)
+
+    assert log_path.read_text(encoding="utf-8") == f"[text]\n{expected}\n"
 
 
 def test_describe_opencode_output_line_summarizes_raw_lines() -> None:
