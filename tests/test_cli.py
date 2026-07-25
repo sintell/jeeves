@@ -2183,10 +2183,15 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                 elapsed_seconds=0.1,
             )
 
-    def fake_find_next_issue(_: Config) -> object | None:
+    def fake_find_next_issue_with_lock(
+        *_args: object, **_kwargs: object
+    ) -> object | None:
         return selections.pop(0)
 
-    monkeypatch.setattr("jeeves_core.loop.find_next_issue", fake_find_next_issue)
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        fake_find_next_issue_with_lock,
+    )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
         completed = run_loop(config, log, tmp_path, FakeLoopBackend())
@@ -2196,6 +2201,72 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         ("Implemented issue", "iteration-001-implement.output"),
         ("Reviewed issue", "iteration-001-review.output"),
     ]
+
+
+def test_run_loop_releases_issue_lock_after_completed_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "030-issue.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 30: Add issue locking",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] Add locking",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add issue locking",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add issue locking",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(config, log, tmp_path, backend, manifest)
+
+    assert completed == 1
+    assert list((tmp_path / ".jeeves-locks").glob("*.lock.json")) == []
 
 
 def test_run_loop_resumes_when_implementation_never_started(

@@ -161,6 +161,13 @@ class RunManifest:
     def selected_issues(self) -> list[dict[str, object]]:
         return self._issues()
 
+    @property
+    def run_id(self) -> str:
+        value = self._data.get("run_id")
+        if isinstance(value, str):
+            return value
+        raise TypeError("manifest run_id must be a string")
+
     def _issue_entry(self, issue_index: int) -> dict[str, object]:
         return self._issues()[issue_index]
 

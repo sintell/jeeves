@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import re
+import socket
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug or "issue"
+
+
+def _pid_exists(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError as error:
+        if error.errno == errno.ESRCH:
+            return False
+        if error.errno == errno.EPERM:
+            return True
+        raise
+    return True
+
+
+@dataclass(frozen=True)
+class IssueLockRecord:
+    issue_file: str
+    issue_title: str
+    run_id: str
+    process_id: int
+    hostname: str
+    started_at: str
+    artifact_path: str
+
+
+@dataclass(frozen=True)
+class IssueLockOwner:
+    run_id: str
+    artifact_path: Path
+    process_id: int
+    hostname: str
+    started_at: str
+
+    @classmethod
+    def for_run(cls, *, run_id: str, artifact_path: Path) -> "IssueLockOwner":
+        return cls(
+            run_id=run_id,
+            artifact_path=artifact_path.resolve(),
+            process_id=os.getpid(),
+            hostname=socket.gethostname(),
+            started_at=_utc_now(),
+        )
+
+
+@dataclass(frozen=True)
+class IssueLockConflict(Exception):
+    lock_path: Path
+    record: IssueLockRecord | None
+    reason: str
+    stale_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class IssueLockLease:
+    lock_path: Path
+    record: IssueLockRecord
+
+
+@dataclass(frozen=True)
+class ActionableIssueLocksError(Exception):
+    conflicts: tuple[IssueLockConflict, ...]
+
+
+class IssueLockManager:
+    def __init__(self, lock_dir: Path) -> None:
+        self._lock_dir = lock_dir.resolve()
+
+    @property
+    def lock_dir(self) -> Path:
+        return self._lock_dir
+
+    def lock_path_for_issue(self, issue_file: Path, issue_title: str) -> Path:
+        normalized_issue_file = str(issue_file.resolve())
+        digest = hashlib.sha256(
+            f"{normalized_issue_file}\0{issue_title}".encode("utf-8")
+        ).hexdigest()[:16]
+        slug = _slugify(issue_title)[:48]
+        return self._lock_dir / f"{slug}-{digest}.lock.json"
+
+    def acquire(
+        self,
+        *,
+        issue_file: Path,
+        issue_title: str,
+        owner: IssueLockOwner,
+    ) -> IssueLockLease:
+        self._lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        record = IssueLockRecord(
+            issue_file=str(issue_file.resolve()),
+            issue_title=issue_title,
+            run_id=owner.run_id,
+            process_id=owner.process_id,
+            hostname=owner.hostname,
+            started_at=owner.started_at,
+            artifact_path=str(owner.artifact_path.resolve()),
+        )
+        payload = json.dumps(asdict(record), indent=2) + "\n"
+        try:
+            with lock_path.open("x", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            self._fsync_directory(lock_path.parent)
+        except FileExistsError:
+            existing = self.read(lock_path)
+            if existing is not None and existing.run_id == owner.run_id:
+                return IssueLockLease(lock_path=lock_path, record=existing)
+            stale_reason = self.stale_reason(existing)
+            raise IssueLockConflict(
+                lock_path=lock_path,
+                record=existing,
+                reason=self._conflict_message(lock_path, existing, stale_reason),
+                stale_reason=stale_reason,
+            )
+        return IssueLockLease(lock_path=lock_path, record=record)
+
+    def release(self, lease: IssueLockLease) -> bool:
+        current = self.read(lease.lock_path)
+        if current is None or current.run_id != lease.record.run_id:
+            return False
+        lease.lock_path.unlink(missing_ok=True)
+        self._fsync_directory(lease.lock_path.parent)
+        return True
+
+    def read(self, lock_path: Path) -> IssueLockRecord | None:
+        try:
+            payload = json.loads(lock_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        issue_file = payload.get("issue_file")
+        issue_title = payload.get("issue_title")
+        run_id = payload.get("run_id")
+        process_id = payload.get("process_id")
+        hostname = payload.get("hostname")
+        started_at = payload.get("started_at")
+        artifact_path = payload.get("artifact_path")
+        if not (
+            isinstance(issue_file, str)
+            and isinstance(issue_title, str)
+            and isinstance(run_id, str)
+            and isinstance(process_id, int)
+            and isinstance(hostname, str)
+            and isinstance(started_at, str)
+            and isinstance(artifact_path, str)
+        ):
+            return None
+        return IssueLockRecord(
+            issue_file=issue_file,
+            issue_title=issue_title,
+            run_id=run_id,
+            process_id=process_id,
+            hostname=hostname,
+            started_at=started_at,
+            artifact_path=artifact_path,
+        )
+
+    def stale_reason(self, record: IssueLockRecord | None) -> str | None:
+        if record is None:
+            return "lock file is unreadable or invalid"
+        current_hostname = socket.gethostname()
+        if record.hostname == current_hostname:
+            if _pid_exists(record.process_id):
+                return None
+            return (
+                "recorded process is not running on this host; inspect the lock and "
+                "remove it manually before retrying"
+            )
+        artifact_path = Path(record.artifact_path)
+        if not artifact_path.exists():
+            return (
+                "recorded artifact path is missing; inspect the lock and remove it "
+                "manually before retrying"
+            )
+        try:
+            payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        status = payload.get("status")
+        finished_at = payload.get("finished_at")
+        if status == "completed" and isinstance(finished_at, str) and finished_at:
+            return (
+                "recorded run already completed; inspect the lock and remove it "
+                "manually before retrying"
+            )
+        return None
+
+    def _conflict_message(
+        self,
+        lock_path: Path,
+        record: IssueLockRecord | None,
+        stale_reason: str | None,
+    ) -> str:
+        if record is None:
+            owner = "unknown owner"
+        else:
+            owner = (
+                f"run {record.run_id} pid {record.process_id} host {record.hostname} "
+                f"started {record.started_at}"
+            )
+        message = f"issue lock exists at {lock_path} for {owner}"
+        if stale_reason is not None:
+            return f"{message}; possible stale lock: {stale_reason}"
+        return message
+
+    def _fsync_directory(self, directory: Path) -> None:
+        directory_fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)

@@ -15,9 +15,16 @@ from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budg
 from jeeves_core.config import Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
+from jeeves_core.issue_locks import (
+    ActionableIssueLocksError,
+    IssueLockConflict,
+    IssueLockLease,
+    IssueLockManager,
+    IssueLockOwner,
+)
 from jeeves_core.issues import (
     extract_issue_by_title,
-    find_next_issue,
+    find_next_issue_with_lock,
     issue_source_description,
     parse_issue_sections,
 )
@@ -393,6 +400,17 @@ def current_git_repository_root(cwd: Path | None = None) -> Path:
         cwd=cwd,
     )
     return Path(result.stdout.strip()).resolve()
+
+
+def issue_lock_manager(repository_root: Path) -> IssueLockManager:
+    return IssueLockManager(repository_root / ".jeeves-locks")
+
+
+def issue_lock_owner(manifest: RunManifest) -> IssueLockOwner:
+    return IssueLockOwner.for_run(
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
 
 
 def current_git_context(cwd: Path | None = None) -> tuple[str, str]:
@@ -1260,6 +1278,7 @@ def run_iteration(
     issue_file: Path,
     issue_text: str,
     manifest: RunManifest | None = None,
+    issue_lock: IssueLockLease | None = None,
 ) -> None:
     if manifest is None:
         manifest = RunManifest(
@@ -1332,6 +1351,8 @@ def run_iteration(
             iteration_completed = True
         finally:
             if iteration_completed:
+                if issue_lock is not None:
+                    issue_lock_manager(manifest.repository_root).release(issue_lock)
                 cleanup_worktree_execution(worktree_execution)
 
 
@@ -1526,29 +1547,61 @@ def run_loop(
             command_line_inputs=[],
         )
     completed = manifest.completed_iterations
+    lock_manager = issue_lock_manager(manifest.repository_root)
+    lock_owner = issue_lock_owner(manifest)
 
     if resume_plan is not None:
-        with pushd(manifest.execution_cwd):
-            run_selected_iteration(
-                config=config,
-                log=log,
-                tmp_dir=tmp_dir,
-                backend=backend,
-                iteration_number=resume_plan.iteration_number,
+        resume_lock: IssueLockLease
+        try:
+            resume_lock = lock_manager.acquire(
                 issue_file=resume_plan.issue_file,
-                issue_text=resume_plan.issue_text,
-                issue_heading=resume_plan.issue_heading,
-                selected_issue_title=resume_plan.issue_title,
-                manifest=manifest,
-                issue_index=resume_plan.issue_index,
-                start_stage_index=resume_plan.start_stage_index,
-                state_before_resume=resume_plan.resume_state,
+                issue_title=resume_plan.issue_title,
+                owner=lock_owner,
             )
+        except IssueLockConflict as error:
+            die(
+                error.reason,
+                classification="issue_locked",
+                artifact_paths=(error.lock_path,),
+            )
+        resumed_completed = False
+        try:
+            with pushd(manifest.execution_cwd):
+                run_selected_iteration(
+                    config=config,
+                    log=log,
+                    tmp_dir=tmp_dir,
+                    backend=backend,
+                    iteration_number=resume_plan.iteration_number,
+                    issue_file=resume_plan.issue_file,
+                    issue_text=resume_plan.issue_text,
+                    issue_heading=resume_plan.issue_heading,
+                    selected_issue_title=resume_plan.issue_title,
+                    manifest=manifest,
+                    issue_index=resume_plan.issue_index,
+                    start_stage_index=resume_plan.start_stage_index,
+                    state_before_resume=resume_plan.resume_state,
+                )
+            resumed_completed = True
+        finally:
+            if resumed_completed:
+                lock_manager.release(resume_lock)
         completed += 1
         manifest.record_completed_iterations(completed)
 
     while completed < config.runtime.iterations:
-        issue = find_next_issue(config.issue_source)
+        try:
+            issue = find_next_issue_with_lock(
+                config.issue_source,
+                lock_manager=lock_manager,
+                owner=lock_owner,
+            )
+        except ActionableIssueLocksError as error:
+            die(
+                error.conflicts[0].reason,
+                classification="issue_locked",
+                artifact_paths=(error.conflicts[0].lock_path,),
+            )
         if issue is None:
             print(
                 "jeeves: no incomplete issues found in "
@@ -1566,6 +1619,7 @@ def run_loop(
             issue.issue_file,
             issue.text,
             manifest,
+            issue.lock,
         )
         completed += 1
         manifest.record_completed_iterations(completed)

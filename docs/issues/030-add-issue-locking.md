@@ -6,18 +6,18 @@
 - **Related issues**: Uses the run manifest from Issue 23 and complements isolated worktrees in Issue 29. Improves safety for concurrent Jeeves processes or multiple agents.
 - **Problem**: Multiple Jeeves processes can select the same first open issue and run concurrently. That can duplicate commits, race on issue-file updates, and make review results unreliable.
 - **What to build**: Add per-issue locking so only one Jeeves run owns a selected issue at a time.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add a file-backed issue lock module that stores run and process metadata next to a deterministic lock path, wire issue selection and loop execution to acquire or refuse locks and release them only after completed runs, surface conservative stale-lock details for manual recovery in logs/errors/README, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added deterministic file-backed issue locks under `.jeeves-locks/`, wired normal selection and resume paths to acquire or refuse locks with conservative stale-lock reporting, released locks only after completed runs, added temporary-file tests for acquisition/refusal/release/stale behavior plus loop-level release coverage, and updated README lock and manual recovery docs. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Lock files or equivalent lock records include issue file, issue title, run id, process id, hostname, start time, and artifact path.
-  - [ ] Issue selection skips or refuses locked issues according to a documented policy.
-  - [ ] A second Jeeves process cannot acquire the same issue lock while the first lock is active.
-  - [ ] Completed runs release locks.
-  - [ ] Interrupted or failed runs leave enough lock metadata for resume or manual inspection.
-  - [ ] Stale lock detection is implemented conservatively and requires explicit user action before stealing a lock.
-  - [ ] Tests cover lock acquisition, lock refusal, release, and stale-lock reporting using temporary files.
-  - [ ] README documents lock behavior and manual recovery.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Lock files or equivalent lock records include issue file, issue title, run id, process id, hostname, start time, and artifact path.
+  - [x] Issue selection skips or refuses locked issues according to a documented policy.
+  - [x] A second Jeeves process cannot acquire the same issue lock while the first lock is active.
+  - [x] Completed runs release locks.
+  - [x] Interrupted or failed runs leave enough lock metadata for resume or manual inspection.
+  - [x] Stale lock detection is implemented conservatively and requires explicit user action before stealing a lock.
+  - [x] Tests cover lock acquisition, lock refusal, release, and stale-lock reporting using temporary files.
+  - [x] README documents lock behavior and manual recovery.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement distributed locking across network filesystems. Do not silently delete locks from failed runs.

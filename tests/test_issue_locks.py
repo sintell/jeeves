@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import json
+import socket
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from jeeves_core.config import IssueSourceConfig
+from jeeves_core.issue_locks import (
+    ActionableIssueLocksError,
+    IssueLockConflict,
+    IssueLockManager,
+    IssueLockOwner,
+)
+from jeeves_core.issues import find_next_issue_with_lock
+
+
+def write_issue(path: Path, content: str) -> Path:
+    path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
+    return path
+
+
+def test_issue_lock_acquire_writes_expected_metadata(tmp_path: Path) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "030-issue.md", "# Issue 30: Add locking\n")
+    owner = IssueLockOwner.for_run(
+        run_id="run-123",
+        artifact_path=tmp_path / "run-manifest.json",
+    )
+
+    lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Add locking",
+        owner=owner,
+    )
+
+    payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    assert payload == {
+        "issue_file": str(issue_file.resolve()),
+        "issue_title": "Add locking",
+        "run_id": "run-123",
+        "process_id": owner.process_id,
+        "hostname": owner.hostname,
+        "started_at": owner.started_at,
+        "artifact_path": str((tmp_path / "run-manifest.json").resolve()),
+    }
+
+
+def test_issue_lock_refuses_second_active_owner(tmp_path: Path) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "030-issue.md", "# Issue 30: Add locking\n")
+    first_owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    second_owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+    manager.acquire(issue_file=issue_file, issue_title="Add locking", owner=first_owner)
+
+    with pytest.raises(IssueLockConflict) as error:
+        manager.acquire(
+            issue_file=issue_file,
+            issue_title="Add locking",
+            owner=second_owner,
+        )
+
+    assert error.value.record is not None
+    assert error.value.record.run_id == "run-1"
+    assert error.value.stale_reason is None
+
+
+def test_issue_lock_release_removes_owned_lock(tmp_path: Path) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "030-issue.md", "# Issue 30: Add locking\n")
+    owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-manifest.json",
+    )
+    lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Add locking",
+        owner=owner,
+    )
+
+    assert manager.release(lease) is True
+    assert not lease.lock_path.exists()
+
+
+def test_issue_lock_reports_stale_metadata_without_stealing(tmp_path: Path) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "030-issue.md", "# Issue 30: Add locking\n")
+    lock_path = manager.lock_path_for_issue(issue_file, "Add locking")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text(
+        json.dumps(
+            {
+                "issue_file": str(issue_file.resolve()),
+                "issue_title": "Add locking",
+                "run_id": "run-stale",
+                "process_id": 999999,
+                "hostname": socket.gethostname(),
+                "started_at": "2026-07-26T00:00:00+00:00",
+                "artifact_path": str((tmp_path / "missing-manifest.json").resolve()),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+
+    with pytest.raises(IssueLockConflict) as error:
+        manager.acquire(issue_file=issue_file, issue_title="Add locking", owner=owner)
+
+    assert error.value.stale_reason is not None
+    assert "remove it manually" in error.value.stale_reason
+    assert lock_path.exists()
+
+
+def test_find_next_issue_with_lock_skips_locked_issue(tmp_path: Path) -> None:
+    issues_file = write_issue(
+        tmp_path / "issues.md",
+        """
+        # Issue 30: Locked first
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] First task
+
+        # Issue 31: Available second
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Second task
+        """,
+    )
+    manager = IssueLockManager(tmp_path / "locks")
+    first_owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    selector_owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+    manager.acquire(
+        issue_file=issues_file,
+        issue_title="Locked first",
+        owner=first_owner,
+    )
+
+    selection = find_next_issue_with_lock(
+        IssueSourceConfig(issues_file, None),
+        lock_manager=manager,
+        owner=selector_owner,
+    )
+
+    assert selection is not None
+    assert selection.text.startswith("# Issue 31: Available second\n")
+    assert selection.lock is not None
+
+
+def test_find_next_issue_with_lock_refuses_when_all_actionable_issues_are_locked(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issue(
+        tmp_path / "issues.md",
+        """
+        # Issue 30: Locked first
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] First task
+        """,
+    )
+    manager = IssueLockManager(tmp_path / "locks")
+    first_owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    selector_owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+    manager.acquire(
+        issue_file=issues_file,
+        issue_title="Locked first",
+        owner=first_owner,
+    )
+
+    with pytest.raises(ActionableIssueLocksError) as error:
+        find_next_issue_with_lock(
+            IssueSourceConfig(issues_file, None),
+            lock_manager=manager,
+            owner=selector_owner,
+        )
+
+    assert len(error.value.conflicts) == 1
+    assert "issue lock exists" in error.value.conflicts[0].reason

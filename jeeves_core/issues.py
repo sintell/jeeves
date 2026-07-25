@@ -4,6 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jeeves_core.config import IssueSourceConfig
+from jeeves_core.issue_locks import (
+    ActionableIssueLocksError,
+    IssueLockConflict,
+    IssueLockLease,
+    IssueLockManager,
+    IssueLockOwner,
+)
 
 TERMINAL_ISSUE_STATUSES = {
     "closed",
@@ -22,6 +29,7 @@ NEXT_ISSUE_PRIORITY = "next"
 class IssueSelection:
     issue_file: Path
     text: str
+    lock: IssueLockLease | None = None
 
 
 @dataclass(frozen=True)
@@ -171,3 +179,84 @@ def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
         if issue_text is not None:
             return IssueSelection(issue_file=issues_file, text=issue_text)
     return None
+
+
+def find_next_issue_with_lock(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner,
+) -> IssueSelection | None:
+    files = issue_files(config)
+    priority_result = _locked_issue_conflicts(
+        files,
+        priority=NEXT_ISSUE_PRIORITY,
+        lock_manager=lock_manager,
+        owner=owner,
+    )
+    if priority_result.selection is not None:
+        return priority_result.selection
+
+    general_result = _locked_issue_conflicts(
+        files,
+        priority=None,
+        lock_manager=lock_manager,
+        owner=owner,
+        skip_priority=True,
+    )
+    if general_result.selection is not None:
+        return general_result.selection
+
+    conflicts = priority_result.conflicts + general_result.conflicts
+    if conflicts:
+        raise ActionableIssueLocksError(conflicts)
+    return None
+
+
+@dataclass(frozen=True)
+class _IssueLockSearchResult:
+    selection: IssueSelection | None
+    conflicts: tuple[IssueLockConflict, ...]
+
+
+def _locked_issue_conflicts(
+    files: list[Path],
+    *,
+    priority: str | None,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner,
+    skip_priority: bool = False,
+) -> _IssueLockSearchResult:
+    conflicts: list[IssueLockConflict] = []
+    for issues_file in files:
+        for section in parse_issue_sections(issues_file):
+            if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
+                continue
+            if priority is not None and not issue_priority_matches(section, priority):
+                continue
+            if not is_actionable_issue_section(section):
+                continue
+            issue_heading = section.title
+            issue_title = (
+                issue_heading.split(": ", 1)[1]
+                if ": " in issue_heading
+                else issue_heading
+            )
+            try:
+                lease = lock_manager.acquire(
+                    issue_file=issues_file,
+                    issue_title=issue_title,
+                    owner=owner,
+                )
+            except IssueLockConflict as error:
+                conflicts.append(error)
+                continue
+            return _IssueLockSearchResult(
+                selection=IssueSelection(
+                    issue_file=issues_file,
+                    text=section.text,
+                    lock=lease,
+                ),
+                conflicts=tuple(conflicts),
+            )
+    return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))

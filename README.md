@@ -24,6 +24,8 @@ issues end-to-end.
   on terminal issues as actionable work.
 - Can run each issue in its own optional git worktree to avoid collisions with
   user edits in active worktree.
+- Uses per-issue lock files to prevent concurrent Jeeves runs from selecting the
+  same task.
 
 ## Requirements
 
@@ -103,6 +105,33 @@ Use worktree mode when long runs may collide with uncommitted user edits,
 parallel agents, or branch switching in active checkout. Jeeves keeps isolated
 worktrees by default for inspection and resume safety; only `--cleanup-worktree`
 removes them, and only after successful clean runs.
+
+## Issue Locking
+
+Jeeves creates one lock file per selected issue under `.jeeves-locks/` in the
+repository root. Each lock stores the issue file, issue title, run id, process
+id, hostname, start time, and manifest artifact path.
+
+Selection policy:
+
+- A normal run tries to lock each actionable issue in priority order.
+- If an issue is already locked, Jeeves skips it and tries the next actionable
+  issue.
+- If every actionable issue is locked, Jeeves stops with `issue_locked` instead
+  of stealing a lock automatically.
+- Resume reuses the same run id and may keep working under its own existing lock.
+
+Locks from failed or interrupted runs are left in place so the manifest and lock
+metadata can be inspected or resumed safely. Stale lock detection is
+conservative: Jeeves may report that the recorded process is gone, the manifest
+path is missing, or the recorded run already completed, but it still refuses to
+delete or steal that lock automatically.
+
+Manual recovery:
+
+1. Inspect the lock JSON in `.jeeves-locks/` and the recorded `artifact_path`.
+2. Resume the recorded run when appropriate with `poetry run python jeeves.py --resume ...`.
+3. Only after confirming the lock is stale, remove the specific lock file manually and rerun Jeeves.
 
 Example quality gate file:
 
