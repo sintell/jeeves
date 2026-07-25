@@ -1,24 +1,24 @@
 # Issue 31: Add dry-run planning mode
 
 - **Type**: Harness UX
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 12, Issue 23
 - **Related issues**: Uses loop extraction from Issue 12 and manifest/artifact planning from Issue 23. Helps users inspect work before enabling isolated worktrees in Issue 29 or quality gates in Issue 27.
 - **Problem**: Users cannot preview what Jeeves will do without starting OpenCode. This makes it harder to verify issue selection, prompts, stage sequence, artifact paths, and backend command intent.
 - **What to build**: Add a `--dry-run` mode that plans a run but performs no agent execution or issue/code changes.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add a CLI `--dry-run` flag and runtime config bit, build a no-side-effect planning path that reuses normal preflight validation and issue selection without creating manifests/logs/locks or starting OpenCode, print selected issue, stage order, artifact destinations, and backend command summary, then cover the no-backend/no-file-modification behavior in tests and document usage in `README.md`. Quality gates: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Results**: Added `--dry-run` and `--dry-run-artifact-dir` planning output to the CLI, reusing normal preflight validation and issue selection while skipping backend startup, logs, manifests, locks, and file changes. Dry run now prints the first selected issue, stage order, optional prompt/raw artifact destinations, and backend command summaries. Added CLI coverage for no-backend/no-file-modification behavior and documented dry-run usage in `README.md`. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] CLI accepts `--dry-run`.
-  - [ ] Dry run selects and prints the issue file and issue title that would run first.
-  - [ ] Dry run prints planned stage names in execution order.
-  - [ ] Dry run prints prompt snapshot destinations and raw output artifact destinations when they can be determined.
-  - [ ] Dry run prints a backend command summary without starting OpenCode.
-  - [ ] Dry run does not modify issue files, source files, git state, logs, or manifests unless an explicit documented preview artifact option is enabled.
-  - [ ] Dry run exits successfully when the plan is valid and non-zero when normal preflight validation fails.
-  - [ ] Tests verify no backend calls occur and no files are modified beyond allowed preview artifacts.
-  - [ ] README documents dry-run usage.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] CLI accepts `--dry-run`.
+  - [x] Dry run selects and prints the issue file and issue title that would run first.
+  - [x] Dry run prints planned stage names in execution order.
+  - [x] Dry run prints prompt snapshot destinations and raw output artifact destinations when they can be determined.
+  - [x] Dry run prints a backend command summary without starting OpenCode.
+  - [x] Dry run does not modify issue files, source files, git state, logs, or manifests unless an explicit documented preview artifact option is enabled.
+  - [x] Dry run exits successfully when the plan is valid and non-zero when normal preflight validation fails.
+  - [x] Tests verify no backend calls occur and no files are modified beyond allowed preview artifacts.
+  - [x] README documents dry-run usage.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not ask the LLM to produce an action plan. Do not simulate git commits or quality gate results.

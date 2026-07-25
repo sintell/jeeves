@@ -28,6 +28,19 @@ OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 
 
+def build_opencode_server_command() -> list[str]:
+    return [
+        "opencode",
+        "web",
+        "--hostname",
+        OPENCODE_HOSTNAME,
+        "--port",
+        "0",
+        "--mdns",
+        "--print-logs",
+    ]
+
+
 def build_opencode_command(
     server_url: str, model: str, prompt: str, *, cwd: Path | None = None
 ) -> list[str]:
@@ -155,16 +168,7 @@ class OpenCodeServer:
 
     def start(self) -> str:
         self._process = subprocess.Popen(
-            [
-                "opencode",
-                "web",
-                "--hostname",
-                OPENCODE_HOSTNAME,
-                "--port",
-                "0",
-                "--mdns",
-                "--print-logs",
-            ],
+            build_opencode_server_command(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

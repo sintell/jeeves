@@ -4,13 +4,19 @@ import argparse
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
-from jeeves_core.agent.opencode import OpenCodeBackend
+from jeeves_core.agent.opencode import (
+    OpenCodeBackend,
+    build_opencode_command,
+    build_opencode_server_command,
+)
 from jeeves_core.config import (
     BudgetConfig,
     Config,
@@ -20,10 +26,14 @@ from jeeves_core.config import (
     WorktreeConfig,
 )
 from jeeves_core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.issues import find_next_issue, issue_source_description
 from jeeves_core.loop import (
     InterruptedRunError,
     ResumeValidationError,
+    build_stage_artifact_path,
+    issue_heading_title,
     run_loop,
+    stage_specs,
     validate_resume_plan,
 )
 from jeeves_core.run_manifest import RunManifest
@@ -168,6 +178,11 @@ def _parse_config_args(
     worktree_dir = args.worktree_dir
     if worktree_dir is not None and base_dir is not None:
         worktree_dir = _resolve_path_arg(str(worktree_dir), base_dir=base_dir)
+    dry_run_artifact_dir = args.dry_run_artifact_dir
+    if dry_run_artifact_dir is not None and base_dir is not None:
+        dry_run_artifact_dir = _resolve_path_arg(
+            str(dry_run_artifact_dir), base_dir=base_dir
+        )
 
     return Config(
         issue_source=IssueSourceConfig(
@@ -179,6 +194,8 @@ def _parse_config_args(
             iterations=iterations,
             debug=args.debug,
             keep_temp=args.keep_temp,
+            dry_run=args.dry_run,
+            dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=args.resume,
             budgets=BudgetConfig(
                 max_stage_tokens=args.max_stage_tokens,
@@ -218,6 +235,105 @@ def load_resume_manifest(path: Path) -> RunManifest:
     return manifest
 
 
+@dataclass(frozen=True)
+class DryRunStagePlan:
+    name: str
+    prompt_snapshot: Path | None
+    raw_output: Path | None
+    run_command: list[str]
+
+
+@dataclass(frozen=True)
+class DryRunPlan:
+    issue_file: Path
+    issue_title: str
+    stages: tuple[DryRunStagePlan, ...]
+    server_command: list[str]
+
+
+def build_dry_run_plan(config: Config) -> DryRunPlan | None:
+    issue = find_next_issue(config.issue_source)
+    if issue is None:
+        return None
+
+    _issue_heading, issue_title = issue_heading_title(issue.text)
+    artifact_dir = config.runtime.dry_run_artifact_dir
+    stages: list[DryRunStagePlan] = []
+    for spec in stage_specs():
+        prompt_snapshot = None
+        raw_output = None
+        if artifact_dir is not None:
+            prompt_snapshot = build_stage_artifact_path(
+                artifact_dir,
+                1,
+                spec.artifact_slug,
+                "prompt.md",
+            )
+            raw_output = build_stage_artifact_path(
+                artifact_dir,
+                1,
+                spec.artifact_slug,
+                "output",
+            )
+        stages.append(
+            DryRunStagePlan(
+                name=spec.name,
+                prompt_snapshot=prompt_snapshot,
+                raw_output=raw_output,
+                run_command=build_opencode_command(
+                    "<opencode-web-url>",
+                    config.opencode.model,
+                    f"<{spec.name} prompt>",
+                    cwd=Path.cwd(),
+                ),
+            )
+        )
+
+    return DryRunPlan(
+        issue_file=issue.issue_file,
+        issue_title=issue_title,
+        stages=tuple(stages),
+        server_command=build_opencode_server_command(),
+    )
+
+
+def shlex_join(parts: list[str]) -> str:
+    return " ".join(shlex.quote(part) for part in parts)
+
+
+def print_dry_run_plan(config: Config) -> None:
+    plan = build_dry_run_plan(config)
+    if plan is None:
+        print(
+            "jeeves: no incomplete issues found in "
+            f"{issue_source_description(config.issue_source)}"
+        )
+        return
+
+    print("Dry run: valid plan")
+    print(f"Issue file: {format_path(plan.issue_file)}")
+    print(f"Issue title: {plan.issue_title}")
+    print("Stages: " + ", ".join(stage.name for stage in plan.stages))
+    if config.runtime.dry_run_artifact_dir is None:
+        print(
+            "Artifact destinations: unavailable unless --dry-run-artifact-dir is set"
+        )
+    else:
+        print(
+            "Artifact dir: "
+            f"{format_path(config.runtime.dry_run_artifact_dir)}"
+        )
+        for stage in plan.stages:
+            assert stage.prompt_snapshot is not None
+            assert stage.raw_output is not None
+            print(f"{stage.name} prompt snapshot: {format_path(stage.prompt_snapshot)}")
+            print(f"{stage.name} raw output: {format_path(stage.raw_output)}")
+
+    print("Backend server command: " + shlex_join(plan.server_command))
+    for stage in plan.stages:
+        print(f"Backend {stage.name} command: {shlex_join(stage.run_command)}")
+
+
 def parse_args(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
@@ -241,6 +357,12 @@ def parse_args(argv: list[str] | None = None) -> Config:
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--dry-run-artifact-dir",
+        type=Path,
+        help="print planned artifact destinations under PATH without creating files",
+    )
     parser.add_argument("--model", default="openai/gpt-5.4")
     parser.add_argument("--max-stage-tokens", type=positive_int)
     parser.add_argument("--max-run-tokens", type=positive_int)
@@ -294,6 +416,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 iterations=resumed.runtime.iterations,
                 debug=resumed.runtime.debug,
                 keep_temp=resumed.runtime.keep_temp,
+                dry_run=args.dry_run,
+                dry_run_artifact_dir=args.dry_run_artifact_dir,
                 resume_manifest=args.resume,
                 budgets=resumed.runtime.budgets,
                 quality_gates=resumed.runtime.quality_gates,
@@ -369,11 +493,23 @@ def validate_config(config: Config) -> None:
             "--cleanup-worktree requires --worktree-dir",
             classification="invalid_config",
         )
+    if (
+        config.runtime.dry_run_artifact_dir is not None
+        and config.runtime.dry_run_artifact_dir.exists()
+        and not config.runtime.dry_run_artifact_dir.is_dir()
+    ):
+        die(
+            "--dry-run-artifact-dir must point to a directory path",
+            classification="invalid_config",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
     config = parse_args(argv)
     validate_config(config)
+    if config.runtime.dry_run:
+        print_dry_run_plan(config)
+        return 0
     command_line_inputs = list(sys.argv[1:] if argv is None else argv)
     log_file = Path.cwd() / "jeeves.log"
     repository_root = git_repository_root(Path.cwd())

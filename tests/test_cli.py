@@ -15,7 +15,7 @@ import pytest
 import jeeves_core.loop as loop_module
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.cli import parse_args, validate_config
+from jeeves_core.cli import main, parse_args, validate_config
 from jeeves_core.config import (
     BudgetConfig,
     Config,
@@ -66,6 +66,8 @@ def make_config(
     model: str = "openai/gpt-5.4",
     debug: bool = False,
     keep_temp: bool = False,
+    dry_run: bool = False,
+    dry_run_artifact_dir: Path | None = None,
     resume_manifest: Path | None = None,
     budgets: BudgetConfig | None = None,
     quality_gates: tuple[str, ...] = (),
@@ -80,6 +82,8 @@ def make_config(
             iterations=iterations,
             debug=debug,
             keep_temp=keep_temp,
+            dry_run=dry_run,
+            dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=resume_manifest,
             budgets=budgets or BudgetConfig(),
             quality_gates=quality_gates,
@@ -298,6 +302,23 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
     assert config.model == "test-model"
     assert config.debug is True
     assert config.keep_temp is True
+
+
+def test_parse_args_supports_dry_run_flags() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--dry-run",
+            "--dry-run-artifact-dir",
+            "tmp/preview",
+            "instructions.md",
+            "5",
+        ]
+    )
+
+    assert config.runtime.dry_run is True
+    assert config.runtime.dry_run_artifact_dir == Path("tmp/preview")
 
 
 def test_parse_args_supports_budget_flags() -> None:
@@ -673,6 +694,113 @@ def test_validate_config_rejects_non_traversable_issues_dir(
         f"jeeves: issues dir is not readable: {issues_dir.resolve()}"
         in capsys.readouterr().err
     )
+
+
+def test_main_dry_run_prints_plan_without_backend_or_file_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    preview_dir = tmp_path / "preview"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 31: Add dry-run planning mode",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] CLI accepts `--dry-run`.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    before = {
+        path.relative_to(tmp_path): path.read_text(encoding="utf-8")
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    class FailingBackend:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError("backend should not be created during dry run")
+
+    def fail_make_temp_dir(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("temp dir should not be created during dry run")
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fail_make_temp_dir)
+
+    result = main(
+        [
+            "--issues-file",
+            str(issue_file),
+            "--dry-run",
+            "--dry-run-artifact-dir",
+            str(preview_dir),
+            str(instruction_file),
+            "1",
+        ]
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "Dry run: valid plan" in output
+    assert f"Issue file: {issue_file}" in output
+    assert "Issue title: Add dry-run planning mode" in output
+    assert "Stages: implementation, review" in output
+    assert f"Artifact dir: {preview_dir}" in output
+    assert "implementation prompt snapshot:" in output
+    assert "iteration-001-implement.prompt.md" in output
+    assert "review raw output:" in output
+    assert "iteration-001-review.output" in output
+    assert "Backend server command: opencode web" in output
+    assert "Backend implementation command: opencode run --attach" in output
+    assert "<opencode-web-url>" in output
+    assert not (tmp_path / "jeeves.log").exists()
+    assert not (tmp_path / "run-manifest.json").exists()
+    assert not preview_dir.exists()
+    after = {
+        path.relative_to(tmp_path): path.read_text(encoding="utf-8")
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+
+
+def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--issues-file",
+                str(issue_file),
+                "--dry-run",
+                str(tmp_path / "missing-instructions.md"),
+                "1",
+            ]
+        )
+
+    assert excinfo.value.code == 1
+    assert "jeeves: instruction file is not readable:" in capsys.readouterr().err
 
 
 class FakeBackend:

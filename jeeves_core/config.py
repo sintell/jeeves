@@ -52,6 +52,8 @@ class RuntimeConfig:
     iterations: int
     debug: bool
     keep_temp: bool
+    dry_run: bool = False
+    dry_run_artifact_dir: Path | None = None
     resume_manifest: Path | None = None
     budgets: BudgetConfig = BudgetConfig()
     quality_gates: tuple[str, ...] = ()
@@ -78,6 +80,8 @@ class Config:
         model: str | None = None,
         debug: bool = False,
         keep_temp: bool = False,
+        dry_run: bool = False,
+        dry_run_artifact_dir: Path | None = None,
         max_stage_tokens: int | None = None,
         max_run_tokens: int | None = None,
         max_stage_cost: float | None = None,
@@ -104,6 +108,8 @@ class Config:
                 or model is not None
                 or debug
                 or keep_temp
+                or dry_run
+                or dry_run_artifact_dir is not None
                 or max_stage_tokens is not None
                 or max_run_tokens is not None
                 or max_stage_cost is not None
@@ -130,6 +136,8 @@ class Config:
                 iterations=iterations,
                 debug=debug,
                 keep_temp=keep_temp,
+                dry_run=dry_run,
+                dry_run_artifact_dir=dry_run_artifact_dir,
                 budgets=BudgetConfig(
                     max_stage_tokens=max_stage_tokens,
                     max_run_tokens=max_run_tokens,

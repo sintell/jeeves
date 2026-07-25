@@ -83,6 +83,12 @@ Options:
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
+- `--dry-run`: validate configuration and print the first planned issue, stage
+  order, artifact destinations, and backend command summary without starting
+  OpenCode or modifying files.
+- `--dry-run-artifact-dir PATH`: when used with `--dry-run`, print the prompt
+  snapshot and raw output paths Jeeves would use under `PATH` without creating
+  that directory or any artifact files.
 - `--worktree-dir PATH`: create or reuse deterministic per-issue git worktrees
   under `PATH`, then run agent and postconditions there instead of active
   worktree.
@@ -93,6 +99,9 @@ Example with options:
 
 ```sh
 ./jeeves.py backlog.md instructions.md 3 --model openai/gpt-5.5 --keep-temp
+./jeeves.py --issues-dir docs/issues instructions.md 1 --dry-run
+./jeeves.py --issues-dir docs/issues instructions.md 1 \
+  --dry-run --dry-run-artifact-dir .jeeves-preview
 ./jeeves.py --issues-dir docs/issues instructions.md 1 \
   --quality-gate "poetry run pytest" \
   --quality-gate "poetry run ruff check ." \
@@ -105,6 +114,11 @@ Use worktree mode when long runs may collide with uncommitted user edits,
 parallel agents, or branch switching in active checkout. Jeeves keeps isolated
 worktrees by default for inspection and resume safety; only `--cleanup-worktree`
 removes them, and only after successful clean runs.
+
+Use dry-run mode to inspect what Jeeves would do before enabling agent
+execution. Dry run still performs normal preflight validation, including git,
+issue-source, instruction-file, and `opencode` availability checks, so invalid
+configurations still exit non-zero.
 
 ## Issue Locking
 
@@ -189,29 +203,32 @@ You can customize this file for your own repository conventions.
 For every iteration, Jeeves:
 
 1. Reads the issues file and extracts the next actionable issue.
-2. Builds a prompt from the instruction file and issue section.
-3. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
-4. Runs prompts with `opencode run --attach` against that server.
-5. Streams live assistant text to the terminal.
-6. Writes raw opencode output to a temporary file.
-7. Requires a final implementation report beginning with `Implemented issue`.
-8. Optionally runs harness-owned quality gate commands before review; failed
+2. If `--dry-run` is set, prints the selected issue, planned stages, optional
+   artifact destinations, and backend command summary, then exits without
+   starting OpenCode, creating logs, locks, or manifests.
+3. Builds a prompt from the instruction file and issue section.
+4. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
+5. Runs prompts with `opencode run --attach` against that server.
+6. Streams live assistant text to the terminal.
+7. Writes raw opencode output to a temporary file.
+8. Requires a final implementation report beginning with `Implemented issue`.
+9. Optionally runs harness-owned quality gate commands before review; failed
    gates stop run with `validation_failed` and store stdout/stderr artifacts.
-9. Validates implementation postconditions by checking the reported branch and
-   commit against repository state in same worktree where agent ran, requiring
-   HEAD to match the reported implementation commit, and confirming the selected
-   issue section changed.
-10. Re-reads the completed issue section.
-11. Runs a review prompt against the latest commit on the same server.
-12. Requires a final review report beginning with `Reviewed issue`.
-13. Validates review postconditions by checking the reviewed commit exists and
-   still matches the recorded implementation commit.
-14. Records token usage, elapsed time, harness-owned gate results,
-    postcondition results, original cwd, execution cwd, worktree branch, and
-    issue-file path handling in `jeeves.log` and `run-manifest.json`.
-15. Checks configured token and optional cost budgets before each new stage and
-    after each completed stage, then stops with `budget_exceeded` if a limit is
-    already breached.
+10. Validates implementation postconditions by checking the reported branch and
+    commit against repository state in same worktree where agent ran, requiring
+    HEAD to match the reported implementation commit, and confirming the selected
+    issue section changed.
+11. Re-reads the completed issue section.
+12. Runs a review prompt against the latest commit on the same server.
+13. Requires a final review report beginning with `Reviewed issue`.
+14. Validates review postconditions by checking the reviewed commit exists and
+    still matches the recorded implementation commit.
+15. Records token usage, elapsed time, harness-owned gate results,
+     postcondition results, original cwd, execution cwd, worktree branch, and
+     issue-file path handling in `jeeves.log` and `run-manifest.json`.
+16. Checks configured token and optional cost budgets before each new stage and
+     after each completed stage, then stops with `budget_exceeded` if a limit is
+     already breached.
 
 If opencode exits with a non-zero status or does not produce the expected final
 report prefix, Jeeves stops with classified errors such as
