@@ -66,6 +66,7 @@ class RunCollector:
     live_renderer: LiveMessageRenderer
     debug: bool
     report_prefixes: tuple[str, ...]
+    timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
     usage: UsageTotals = field(default_factory=UsageTotals)
     report: str | None = None
     live_messages: list[str] = field(default_factory=list)
@@ -79,6 +80,7 @@ class RunCollector:
             self.log,
             self.usage,
             self.report_prefixes,
+            self.timeline_event_recorder,
         )
         if report is not None:
             self.report = report
@@ -260,6 +262,7 @@ class OpenCodeRunner:
                 live_renderer=live_renderer,
                 debug=self._runtime_config.debug,
                 report_prefixes=request.report_prefixes,
+                timeline_event_recorder=request.timeline_event_recorder,
             )
             if self._runtime_config.debug:
                 self._print_debug_header(live_renderer)

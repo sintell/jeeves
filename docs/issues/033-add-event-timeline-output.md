@@ -6,18 +6,18 @@
 - **Related issues**: Builds on event extraction from Issue 9, normalized accessors from Issue 19, and manifest indexing from Issue 23. Benefits secret redaction from Issue 32.
 - **Problem**: `jeeves.log` is readable but not ideal for debugging long runs, tool sequences, stage timing, or automation. Raw OpenCode JSON is backend-specific and contains more detail than most harness diagnostics need.
 - **What to build**: Write a normalized JSONL event timeline for each run.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add a redacted JSONL timeline writer under run artifacts, record its path in `run-manifest.json`, emit normalized run/stage/validation/failure/artifact events from manifest and loop hooks, emit assistant/tool/token events from normalized OpenCode accessors during streaming, update README, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added a redacted `event-timeline.jsonl` artifact per run and recorded its relative path in `run-manifest.json`. Manifest and loop hooks now emit normalized stage, validation, failure, artifact, and run-status events, while OpenCode streaming emits assistant summary, tool-use, and token-usage timeline events through normalized accessors. Documented timeline usage in `README.md` and added tests for JSONL structure, event ordering, streaming payloads, and redaction behavior. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Timeline file path is recorded in the run manifest.
-  - [ ] Timeline events include timestamp, run id, iteration number when known, issue title when known, stage name when known, event type, and concise payload.
-  - [ ] Timeline includes stage start, stage finish, tool use, assistant text summaries, token usage, validation events, failure events, and artifact paths.
-  - [ ] Timeline uses normalized event accessors instead of raw dictionary traversal.
-  - [ ] Timeline output is JSONL and remains parseable when individual event payloads contain newlines.
-  - [ ] Secret redaction is applied when Issue 32 redaction support is present.
-  - [ ] Tests validate JSONL structure, required fields, event ordering, and redaction interaction when available.
-  - [ ] README documents timeline location and intended debugging use.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Timeline file path is recorded in the run manifest.
+  - [x] Timeline events include timestamp, run id, iteration number when known, issue title when known, stage name when known, event type, and concise payload.
+  - [x] Timeline includes stage start, stage finish, tool use, assistant text summaries, token usage, validation events, failure events, and artifact paths.
+  - [x] Timeline uses normalized event accessors instead of raw dictionary traversal.
+  - [x] Timeline output is JSONL and remains parseable when individual event payloads contain newlines.
+  - [x] Secret redaction is applied when Issue 32 redaction support is present.
+  - [x] Tests validate JSONL structure, required fields, event ordering, and redaction interaction when available.
+  - [x] README documents timeline location and intended debugging use.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not replace raw OpenCode output files. Do not send telemetry to external services.

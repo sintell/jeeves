@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from jeeves_core.redaction import Redactor, build_redactor
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
+from jeeves_core.timeline import TimelineWriter
 
 if TYPE_CHECKING:
     from jeeves_core.budgets import BudgetDecision
@@ -47,6 +48,9 @@ class RunManifest:
         self._artifact_dir = artifact_dir.resolve()
         self.path = artifact_dir / "run-manifest.json"
         self._redactor = redactor or build_redactor()
+        self._timeline = TimelineWriter(
+            artifact_dir / "event-timeline.jsonl", redactor=self._redactor
+        )
         self._data: dict[str, object] = {
             "run_id": uuid.uuid4().hex,
             "started_at": _utc_now(),
@@ -62,6 +66,7 @@ class RunManifest:
             "worktree_cleanup": worktree_cleanup,
             "command_line_inputs": command_line_inputs,
             "artifact_dir": str(self._artifact_dir),
+            "timeline_path": self._relative_path(self._timeline.path),
             "completed_iterations": 0,
             "failure_category": None,
             "failure_message": None,
@@ -78,10 +83,20 @@ class RunManifest:
         manifest._artifact_dir = manifest.path.parent.resolve()
         manifest._redactor = build_redactor()
         manifest._data = json.loads(manifest.path.read_text(encoding="utf-8"))
+        timeline_value = manifest._data.get("timeline_path")
+        if not isinstance(timeline_value, str) or not timeline_value:
+            timeline_value = "event-timeline.jsonl"
+            manifest._data["timeline_path"] = timeline_value
+        manifest._timeline = TimelineWriter(
+            manifest._resolve_recorded_path(timeline_value)
+            or (manifest._artifact_dir / "event-timeline.jsonl"),
+            redactor=manifest._redactor,
+        )
         return manifest
 
     def set_redactor(self, redactor: Redactor) -> None:
         self._redactor = redactor
+        self._timeline.set_redactor(redactor)
 
     def _write(self) -> None:
         tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
@@ -122,6 +137,19 @@ class RunManifest:
     def _issues(self) -> list[dict[str, object]]:
         return self._data["selected_issues"]  # type: ignore[return-value]
 
+    def _issue_context(
+        self, issue_index: int | None
+    ) -> tuple[int | None, str | None]:
+        if issue_index is None:
+            return None, None
+        issue_entry = self._issue_entry(issue_index)
+        iteration_number = issue_entry.get("iteration_number")
+        issue_title = issue_entry.get("issue_title")
+        return (
+            iteration_number if isinstance(iteration_number, int) else None,
+            issue_title if isinstance(issue_title, str) else None,
+        )
+
     @property
     def data(self) -> dict[str, object]:
         return self._data
@@ -129,6 +157,10 @@ class RunManifest:
     @property
     def artifact_dir(self) -> Path:
         return self._artifact_dir
+
+    @property
+    def timeline_path(self) -> Path:
+        return self._timeline.path
 
     @property
     def cwd(self) -> Path:
@@ -248,8 +280,46 @@ class RunManifest:
                 "stages": [],
             }
         )
+        self.emit_timeline_event(
+            event_type="issue_selected",
+            payload={
+                "issue_file": self._relative_path(issue_file),
+                "original_issue_file": (
+                    None
+                    if original_issue_file is None
+                    else self._relative_path(original_issue_file)
+                ),
+                "selected_branch": selected_branch,
+                "selected_commit": selected_commit,
+                "worktree_branch": worktree_branch,
+                "worktree_path": (
+                    None
+                    if worktree_path is None
+                    else self._relative_path(worktree_path)
+                ),
+            },
+            issue_index=len(issues) - 1,
+        )
         self._write()
         return len(issues) - 1
+
+    def emit_timeline_event(
+        self,
+        *,
+        event_type: str,
+        payload: dict[str, object],
+        issue_index: int | None = None,
+        stage_name: str | None = None,
+    ) -> None:
+        iteration_number, issue_title = self._issue_context(issue_index)
+        self._timeline.write_event(
+            run_id=self.run_id,
+            event_type=event_type,
+            payload=payload,
+            iteration_number=iteration_number,
+            issue_title=issue_title,
+            stage_name=stage_name,
+        )
 
     def record_budget_config(self, *, budgets: dict[str, int | float | None]) -> None:
         self._data["budget_config"] = budgets
@@ -273,6 +343,17 @@ class RunManifest:
         )
         self._data["worktree_branch"] = worktree_branch
         self._data["worktree_cleanup"] = worktree_cleanup
+        self.emit_timeline_event(
+            event_type="execution_context",
+            payload={
+                "execution_cwd": str(execution_cwd.resolve()),
+                "worktree_path": (
+                    None if worktree_path is None else str(worktree_path.resolve())
+                ),
+                "worktree_branch": worktree_branch,
+                "worktree_cleanup": worktree_cleanup,
+            },
+        )
         self._write()
 
     def record_issue_state(self, issue_index: int, state: str) -> None:
@@ -280,6 +361,11 @@ class RunManifest:
         issue_entry["current_state"] = state
         if state in {"review_done", "failed", "interrupted"}:
             issue_entry["final_state"] = state
+        self.emit_timeline_event(
+            event_type="issue_state",
+            payload={"state": state},
+            issue_index=issue_index,
+        )
         self._write()
 
     def record_issue_failure(
@@ -292,6 +378,15 @@ class RunManifest:
         issue_entry = self._issue_entry(issue_index)
         issue_entry["failure_category"] = failure_category
         issue_entry["failure_message"] = failure_message
+        self.emit_timeline_event(
+            event_type="failure",
+            payload={
+                "scope": "issue",
+                "failure_category": failure_category,
+                "failure_message": failure_message,
+            },
+            issue_index=issue_index,
+        )
         self._write()
 
     def record_budget_check(self, issue_index: int, decision: BudgetDecision) -> None:
@@ -311,6 +406,20 @@ class RunManifest:
                 "limit": decision.limit,
                 "message": decision.message,
             }
+        )
+        self.emit_timeline_event(
+            event_type="budget_check",
+            payload={
+                "timing": decision.timing,
+                "scope": decision.scope,
+                "metric": decision.metric,
+                "status": decision.status,
+                "observed": decision.observed,
+                "limit": decision.limit,
+                "message": decision.message,
+            },
+            issue_index=issue_index,
+            stage_name=decision.stage_name,
         )
         self._write()
 
@@ -334,6 +443,20 @@ class RunManifest:
                 "elapsed_time_seconds": elapsed_seconds,
                 "status": status,
             }
+        )
+        self.emit_timeline_event(
+            event_type="validation",
+            payload={
+                "validator": "quality_gate",
+                "command": command,
+                "stdout_path": self._relative_path(stdout_path),
+                "stderr_path": self._relative_path(stderr_path),
+                "exit_code": exit_code,
+                "elapsed_time_seconds": elapsed_seconds,
+                "status": status,
+            },
+            issue_index=issue_index,
+            stage_name="implementation",
         )
         self._write()
 
@@ -362,6 +485,16 @@ class RunManifest:
                 "failure_message": None,
                 "status": "running",
             }
+        )
+        self.emit_timeline_event(
+            event_type="stage_start",
+            payload={
+                "attempt_number": attempt_number,
+                "prompt_snapshot_path": self._relative_path(prompt_snapshot),
+                "raw_output_path": self._relative_path(raw_output),
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
         )
         self._write()
 
@@ -403,6 +536,20 @@ class RunManifest:
         elif isinstance(parsed_report, ReviewReport):
             issue_entry["review_commit"] = parsed_report.reviewed_commit
 
+        self.emit_timeline_event(
+            event_type="stage_finish",
+            payload={
+                "status": status,
+                "returncode": returncode,
+                "elapsed_time_seconds": elapsed_seconds,
+                "failure_category": failure_category,
+                "failure_message": failure_message,
+                "token_usage": None if usage is None else asdict(usage),
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
+        )
+
         self._write()
 
     def record_stage_backend_result(
@@ -420,6 +567,16 @@ class RunManifest:
         stage_entry["final_report_text"] = final_report_text
         stage_entry["token_usage"] = None if usage is None else asdict(usage)
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
+        self.emit_timeline_event(
+            event_type="stage_backend_result",
+            payload={
+                "returncode": returncode,
+                "elapsed_time_seconds": elapsed_seconds,
+                "token_usage": None if usage is None else asdict(usage),
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
+        )
         self._write()
 
     def record_postcondition_result(
@@ -448,6 +605,17 @@ class RunManifest:
         if not isinstance(stage_postconditions, list):
             raise TypeError("manifest stage postconditions must be a list")
         stage_postconditions.append(result.copy())
+        self.emit_timeline_event(
+            event_type="validation",
+            payload={
+                "validator": "postcondition",
+                "status": status,
+                "category": category,
+                "message": message,
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
+        )
         self._write()
 
     def load_persisted_stage_backend_result(
@@ -506,15 +674,33 @@ class RunManifest:
         issue_entry = self._issue_entry(issue_index)
         issue_entry["failure_category"] = "interrupted"
         issue_entry["failure_message"] = failure_message
+        self.emit_timeline_event(
+            event_type="failure",
+            payload={
+                "scope": "stage",
+                "failure_category": "interrupted",
+                "failure_message": failure_message,
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
+        )
         self._write()
 
     def record_completed_iterations(self, completed: int) -> None:
         self._data["completed_iterations"] = completed
+        self.emit_timeline_event(
+            event_type="run_progress",
+            payload={"completed_iterations": completed},
+        )
         self._write()
 
     def mark_running(self) -> None:
         self._data["status"] = "running"
         self._data["finished_at"] = None
+        self.emit_timeline_event(
+            event_type="run_status",
+            payload={"status": "running", "finished_at": None},
+        )
         self._write()
 
     def mark_finished(
@@ -530,6 +716,16 @@ class RunManifest:
         self._data["finished_at"] = _utc_now()
         self._data["failure_category"] = failure_category
         self._data["failure_message"] = failure_message
+        self.emit_timeline_event(
+            event_type=("failure" if status != "completed" else "run_status"),
+            payload={
+                "status": status,
+                "completed_iterations": completed_iterations,
+                "failure_category": failure_category,
+                "failure_message": failure_message,
+                "finished_at": self._data["finished_at"],
+            },
+        )
         self._write()
 
     def _serialize_parsed_report(self, parsed_report: object | None) -> object | None:

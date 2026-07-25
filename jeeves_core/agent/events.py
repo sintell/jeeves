@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from jeeves_core.reports import UsageTotals, extract_report_block
@@ -29,6 +30,22 @@ def event_tool(event: OpenCodeEvent) -> str:
 
 def event_title(event: OpenCodeEvent) -> str:
     return str(event.part.get("title") or "")
+
+
+def event_tool_status(event: OpenCodeEvent) -> str:
+    state = event.part.get("state")
+    if not isinstance(state, dict):
+        return ""
+    return str(state.get("status") or "")
+
+
+def event_step_reason(event: OpenCodeEvent) -> str:
+    return str(event.part.get("reason") or "")
+
+
+def event_tokens(event: OpenCodeEvent) -> dict[str, object]:
+    tokens = event.part.get("tokens")
+    return tokens if isinstance(tokens, dict) else {}
 
 
 def event_openai_phase(event: OpenCodeEvent) -> str:
@@ -97,7 +114,6 @@ def event_live_message(event: OpenCodeEvent) -> str | None:
 def log_opencode_event(
     log: LogWriter, event: OpenCodeEvent, usage: UsageTotals
 ) -> None:
-    part = event.part
     if is_text_event(event):
         text = event_text_preview(event)
         if not text:
@@ -106,10 +122,7 @@ def log_opencode_event(
     elif event.event_type == "tool_use":
         tool = event_tool(event) or "unknown"
         title = event_title(event)
-        status = ""
-        state = part.get("state")
-        if isinstance(state, dict):
-            status = state.get("status") or ""
+        status = event_tool_status(event)
 
         summary = str(tool)
         if title:
@@ -120,13 +133,68 @@ def log_opencode_event(
     elif event.event_type == "step_start":
         log.line("[step_start] step started")
     elif event.event_type == "step_finish":
-        reason = part.get("reason") or "unknown"
+        reason = event_step_reason(event) or "unknown"
         log.line(f"[step_finish] reason: {reason}")
-        tokens = part.get("tokens")
-        if isinstance(tokens, dict):
+        tokens = event_tokens(event)
+        if tokens:
             usage.add_event(tokens)
     else:
         log.line(f"[{event.event_type}] {event.json_line}")
+
+
+def _assistant_text_payload(event: OpenCodeEvent) -> dict[str, object] | None:
+    text = event_live_message(event)
+    if text is None:
+        return None
+    first_line = text.splitlines()[0] if text.splitlines() else text
+    return {
+        "summary": first_line[:200],
+        "line_count": len(text.splitlines()) or 1,
+        "text_length": len(text),
+    }
+
+
+def timeline_entries_for_event(
+    event: OpenCodeEvent,
+) -> list[tuple[str, dict[str, object]]]:
+    entries: list[tuple[str, dict[str, object]]] = []
+    assistant_payload = _assistant_text_payload(event)
+    if assistant_payload is not None:
+        entries.append(("assistant_text", assistant_payload))
+
+    if event.event_type == "tool_use":
+        entries.append(
+            (
+                "tool_use",
+                {
+                    "tool": event_tool(event) or "unknown",
+                    "title": event_title(event) or None,
+                    "status": event_tool_status(event) or None,
+                },
+            )
+        )
+
+    if event.event_type == "step_finish":
+        tokens = event_tokens(event)
+        if tokens:
+            usage = UsageTotals()
+            usage.add_event(tokens)
+            entries.append(
+                (
+                    "token_usage",
+                    {
+                        "reason": event_step_reason(event) or "unknown",
+                        "input_tokens": usage.input_tokens,
+                        "output_tokens": usage.output_tokens,
+                        "reasoning_tokens": usage.reasoning_tokens,
+                        "total_tokens": usage.total_tokens,
+                        "cache_write_tokens": usage.cache_write_tokens,
+                        "cache_read_tokens": usage.cache_read_tokens,
+                    },
+                )
+            )
+
+    return entries
 
 
 def process_opencode_output_line(
@@ -134,6 +202,7 @@ def process_opencode_output_line(
     log: LogWriter,
     usage: UsageTotals,
     report_prefixes: tuple[str, ...],
+    timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None,
 ) -> tuple[str | None, str | None]:
     event = parse_opencode_event(raw_line)
     if event is None:
@@ -142,6 +211,9 @@ def process_opencode_output_line(
         return None, None
 
     log_opencode_event(log, event, usage)
+    if timeline_event_recorder is not None:
+        for event_type, payload in timeline_entries_for_event(event):
+            timeline_event_recorder(event_type, payload)
     return event_report(event, report_prefixes), event_live_message(event)
 
 

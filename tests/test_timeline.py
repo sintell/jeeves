@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from jeeves_core.agent.events import process_opencode_output_line
+from jeeves_core.redaction import build_redactor
+from jeeves_core.reports import UsageTotals
+from jeeves_core.run_manifest import RunManifest
+from jeeves_core.runlog import LogWriter
+
+
+def read_timeline(path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
+    tmp_path: Path,
+) -> None:
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[],
+        redactor=build_redactor((r"TOPSECRET-\d+",)),
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=tmp_path / "docs" / "issues" / "033.md",
+        issue_title="Add event timeline output",
+        iteration_number=3,
+        initial_state="selected",
+        selected_branch="issue-33-event-timeline",
+        selected_commit="0123456789abcdef0123456789abcdef01234567",
+    )
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=tmp_path / "iteration-003-implement.prompt.md",
+        raw_output=tmp_path / "iteration-003-implement.output",
+    )
+    manifest.record_quality_gate_result(
+        issue_index,
+        command="poetry run pytest",
+        stdout_path=tmp_path / "iteration-003-quality-gate-01.stdout",
+        stderr_path=tmp_path / "iteration-003-quality-gate-01.stderr",
+        exit_code=0,
+        elapsed_seconds=1.25,
+        status="completed",
+    )
+    manifest.record_postcondition_result(
+        issue_index,
+        stage_name="implementation",
+        status="passed",
+        category="note",
+        message="timeline payload line 1\nAuthorization: Bearer token\nTOPSECRET-42",
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text="Implemented issue: Add event timeline output",
+        parsed_report=None,
+        usage=UsageTotals(input_tokens=3, output_tokens=5, total_tokens=8),
+        elapsed_seconds=2.5,
+    )
+    manifest.record_issue_failure(
+        issue_index,
+        failure_category="validation_failed",
+        failure_message="Authorization: Bearer token",
+    )
+
+    manifest_data = json.loads(manifest.path.read_text(encoding="utf-8"))
+    assert manifest_data["timeline_path"] == "event-timeline.jsonl"
+
+    timeline = read_timeline(tmp_path / "event-timeline.jsonl")
+
+    assert [event["event_type"] for event in timeline] == [
+        "issue_selected",
+        "stage_start",
+        "validation",
+        "validation",
+        "stage_finish",
+        "failure",
+    ]
+    assert all(
+        {
+            "timestamp",
+            "run_id",
+            "iteration_number",
+            "issue_title",
+            "stage_name",
+            "event_type",
+            "payload",
+        }.issubset(event)
+        for event in timeline
+    )
+    assert timeline[1]["stage_name"] == "implementation"
+    assert timeline[1]["payload"] == {
+        "attempt_number": 1,
+        "prompt_snapshot_path": "iteration-003-implement.prompt.md",
+        "raw_output_path": "iteration-003-implement.output",
+    }
+    assert timeline[2]["payload"] == {
+        "validator": "quality_gate",
+        "command": "poetry run pytest",
+        "stdout_path": "iteration-003-quality-gate-01.stdout",
+        "stderr_path": "iteration-003-quality-gate-01.stderr",
+        "exit_code": 0,
+        "elapsed_time_seconds": 1.25,
+        "status": "completed",
+    }
+    assert timeline[3]["payload"] == {
+        "validator": "postcondition",
+        "status": "passed",
+        "category": "note",
+        "message": (
+            "timeline payload line 1\n"
+            "Authorization: Bearer [REDACTED]\n"
+            "[REDACTED]"
+        ),
+    }
+    assert timeline[4]["payload"] == {
+        "status": "completed",
+        "returncode": 0,
+        "elapsed_time_seconds": 2.5,
+        "failure_category": None,
+        "failure_message": None,
+        "token_usage": {
+            "input_tokens": 3,
+            "output_tokens": 5,
+            "reasoning_tokens": 0,
+            "total_tokens": 8,
+            "cache_write_tokens": 0,
+            "cache_read_tokens": 0,
+        },
+    }
+    assert timeline[5]["payload"] == {
+        "scope": "issue",
+        "failure_category": "validation_failed",
+        "failure_message": "Authorization: Bearer [REDACTED]",
+    }
+
+
+def test_process_opencode_output_line_records_assistant_tool_and_token_timeline_events(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "jeeves.log"
+    usage = UsageTotals()
+    events: list[tuple[str, dict[str, object]]] = []
+
+    with LogWriter(log_path) as log:
+        process_opencode_output_line(
+            '{"type":"text","part":{"type":"text","text":"line one\\nline two"}}\n',
+            log,
+            usage,
+            ("Implemented issue",),
+            lambda event_type, payload: events.append((event_type, payload)),
+        )
+        process_opencode_output_line(
+            (
+                '{"type":"tool_use","part":{"type":"tool_use",'
+                '"tool":"bash","title":"Run tests",'
+                '"state":{"status":"completed"}}}\n'
+            ),
+            log,
+            usage,
+            ("Implemented issue",),
+            lambda event_type, payload: events.append((event_type, payload)),
+        )
+        process_opencode_output_line(
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"input":11,"output":7,"reasoning":5,"total":23,"cache":{"write":3,"read":2}}}}\n',
+            log,
+            usage,
+            ("Implemented issue",),
+            lambda event_type, payload: events.append((event_type, payload)),
+        )
+
+    assert events == [
+        (
+            "assistant_text",
+            {"summary": "line one", "line_count": 2, "text_length": 17},
+        ),
+        (
+            "tool_use",
+            {"tool": "bash", "title": "Run tests", "status": "completed"},
+        ),
+        (
+            "token_usage",
+            {
+                "reason": "done",
+                "input_tokens": 11,
+                "output_tokens": 7,
+                "reasoning_tokens": 5,
+                "total_tokens": 23,
+                "cache_write_tokens": 3,
+                "cache_read_tokens": 2,
+            },
+        ),
+    ]
+    assert usage.total_tokens == 23

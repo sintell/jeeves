@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -13,6 +14,7 @@ class AgentRequest:
     report_prefixes: tuple[str, ...]
     output_file: Path
     cwd: Path = field(default_factory=Path.cwd)
+    timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
 
 
 @dataclass(frozen=True)

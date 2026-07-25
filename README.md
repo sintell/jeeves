@@ -18,6 +18,8 @@ issues end-to-end.
 - Streams opencode progress while preserving full raw JSON output in temp files.
 - Logs text, tool use, step boundaries, token usage, and elapsed time to
   `jeeves.log`, with conservative secret redaction applied to normalized log text.
+- Writes a redacted `event-timeline.jsonl` artifact for machine-readable run and
+  stage diagnostics.
 - Runs a review pass against the latest commit after implementation.
 - Verifies implementation and review postconditions against git state and issue-file updates.
 - Supports review feedback loops by treating unchecked `[Review note]` criteria
@@ -260,9 +262,16 @@ OpenCode web: http://192.168.50.166:4096
 
 Use `--keep-temp` if you want temp artifacts to remain available after Jeeves
 exits. Preserved artifact directories include `run-manifest.json`, which indexes
-run metadata plus per-issue and per-stage prompt snapshots, raw outputs, final
-reports, token usage, elapsed times, return codes, harness-owned quality gate
-stdout/stderr artifacts, and commit hashes when reports provide them.
+run metadata plus the relative `event-timeline.jsonl` path, per-issue and
+per-stage prompt snapshots, raw outputs, final reports, token usage, elapsed
+times, return codes, harness-owned quality gate stdout/stderr artifacts, and
+commit hashes when reports provide them.
+
+`event-timeline.jsonl` is the compact debugging view for automation and long
+runs. Each line is one redacted JSON event with stable context fields such as
+timestamp, run id, iteration number, issue title, stage name, event type, and a
+small payload describing assistant summaries, tool calls, token usage,
+validation results, failures, and artifact paths.
 
 Resume preserved runs with:
 

@@ -1037,6 +1037,14 @@ def run_stage(
                         report_prefixes=spec.expected_report_prefixes,
                         output_file=output_tmp,
                         cwd=manifest.execution_cwd,
+                        timeline_event_recorder=(
+                            lambda event_type, payload: manifest.emit_timeline_event(
+                                event_type=event_type,
+                                payload=payload,
+                                issue_index=issue_index,
+                                stage_name=spec.name,
+                            )
+                        ),
                     )
                 )
             )
