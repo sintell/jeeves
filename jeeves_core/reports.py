@@ -77,6 +77,20 @@ class ReportParseError(ValueError):
         super().__init__(f"{stage} final report missing required field: {field}")
 
 
+class ReportValidationError(ValueError):
+    def __init__(
+        self, stage: str, field: str, expected: str, actual: str
+    ) -> None:
+        self.stage = stage
+        self.field = field
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"{stage} final report {field} mismatch: "
+            f"expected {expected!r}, got {actual!r}"
+        )
+
+
 def extract_report_block(text: str, report_prefixes: tuple[str, ...]) -> str | None:
     lines = text.splitlines()
     start_index: int | None = None
@@ -161,6 +175,43 @@ def parse_review_report(report: str) -> ReviewReport:
         findings=values["Findings"],
         review_notes=values["Review notes"],
     )
+
+
+def _validate_field(stage: str, field: str, actual: str, expected: str) -> None:
+    if actual.strip() != expected.strip():
+        raise ReportValidationError(
+            stage=stage,
+            field=field,
+            expected=expected,
+            actual=actual,
+        )
+
+
+def validate_implementation_report(
+    report: ImplementationReport,
+    *,
+    issue_title: str,
+    branch: str,
+    commit: str,
+) -> None:
+    _validate_field(
+        "implementation",
+        "Implemented issue",
+        report.issue_title,
+        issue_title,
+    )
+    _validate_field("implementation", "Branch", report.branch, branch)
+    _validate_field("implementation", "Commit", report.commit, commit)
+
+
+def validate_review_report(
+    report: ReviewReport,
+    *,
+    issue_title: str,
+    commit: str,
+) -> None:
+    _validate_field("review", "Reviewed issue", report.issue_title, issue_title)
+    _validate_field("review", "Commit", report.reviewed_commit, commit)
 
 
 def format_report(

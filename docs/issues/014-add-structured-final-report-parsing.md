@@ -6,8 +6,8 @@
 - **Related issues**: Uses prompt contracts extracted in Issue 7. Complements Issue 13 by making saved artifacts easier to correlate with structured stage outcomes.
 - **Problem**: The harness only checks that final reports start with the expected prefix. It does not parse required fields such as branch, commit, quality gates, findings, or assumptions.
 - **What to build**: Parse implementation and review final reports into structured result objects while preserving the existing human-readable output.
-- **Action plan**: Add strict implementation/review report parsers in report handling, wire parsed fields into loop validation and `jeeves.log`, preserve existing console formatting, cover valid reports plus missing-field and surrounding-text cases, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added structured implementation and review report parsers with required-field validation, taught stream handling to extract report blocks even with surrounding text, logged parsed report fields in `jeeves.log`, preserved console report output, and covered success plus missing-field cases in tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Validate parsed implementation/review report metadata against active loop context, using selected issue title plus current git branch and commit in loop handling, cover mismatch failures in parser/loop tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added structured implementation and review report parsers with required-field validation, taught stream handling to extract report blocks even with surrounding text, logged parsed report fields in `jeeves.log`, preserved console report output, and covered success plus missing-field cases in tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review fix: loop validation now rejects implementation and review reports when selected issue title, branch, or commit do not match active loop git context, with mismatch failures covered in tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` again after review-note fix.
 - **Acceptance criteria**:
   - [x] Implementation reports are parsed into fields for issue title, branch, commit, quality gates, assumptions, and follow-up.
   - [x] Review reports are parsed into fields for issue title, reviewed commit, findings, and review notes.
@@ -18,4 +18,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Validate parsed report metadata against the active loop context instead of only checking field presence: reject implementation/review reports whose issue title does not match the selected issue, and reject commit or branch fields that do not match the branch/commit actually being executed or reviewed.
 - **Non-goals**: Do not ask the LLM for JSON output in this issue. Do not change the final report wording unless required to make existing contracts explicit.

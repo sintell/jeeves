@@ -129,8 +129,15 @@ def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
 
 
 def test_run_iteration_uses_backend_interface_for_implementation_and_review(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-14-report-parsing",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "011-issue.md"
@@ -163,7 +170,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "\n".join(
             [
                 "Reviewed issue: Isolate OpenCode backend",
-                "Commit: def456",
+                "Commit: abc123",
                 "Findings: none",
                 "Review notes: none",
             ]
@@ -209,7 +216,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert f"Review output: {tmp_path / 'iteration-001-review.output'}" in log_text
     assert "Implementation branch: issue-14-report-parsing" in log_text
     assert "Implementation commit: abc123" in log_text
-    assert "Review commit: def456" in log_text
+    assert "Review commit: abc123" in log_text
     assert "Review findings: none" in log_text
 
     output = capsys.readouterr().out
@@ -222,6 +229,11 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-12-loop-entrypoint",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "012-issue.md"
@@ -260,7 +272,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                     else "\n".join(
                         [
                             "Reviewed issue: Extract loop and CLI entrypoint",
-                            "Commit: def456",
+                            "Commit: abc123",
                             "Findings: none",
                             "Review notes: none",
                         ]
@@ -361,8 +373,15 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
 
 
 def test_run_iteration_fails_with_missing_required_report_field(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-14-report-parsing",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "014-issue.md"
@@ -409,3 +428,178 @@ def test_run_iteration_fails_with_missing_required_report_field(
         "jeeves: implementation final report missing required field: Commit"
         in capsys.readouterr().err
     )
+
+
+@pytest.mark.parametrize(
+    ("report", "expected_error"),
+    [
+        (
+            "\n".join(
+                [
+                    "Implemented issue: Wrong title",
+                    "Branch: issue-14-report-parsing",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            (
+                "jeeves: implementation final report Implemented issue "
+                "mismatch: expected 'Add structured final report parsing', "
+                "got 'Wrong title'"
+            ),
+        ),
+        (
+            "\n".join(
+                [
+                    "Implemented issue: Add structured final report parsing",
+                    "Branch: wrong-branch",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            (
+                "jeeves: implementation final report Branch mismatch: "
+                "expected 'issue-14-report-parsing', got 'wrong-branch'"
+            ),
+        ),
+    ],
+)
+def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    report: str,
+    expected_error: str,
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-14-report-parsing",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "014-issue.md"
+    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    backend = FakeBackend(requests=[], reports=[report])
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert expected_error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("report", "expected_error"),
+    [
+        (
+            "\n".join(
+                [
+                    "Reviewed issue: Wrong title",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+            (
+                "jeeves: review final report Reviewed issue mismatch: "
+                "expected 'Add structured final report parsing', got "
+                "'Wrong title'"
+            ),
+        ),
+        (
+            "\n".join(
+                [
+                    "Reviewed issue: Add structured final report parsing",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+            (
+                "jeeves: review final report Commit mismatch: "
+                "expected 'abc123', got 'def456'"
+            ),
+        ),
+    ],
+)
+def test_run_iteration_fails_when_review_report_mismatches_loop_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    report: str,
+    expected_error: str,
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-14-report-parsing",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "014-issue.md"
+    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add structured final report parsing",
+                    "Branch: issue-14-report-parsing",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            report,
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert expected_error in capsys.readouterr().err

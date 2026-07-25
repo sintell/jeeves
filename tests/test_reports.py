@@ -7,12 +7,15 @@ import pytest
 from jeeves_core.reports import (
     ImplementationReport,
     ReportParseError,
+    ReportValidationError,
     ReviewReport,
     UsageTotals,
     extract_report_block,
     format_report,
     parse_implementation_report,
     parse_review_report,
+    validate_implementation_report,
+    validate_review_report,
 )
 
 
@@ -160,3 +163,140 @@ def test_parse_report_errors_name_stage_and_missing_field(
 ) -> None:
     with pytest.raises(ReportParseError, match=expected_error):
         parser(report)
+
+
+def test_validate_implementation_report_accepts_matching_context() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Example",
+        branch="feature/report-parser",
+        commit="abc123",
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "report", "expected", "expected_error"),
+    [
+        (
+            "Implemented issue",
+            ImplementationReport(
+                issue_title="Wrong",
+                branch="feature/report-parser",
+                commit="abc123",
+                quality_gates="pytest",
+                assumptions="none",
+                follow_up="none",
+            ),
+            "Example",
+            (
+                "implementation final report Implemented issue mismatch: "
+                "expected 'Example', got 'Wrong'"
+            ),
+        ),
+        (
+            "Branch",
+            ImplementationReport(
+                issue_title="Example",
+                branch="wrong-branch",
+                commit="abc123",
+                quality_gates="pytest",
+                assumptions="none",
+                follow_up="none",
+            ),
+            "feature/report-parser",
+            (
+                "implementation final report Branch mismatch: expected "
+                "'feature/report-parser', got 'wrong-branch'"
+            ),
+        ),
+        (
+            "Commit",
+            ImplementationReport(
+                issue_title="Example",
+                branch="feature/report-parser",
+                commit="def456",
+                quality_gates="pytest",
+                assumptions="none",
+                follow_up="none",
+            ),
+            "abc123",
+            (
+                "implementation final report Commit mismatch: expected "
+                "'abc123', got 'def456'"
+            ),
+        ),
+    ],
+)
+def test_validate_implementation_report_rejects_context_mismatch(
+    field: str,
+    report: ImplementationReport,
+    expected: str,
+    expected_error: str,
+) -> None:
+    kwargs = {
+        "issue_title": "Example",
+        "branch": "feature/report-parser",
+        "commit": "abc123",
+    }
+    if field == "Implemented issue":
+        kwargs["issue_title"] = expected
+    elif field == "Branch":
+        kwargs["branch"] = expected
+    else:
+        kwargs["commit"] = expected
+
+    with pytest.raises(ReportValidationError, match=expected_error):
+        validate_implementation_report(report, **kwargs)
+
+
+def test_validate_review_report_accepts_matching_context() -> None:
+    validate_review_report(
+        ReviewReport(
+            issue_title="Example",
+            reviewed_commit="abc123",
+            findings="none",
+            review_notes="none",
+        ),
+        issue_title="Example",
+        commit="abc123",
+    )
+
+
+@pytest.mark.parametrize(
+    ("report", "expected_error"),
+    [
+        (
+            ReviewReport(
+                issue_title="Wrong",
+                reviewed_commit="abc123",
+                findings="none",
+                review_notes="none",
+            ),
+            (
+                "review final report Reviewed issue mismatch: expected "
+                "'Example', got 'Wrong'"
+            ),
+        ),
+        (
+            ReviewReport(
+                issue_title="Example",
+                reviewed_commit="def456",
+                findings="none",
+                review_notes="none",
+            ),
+            "review final report Commit mismatch: expected 'abc123', got 'def456'",
+        ),
+    ],
+)
+def test_validate_review_report_rejects_context_mismatch(
+    report: ReviewReport, expected_error: str
+) -> None:
+    with pytest.raises(ReportValidationError, match=expected_error):
+        validate_review_report(report, issue_title="Example", commit="abc123")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,9 +20,12 @@ from jeeves_core.prompts import (
 )
 from jeeves_core.reports import (
     ReportParseError,
+    ReportValidationError,
     format_report,
     parse_implementation_report,
     parse_review_report,
+    validate_implementation_report,
+    validate_review_report,
 )
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
@@ -34,6 +38,33 @@ def build_stage_artifact_path(
     suffix: str,
 ) -> Path:
     return tmp_dir / f"iteration-{iteration_number:03d}-{stage}.{suffix}"
+
+
+def current_git_branch() -> str:
+    result = subprocess.run(
+        ["git", "branch", "--show-current"],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def current_git_commit() -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def issue_heading_title(issue_text: str) -> tuple[str, str]:
+    issue_heading = issue_text.splitlines()[0]
+    if ": " not in issue_heading:
+        return issue_heading, issue_heading
+    return issue_heading, issue_heading.split(": ", 1)[1]
 
 
 def run_iteration(
@@ -57,14 +88,14 @@ def run_iteration(
     review_prompt_snapshot = build_stage_artifact_path(
         tmp_dir, iteration_number, "review", "prompt.md"
     )
-    issue_title = issue_text.splitlines()[0]
-    print(style(issue_title, BOLD))
+    issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    print(style(issue_heading, BOLD))
 
     prompt = build_prompt(config.instruction_file, issue_file, issue_text)
     prompt_snapshot.write_text(prompt, encoding="utf-8")
 
     log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
-    log.line(f"Issue: {issue_title}")
+    log.line(f"Issue: {issue_heading}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
     log.line(f"Implementation prompt: {prompt_snapshot}")
@@ -79,16 +110,22 @@ def run_iteration(
     )
 
     if result.returncode != 0:
-        die(f"opencode run failed while handling: {issue_title}")
+        die(f"opencode run failed while handling: {issue_heading}")
     if result.report is None:
         die(
             "opencode did not return a final report starting with "
-            f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_title}"
+            f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_heading}"
         )
 
     try:
         implementation_report = parse_implementation_report(result.report)
-    except ReportParseError as exc:
+        validate_implementation_report(
+            implementation_report,
+            issue_title=selected_issue_title,
+            branch=current_git_branch(),
+            commit=current_git_commit(),
+        )
+    except (ReportParseError, ReportValidationError) as exc:
         die(str(exc))
 
     final_report = format_report(
@@ -108,9 +145,9 @@ def run_iteration(
     log.line(f"Implementation assumptions: {implementation_report.assumptions}")
     log.line(f"Implementation follow-up: {implementation_report.follow_up}")
 
-    review_issue_text = extract_issue_by_title(issue_file, issue_title)
+    review_issue_text = extract_issue_by_title(issue_file, issue_heading)
     if review_issue_text is None:
-        die(f"completed issue section disappeared before review: {issue_title}")
+        die(f"completed issue section disappeared before review: {issue_heading}")
 
     review_prompt = build_review_prompt(issue_file, review_issue_text)
     review_prompt_snapshot.write_text(review_prompt, encoding="utf-8")
@@ -127,16 +164,21 @@ def run_iteration(
     )
 
     if review_result.returncode != 0:
-        die(f"opencode review failed while handling: {issue_title}")
+        die(f"opencode review failed while handling: {issue_heading}")
     if review_result.report is None:
         die(
             "opencode did not return a final report starting with "
-            f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_title}"
+            f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_heading}"
         )
 
     try:
         parsed_review_report = parse_review_report(review_result.report)
-    except ReportParseError as exc:
+        validate_review_report(
+            parsed_review_report,
+            issue_title=selected_issue_title,
+            commit=current_git_commit(),
+        )
+    except (ReportParseError, ReportValidationError) as exc:
         die(str(exc))
 
     review_final_report = format_report(
