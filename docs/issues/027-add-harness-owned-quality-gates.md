@@ -6,8 +6,8 @@
 - **Related issues**: Builds on loop extraction from Issue 12 and structured implementation reports from Issue 14. Strengthens git postcondition validation in Issue 28 and run manifests in Issue 23.
 - **Problem**: The implementation prompt instructs the agent to run quality gates, but Jeeves does not independently run or verify any commands before review. A model can omit gates, misreport them, or run a different subset than expected.
 - **What to build**: Add optional harness-owned quality gate commands that run after implementation and before review.
-- **Action plan**: Add runtime quality-gate config from repeatable CLI flags and optional small command file, thread gate list through runtime config and manifest metadata, run gates after implementation report validation and before review with per-gate stdout/stderr artifacts plus timing/exit logging, stop run with `validation_failed` on gate errors, cover no-gate/success/failure/multi-gate flows in loop and CLI tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added harness-owned quality gate configuration through repeatable `--quality-gate` flags and `--quality-gates-file`, recorded configured gates plus per-gate stdout/stderr, exit code, elapsed time, and status in run manifests, ran gates between implementation and review with `validation_failed` stopping review on failures, updated README examples, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Preserve completed harness-owned quality gates across resume, rerun only missing gates before resumed review, validate recorded gate order/status against configured commands, cover interrupted gate resume in loop tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added resume-aware harness-owned quality gate replay so resumed runs preserve completed gate results and execute only missing gates before review, validated manifest gate order/status before reuse, covered interrupted gate resume in loop tests, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Users can configure quality gate commands through CLI arguments or a small config file without changing issue text.
   - [x] Default behavior remains unchanged when no harness-owned gates are configured.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Make resume preserve or rerun harness-owned quality gates when an interrupt happens during gate execution; the current resume path treats a completed implementation stage as `implementation_done` and proceeds directly to review even if only some gates ran.
 - **Non-goals**: Do not remove the prompt instruction that asks the agent to run gates. Do not auto-detect every repository's gate commands in this issue.

@@ -150,6 +150,13 @@ class RunManifest:
     def _stage_entries(self, issue_index: int) -> list[dict[str, object]]:
         return self._issue_entry(issue_index)["stages"]  # type: ignore[return-value]
 
+    def quality_gate_results(self, issue_index: int) -> list[dict[str, object]]:
+        issue_entry = self._issue_entry(issue_index)
+        quality_gates = issue_entry.setdefault("quality_gates", [])
+        if not isinstance(quality_gates, list):
+            raise TypeError("manifest issue quality_gates must be a list")
+        return quality_gates
+
     def _stage_entry(self, issue_index: int, stage_name: str) -> dict[str, object]:
         for stage_entry in reversed(self._stage_entries(issue_index)):
             if stage_entry["stage_name"] == stage_name:
@@ -255,11 +262,7 @@ class RunManifest:
         elapsed_seconds: float,
         status: str,
     ) -> None:
-        issue_entry = self._issue_entry(issue_index)
-        quality_gates_value = issue_entry.setdefault("quality_gates", [])
-        if not isinstance(quality_gates_value, list):
-            raise TypeError("manifest issue quality_gates must be a list")
-        quality_gates_value.append(
+        self.quality_gate_results(issue_index).append(
             {
                 "command": command,
                 "stdout_path": self._relative_path(stdout_path),

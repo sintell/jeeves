@@ -634,8 +634,30 @@ def run_quality_gates(
     if not commands:
         return
 
+    recorded_results = manifest.quality_gate_results(issue_index)
+    if len(recorded_results) > len(commands):
+        raise RuntimeError("manifest recorded more quality gates than configured")
+    for gate_index, recorded_result in enumerate(recorded_results, start=1):
+        recorded_command = recorded_result.get("command")
+        recorded_status = recorded_result.get("status")
+        if recorded_command != commands[gate_index - 1]:
+            raise RuntimeError(
+                "manifest quality gate command does not match configured order"
+            )
+        if recorded_status != "completed":
+            raise RuntimeError(
+                "manifest quality gate result is not resumable unless completed"
+            )
+
     log.line(f"Quality gates configured: {len(commands)}")
-    for gate_index, command in enumerate(commands, start=1):
+    if recorded_results:
+        log.line(
+            "Quality gates already completed: "
+            f"{len(recorded_results)}/{len(commands)}"
+        )
+    for gate_index, command in enumerate(
+        commands[len(recorded_results) :], start=len(recorded_results) + 1
+    ):
         stdout_path = build_quality_gate_artifact_path(
             tmp_dir, iteration_number, gate_index, "stdout"
         )
@@ -1024,6 +1046,20 @@ def run_selected_iteration(
             "Resume iteration: "
             f"iteration={iteration_number} state={state_before_resume} "
             f"stage={resume_stage}"
+        )
+
+    if (
+        state_before_resume == "implementation_done"
+        and start_stage_index == stage_index_by_name("review")
+    ):
+        run_quality_gates(
+            config=config,
+            log=log,
+            tmp_dir=tmp_dir,
+            iteration_number=iteration_number,
+            issue_title=selected_issue_title,
+            manifest=manifest,
+            issue_index=issue_index,
         )
 
     stage_issue_text = issue_text
