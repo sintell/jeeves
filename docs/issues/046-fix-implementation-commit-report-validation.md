@@ -1,0 +1,23 @@
+# Issue 46: Fix implementation commit report validation
+
+- **Type**: Harness validation
+- **Status**: Open
+- **Related issues**: Issue 14 introduced structured final report validation. Issue 28 covers broader git postcondition validation and should stay compatible with this fix.
+- **Problem**: Jeeves validates the implementation final report against the git branch and commit captured before the implementation backend runs. When the implementation stage correctly creates a new commit, Jeeves can stop with `validation_failed` because the reported commit is the new implementation commit while the expected commit is the stale pre-run `HEAD`. The current exact string comparison also rejects valid short SHAs when the expected commit is a full SHA.
+- **What to build**: Validate implementation final reports against the post-backend git context, while keeping review final reports tied to the commit selected for review. Normalize or resolve reported commit hashes so an unambiguous short SHA for `HEAD` is accepted, and store canonical commit data where the manifest needs stable resume validation.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Implementation report `Branch` and `Commit` validation uses the git context after the implementation backend finishes successfully, not the context captured before it started.
+  - [ ] Review report validation still checks the commit selected for review and fails if review execution changes `HEAD` before reporting.
+  - [ ] A reported full commit SHA matching post-implementation `HEAD` passes validation.
+  - [ ] A reported unambiguous short commit SHA resolving to post-implementation `HEAD` passes validation.
+  - [ ] A reported commit that resolves to a different commit fails with `validation_failed` and a clear mismatch message.
+  - [ ] Manifest resume data records a stable canonical implementation commit value suitable for later `--resume` checks.
+  - [ ] Tests cover implementation stages that create a new commit during backend execution.
+  - [ ] Tests cover short-SHA implementation reports.
+  - [ ] Tests preserve review-stage pre-run commit validation behavior.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not relax issue-title validation, branch validation, or review report requirements beyond commit-hash normalization.
