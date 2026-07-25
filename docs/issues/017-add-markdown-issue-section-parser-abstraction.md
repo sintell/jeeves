@@ -1,23 +1,23 @@
 # Issue 17: Add Markdown issue-section parser abstraction
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 6
 - **Related issues**: Builds on the issue tracker module from Issue 6 and uses the characterization tests from Issue 2. Simplifies later orchestration in Issue 12 and machine-readable issue state work in Issue 34.
 - **Problem**: Issue parsing currently scans the same Markdown file in multiple ways. `extract_next_issue` and `extract_issue_by_title` each define their own heading detection and section traversal, which makes issue behavior harder to test, extend, and reason about.
 - **What to build**: Introduce a parsed `IssueSection` abstraction and parse each issue file once before applying selection logic.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add one-pass `IssueSection` parser in `jeeves_core/issues.py`, move heading detection and acceptance/status parsing into shared helpers, switch next-issue and exact-title lookup to parsed sections, expand issue-tracker tests for multi-section/single-section/review-note/title-lookup behavior, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added parsed `IssueSection` model plus one-pass `parse_issue_sections()` flow in `jeeves_core/issues.py`, moved next-issue and exact-title selection onto parsed sections with shared heading detection, and expanded issue-tracker tests for multi-section files, single-issue files, terminal statuses, review notes, and exact title lookup. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `IssueSection` exists with fields for `title`, `body`, `status`, `acceptance_lines`, `has_open_acceptance`, and `has_open_review_acceptance` or equivalently named attributes.
-  - [ ] A parser function returns ordered `IssueSection` objects from one issue Markdown file.
-  - [ ] The parser preserves section text exactly enough for prompts and issue-file updates to keep working.
-  - [ ] `find next issue` behavior is implemented over parsed sections instead of a separate file scan.
-  - [ ] `find issue by title` behavior is implemented over parsed sections instead of a separate file scan.
-  - [ ] Heading detection is defined in one place.
-  - [ ] Terminal-status and review-note behavior remains compatible with Issue 2 tests.
-  - [ ] Tests cover multiple issue sections in one file, single-issue files, terminal statuses, review notes, and exact title lookup.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `IssueSection` exists with fields for `title`, `body`, `status`, `acceptance_lines`, `has_open_acceptance`, and `has_open_review_acceptance` or equivalently named attributes.
+  - [x] A parser function returns ordered `IssueSection` objects from one issue Markdown file.
+  - [x] The parser preserves section text exactly enough for prompts and issue-file updates to keep working.
+  - [x] `find next issue` behavior is implemented over parsed sections instead of a separate file scan.
+  - [x] `find issue by title` behavior is implemented over parsed sections instead of a separate file scan.
+  - [x] Heading detection is defined in one place.
+  - [x] Terminal-status and review-note behavior remains compatible with Issue 2 tests.
+  - [x] Tests cover multiple issue sections in one file, single-issue files, terminal statuses, review notes, and exact title lookup.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change the issue Markdown schema. Do not introduce a third-party Markdown parser. Do not implement issue locking or machine-readable status in this issue.

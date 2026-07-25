@@ -23,6 +23,20 @@ class IssueSelection:
     text: str
 
 
+@dataclass(frozen=True)
+class IssueSection:
+    title: str
+    body: str
+    status: str | None
+    acceptance_lines: tuple[str, ...]
+    has_open_acceptance: bool
+    has_open_review_acceptance: bool
+
+    @property
+    def text(self) -> str:
+        return self.title + "\n" + self.body
+
+
 def is_issue_heading(line: str) -> bool:
     return line.startswith(("# Issue ", "## Issue ")) and ":" in line
 
@@ -39,82 +53,88 @@ def is_terminal_issue_status(status: str) -> bool:
     )
 
 
-def extract_next_issue(issues_file: Path) -> str | None:
+def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
     lines = read_issue_lines(issues_file)
+    sections: list[IssueSection] = []
 
-    current: list[str] = []
-    in_issue = False
-    in_acceptance = False
-    has_open_acceptance = False
-    has_open_review_acceptance = False
-    is_terminal = False
+    current_title: str | None = None
+    current_lines: list[str] = []
 
-    def finish_section() -> str | None:
-        if (
-            in_issue
-            and has_open_acceptance
-            and (not is_terminal or has_open_review_acceptance)
-        ):
-            return "".join(current)
-        return None
+    def build_section(title: str, body_lines: list[str]) -> IssueSection:
+        status: str | None = None
+        in_acceptance = False
+        acceptance_lines: list[str] = []
+        has_open_acceptance = False
+        has_open_review_acceptance = False
 
-    for line in lines:
-        if is_issue_heading(line):
-            section = finish_section()
-            if section:
-                return section
+        for line in body_lines:
+            if line.startswith("- **Status**:"):
+                status = line.split(":", 1)[1].strip()
 
-            current = [line]
-            in_issue = True
-            in_acceptance = False
-            has_open_acceptance = False
-            has_open_review_acceptance = False
-            is_terminal = False
-            continue
+            if line.startswith("- **Acceptance criteria**:"):
+                in_acceptance = True
+                continue
 
-        if not in_issue:
-            continue
+            if line.startswith("- **") and not line.startswith(
+                "- **Acceptance criteria**:"
+            ):
+                in_acceptance = False
 
-        current.append(line)
+            if not in_acceptance:
+                continue
 
-        if line.startswith("- **Acceptance criteria**:"):
-            in_acceptance = True
-            continue
+            acceptance_lines.append(line)
+            if "- [ ]" not in line:
+                continue
 
-        if line.startswith("- **Status**:"):
-            is_terminal = is_terminal_issue_status(line.split(":", 1)[1])
-
-        if line.startswith("- **") and not line.startswith(
-            "- **Acceptance criteria**:"
-        ):
-            in_acceptance = False
-
-        if in_acceptance and "- [ ]" in line:
             has_open_acceptance = True
             if "[Review note]" in line:
                 has_open_review_acceptance = True
 
-    return finish_section()
-
-
-def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
-    lines = read_issue_lines(issues_file)
-    current: list[str] = []
-    in_issue = False
+        return IssueSection(
+            title=title,
+            body="".join(body_lines),
+            status=status,
+            acceptance_lines=tuple(acceptance_lines),
+            has_open_acceptance=has_open_acceptance,
+            has_open_review_acceptance=has_open_review_acceptance,
+        )
 
     for line in lines:
         if is_issue_heading(line):
-            if in_issue:
-                return "".join(current)
-            in_issue = line.rstrip("\n") == issue_title
-            current = [line] if in_issue else []
+            if current_title is not None:
+                sections.append(build_section(current_title, current_lines))
+            current_title = line.rstrip("\n")
+            current_lines = []
             continue
 
-        if in_issue:
-            current.append(line)
+        if current_title is not None:
+            current_lines.append(line)
 
-    if in_issue:
-        return "".join(current)
+    if current_title is not None:
+        sections.append(build_section(current_title, current_lines))
+
+    return sections
+
+
+def extract_next_issue(issues_file: Path) -> str | None:
+    for section in parse_issue_sections(issues_file):
+        is_terminal = (
+            section.status is not None
+            and is_terminal_issue_status(section.status)
+        )
+        if (
+            section.has_open_acceptance
+            and (not is_terminal or section.has_open_review_acceptance)
+        ):
+            return section.text
+    return None
+
+
+def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
+    for section in parse_issue_sections(issues_file):
+        if section.title == issue_title:
+            return section.text
     return None
 
 
