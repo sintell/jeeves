@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from jeeves_core.agent.events import process_opencode_output_line
+from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.redaction import build_redactor
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
@@ -71,6 +72,13 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
 
     manifest_data = json.loads(manifest.path.read_text(encoding="utf-8"))
     assert manifest_data["timeline_path"] == "event-timeline.jsonl"
+    issue_entry = manifest_data["selected_issues"][0]
+    assert issue_entry["issue_id"] == issue_identity_key(
+        tmp_path / "docs" / "issues" / "033.md", "Add event timeline output"
+    )
+    assert [entry["machine_status"] for entry in issue_entry["status_history"]] == [
+        "selected"
+    ]
 
     timeline = read_timeline(tmp_path / "event-timeline.jsonl")
 

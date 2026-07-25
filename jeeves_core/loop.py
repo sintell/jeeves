@@ -15,6 +15,7 @@ from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budg
 from jeeves_core.config import Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
+from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -601,6 +602,17 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
         raise ResumeValidationError(
             "resume_issue_title_mismatch",
             "manifest selected issue title no longer exists in configured issue file",
+        )
+    issue_id_value = issue_entry.get("issue_id")
+    if not isinstance(issue_id_value, str) or not issue_id_value:
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing issue identity metadata",
+        )
+    if issue_id_value != issue_identity_key(issue_file, issue_title_value):
+        raise ResumeValidationError(
+            "resume_issue_identity_mismatch",
+            "manifest selected issue identity no longer matches configured issue file",
         )
 
     resume_state, start_stage_index = infer_resume_target(issue_entry)
@@ -1329,6 +1341,7 @@ def run_iteration(
         initial_state="selected",
         selected_branch=selected_branch,
         selected_commit=selected_commit,
+        issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
     )

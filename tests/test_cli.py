@@ -24,6 +24,7 @@ from jeeves_core.config import (
     RuntimeConfig,
 )
 from jeeves_core.errors import die
+from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issues import IssueSelection
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -1011,14 +1012,26 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert manifest["failure_category"] is None
     assert manifest["failure_message"] is None
     issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["issue_id"] == issue_identity_key(
+        issue_file, "Isolate OpenCode backend"
+    )
     assert issue_entry["issue_file"] == "011-issue.md"
     assert issue_entry["issue_title"] == "Isolate OpenCode backend"
+    assert issue_entry["issue_lock"] is None
     assert issue_entry["iteration_number"] == 1
     assert issue_entry["initial_state"] == "selected"
     assert issue_entry["selected_branch"] == "issue-14-report-parsing"
     assert issue_entry["selected_commit"] == "abc123"
     assert issue_entry["implementation_branch"] == "issue-14-report-parsing"
     assert issue_entry["final_state"] == "review_done"
+    assert [entry["machine_status"] for entry in issue_entry["status_history"]] == [
+        "selected",
+        "selected",
+        "in_progress",
+        "completed",
+        "in_progress",
+        "reviewed",
+    ]
     assert issue_entry["implementation_commit"] == "abc123"
     assert issue_entry["review_commit"] == "abc123"
     assert issue_entry["failure_category"] is None
@@ -2446,6 +2459,9 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
 
     assert completed == 1
     assert list((tmp_path / ".jeeves-locks").glob("*.lock.json")) == []
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["issue_lock"] is not None
+    assert issue_entry["issue_lock"]["issue_id"] == issue_entry["issue_id"]
 
 
 def test_run_loop_resumes_when_implementation_never_started(
@@ -2633,6 +2649,134 @@ def test_run_loop_resumes_review_after_completed_implementation(
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
     ]
+
+
+def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: draft note",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Action plan**: changed body only",
+                "- **Results**: changed body only",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.issue_title == "Add resumable runs"
+    assert plan.issue_text.startswith("# Issue 24: Add resumable runs\n")
+
+
+def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    moved_issue_file = tmp_path / "024-renamed.md"
+    moved_issue_file.write_text(
+        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=moved_issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    issue_entry = manifest.selected_issues[0]
+    issue_entry["issue_file"] = "024-renamed.md"
+    issue_entry["execution_issue_file"] = "024-renamed.md"
+    issue_entry["original_issue_file"] = None
+    manifest._write()
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "resume_issue_identity_mismatch"
 
 
 def test_run_loop_resumes_remaining_quality_gates_before_review(

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_locks import IssueLockLease
 from jeeves_core.redaction import Redactor, build_redactor
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.timeline import TimelineWriter
@@ -18,6 +20,18 @@ if TYPE_CHECKING:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def issue_machine_status(state: str) -> str:
+    return {
+        "selected": "selected",
+        "implementation_running": "in_progress",
+        "implementation_done": "completed",
+        "review_running": "in_progress",
+        "review_done": "reviewed",
+        "failed": "failed",
+        "interrupted": "interrupted",
+    }.get(state, state)
 
 
 @dataclass(frozen=True)
@@ -243,12 +257,22 @@ class RunManifest:
         initial_state: str,
         selected_branch: str,
         selected_commit: str,
+        issue_lock: IssueLockLease | None = None,
         worktree_branch: str | None = None,
         worktree_path: Path | None = None,
     ) -> int:
         issues = self._issues()
+        issue_id = issue_identity_key(issue_file, issue_title)
+        status_history = [
+            {
+                "state": initial_state,
+                "machine_status": issue_machine_status(initial_state),
+                "recorded_at": _utc_now(),
+            }
+        ]
         issues.append(
             {
+                "issue_id": issue_id,
                 "issue_file": self._relative_path(issue_file),
                 "original_issue_file": (
                     None
@@ -261,6 +285,16 @@ class RunManifest:
                 "initial_state": initial_state,
                 "current_state": initial_state,
                 "final_state": None,
+                "status_history": status_history,
+                "issue_lock": (
+                    None
+                    if issue_lock is None
+                    else {
+                        "path": self._relative_path(issue_lock.lock_path),
+                        "issue_id": issue_lock.record.issue_id,
+                        "run_id": issue_lock.record.run_id,
+                    }
+                ),
                 "selected_branch": selected_branch,
                 "selected_commit": selected_commit,
                 "worktree_branch": worktree_branch,
@@ -283,6 +317,7 @@ class RunManifest:
         self.emit_timeline_event(
             event_type="issue_selected",
             payload={
+                "issue_id": issue_id,
                 "issue_file": self._relative_path(issue_file),
                 "original_issue_file": (
                     None
@@ -291,6 +326,11 @@ class RunManifest:
                 ),
                 "selected_branch": selected_branch,
                 "selected_commit": selected_commit,
+                "issue_lock_path": (
+                    None
+                    if issue_lock is None
+                    else self._relative_path(issue_lock.lock_path)
+                ),
                 "worktree_branch": worktree_branch,
                 "worktree_path": (
                     None
@@ -377,6 +417,16 @@ class RunManifest:
     def record_issue_state(self, issue_index: int, state: str) -> None:
         issue_entry = self._issue_entry(issue_index)
         issue_entry["current_state"] = state
+        status_history = issue_entry.setdefault("status_history", [])
+        if not isinstance(status_history, list):
+            raise TypeError("manifest issue status_history must be a list")
+        status_history.append(
+            {
+                "state": state,
+                "machine_status": issue_machine_status(state),
+                "recorded_at": _utc_now(),
+            }
+        )
         if state in {"review_done", "failed", "interrupted"}:
             issue_entry["final_state"] = state
         self.emit_timeline_event(

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from jeeves_core.config import IssueSourceConfig
+from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -38,6 +39,7 @@ def test_issue_lock_acquire_writes_expected_metadata(tmp_path: Path) -> None:
 
     payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
     assert payload == {
+        "issue_id": issue_identity_key(issue_file, "Add locking"),
         "issue_file": str(issue_file.resolve()),
         "issue_title": "Add locking",
         "run_id": "run-123",
@@ -98,6 +100,7 @@ def test_issue_lock_reports_stale_metadata_without_stealing(tmp_path: Path) -> N
     lock_path.write_text(
         json.dumps(
             {
+                "issue_id": issue_identity_key(issue_file, "Add locking"),
                 "issue_file": str(issue_file.resolve()),
                 "issue_title": "Add locking",
                 "run_id": "run-stale",

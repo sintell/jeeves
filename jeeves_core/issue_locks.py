@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import json
 import os
 import re
@@ -9,6 +8,8 @@ import socket
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from jeeves_core.issue_identity import issue_identity_key, normalized_issue_file
 
 
 def _utc_now() -> str:
@@ -36,6 +37,7 @@ def _pid_exists(pid: int) -> bool:
 
 @dataclass(frozen=True)
 class IssueLockRecord:
+    issue_id: str
     issue_file: str
     issue_title: str
     run_id: str
@@ -92,10 +94,7 @@ class IssueLockManager:
         return self._lock_dir
 
     def lock_path_for_issue(self, issue_file: Path, issue_title: str) -> Path:
-        normalized_issue_file = str(issue_file.resolve())
-        digest = hashlib.sha256(
-            f"{normalized_issue_file}\0{issue_title}".encode("utf-8")
-        ).hexdigest()[:16]
+        digest = issue_identity_key(issue_file, issue_title)[:16]
         slug = _slugify(issue_title)[:48]
         return self._lock_dir / f"{slug}-{digest}.lock.json"
 
@@ -109,7 +108,8 @@ class IssueLockManager:
         self._lock_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.lock_path_for_issue(issue_file, issue_title)
         record = IssueLockRecord(
-            issue_file=str(issue_file.resolve()),
+            issue_id=issue_identity_key(issue_file, issue_title),
+            issue_file=normalized_issue_file(issue_file),
             issue_title=issue_title,
             run_id=owner.run_id,
             process_id=owner.process_id,
@@ -155,6 +155,7 @@ class IssueLockManager:
         if not isinstance(payload, dict):
             return None
         issue_file = payload.get("issue_file")
+        issue_id = payload.get("issue_id")
         issue_title = payload.get("issue_title")
         run_id = payload.get("run_id")
         process_id = payload.get("process_id")
@@ -162,7 +163,9 @@ class IssueLockManager:
         started_at = payload.get("started_at")
         artifact_path = payload.get("artifact_path")
         if not (
-            isinstance(issue_file, str)
+            isinstance(issue_id, str)
+            and bool(issue_id)
+            and isinstance(issue_file, str)
             and isinstance(issue_title, str)
             and isinstance(run_id, str)
             and isinstance(process_id, int)
@@ -172,6 +175,7 @@ class IssueLockManager:
         ):
             return None
         return IssueLockRecord(
+            issue_id=issue_id,
             issue_file=issue_file,
             issue_title=issue_title,
             run_id=run_id,

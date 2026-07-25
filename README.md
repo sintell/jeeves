@@ -20,6 +20,8 @@ issues end-to-end.
   `jeeves.log`, with conservative secret redaction applied to normalized log text.
 - Writes a redacted `event-timeline.jsonl` artifact for machine-readable run and
   stage diagnostics.
+- Stores machine-readable issue identity and status history in `run-manifest.json`
+  so runs, resumes, and locks can correlate same Markdown issue safely.
 - Runs a review pass against the latest commit after implementation.
 - Verifies implementation and review postconditions against git state and issue-file updates.
 - Supports review feedback loops by treating unchecked `[Review note]` criteria
@@ -228,7 +230,8 @@ For every iteration, Jeeves:
 14. Validates review postconditions by checking the reviewed commit exists and
     still matches the recorded implementation commit.
 15. Records token usage, elapsed time, harness-owned gate results,
-     postcondition results, original cwd, execution cwd, worktree branch, and
+     postcondition results, original cwd, execution cwd, worktree branch,
+     issue identity, issue status history, optional lock reference, and
      issue-file path handling in `jeeves.log` and `run-manifest.json`.
 16. Checks configured token and optional cost budgets before each new stage and
      after each completed stage, then stops with `budget_exceeded` if a limit is
@@ -280,15 +283,21 @@ poetry run python jeeves.py --resume /path/to/run-manifest.json
 ```
 
 Resume reuses stored command inputs from manifest, validates current repository,
- selected issue file, selected issue title, and expected git branch and commit
- before any agent run, refuses manifests whose last recorded stage already
- failed, then continues only remaining stages for last validated incomplete
- issue. Resumed stage artifacts append attempt suffixes like
+ selected issue file, selected issue title, recorded machine-readable issue
+ identity, and expected git branch and commit before any agent run, refuses
+ manifests whose last recorded stage already failed, then continues only
+ remaining stages for last validated incomplete issue. Resumed stage artifacts append attempt suffixes like
  `iteration-001-review-attempt-02.output` so earlier prompt snapshots and raw
 outputs stay available for inspection. When preserved manifest ends in failure or
 interrupt, top-level `failure_category` and `failure_message` record stable
 classification for automation, and failed stage entries keep matching failure
 fields plus artifact paths in `jeeves.log`.
+
+Each selected issue entry in `run-manifest.json` now includes machine-readable
+`issue_id`, `status_history`, and optional `issue_lock` metadata. Markdown issue
+ files remain source of truth for human-edited status and acceptance criteria;
+ Jeeves derives machine metadata from selected file and title and updates it
+ automatically during run and resume handling.
 
 Budget checks are retrospective only. Jeeves does not interrupt a running backend
 process based on projected usage; it evaluates actual accumulated usage after a
