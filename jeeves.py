@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +21,7 @@ from jeeves_core.agent.events import (
     describe_opencode_output_line,
     process_opencode_output_line,
 )
+from jeeves_core.agent.streaming import stream_process_output
 from jeeves_core.config import Config
 from jeeves_core.errors import die
 from jeeves_core.issues import (
@@ -79,46 +80,6 @@ def handle_stream_line(
     if live_message is not None:
         live_renderer.update(live_message)
     return report
-
-
-def stream_process_output(
-    master_fd: int,
-    on_line: Callable[[str], None],
-    output_file: Path,
-) -> None:
-    decoder = "utf-8"
-    pending = ""
-
-    with output_file.open("w", encoding="utf-8") as stream_log:
-        while True:
-            try:
-                chunk = os.read(master_fd, 4096)
-            except OSError:
-                break
-
-            if not chunk:
-                break
-
-            text = chunk.decode(decoder, errors="replace")
-            pending += text
-
-            while True:
-                newline_index = pending.find("\n")
-                if newline_index < 0:
-                    break
-
-                line = pending[: newline_index + 1]
-                stream_log.write(line)
-                stream_log.flush()
-                on_line(line)
-                pending = pending[newline_index + 1 :]
-
-        if pending:
-            stream_log.write(pending)
-            stream_log.flush()
-            on_line(pending)
-
-
 @dataclass(frozen=True)
 class OpenCodeResult:
     returncode: int
