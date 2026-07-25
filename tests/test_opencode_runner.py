@@ -173,6 +173,41 @@ def test_pty_process_session_closes_descriptors_and_stops_active_process(
     assert fake_process.events == ["terminate"]
 
 
+def test_pty_process_session_start_cleans_up_when_closing_slave_fd_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    master_fd, slave_fd = os.pipe()
+    original_close = os.close
+    closed_fds: list[int] = []
+    fake_process = FakeProcess()
+    failing_close_seen = False
+
+    def close_with_failure(fd: int) -> None:
+        nonlocal failing_close_seen
+
+        closed_fds.append(fd)
+        if fd == slave_fd and not failing_close_seen:
+            failing_close_seen = True
+            raise OSError("close failed")
+        original_close(fd)
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.pty.openpty",
+        lambda: (master_fd, slave_fd),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.subprocess.Popen",
+        lambda *args, **kwargs: fake_process,
+    )
+    monkeypatch.setattr("jeeves_core.agent.opencode.os.close", close_with_failure)
+
+    with pytest.raises(OSError, match="close failed"):
+        PtyProcessSession.start(["opencode", "run"])
+
+    assert fake_process.events == ["terminate"]
+    assert closed_fds == [slave_fd, slave_fd, master_fd]
+
+
 def test_runner_closes_session_on_stream_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

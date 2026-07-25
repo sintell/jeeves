@@ -103,7 +103,16 @@ class PtyProcessSession:
                 os.close(master_fd)
             raise
 
-        os.close(slave_fd)
+        try:
+            os.close(slave_fd)
+        except Exception:
+            OpenCodeRunner._stop_process(process)
+            with contextlib.suppress(OSError):
+                os.close(slave_fd)
+            with contextlib.suppress(OSError):
+                os.close(master_fd)
+            raise
+
         return cls(process=process, master_fd=master_fd)
 
     def stream_output(self, on_line: Callable[[str], None], output_file: Path) -> None:

@@ -1,13 +1,13 @@
 # Issue 21: Clean up runner process lifecycle
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 10
 - **Related issues**: Builds on stream extraction in Issue 10 and should land before or alongside OpenCode backend isolation in Issue 11. Supports graceful interrupt cleanup in Issue 16 and failure classification in Issue 25.
 - **Problem**: `OpenCodeRunner.run` currently owns subprocess spawning, PTY file descriptor management, stream consumption, event processing, report capture, usage accounting, process waiting, elapsed-time measurement, and cleanup. It also uses a mutable closure dictionary to capture the final report.
 - **What to build**: Split runner process lifecycle responsibilities and replace closure mutation with an explicit collector object.
-- **Action plan**: Extract runner command builder and PTY-backed process session, route stream lines through explicit collector object that owns report/live-message/usage side effects, cover collector and cleanup failure paths with focused tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Extracted OpenCode command construction into `build_opencode_command`, moved PTY/process lifecycle into `PtyProcessSession`, replaced closure-based report capture with `RunCollector`, and added focused runner tests for collector state and cleanup-on-failure behavior. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Action plan**: Close review note by making `PtyProcessSession.start` tear down spawned process plus PTY descriptors when parent-side `os.close(slave_fd)` fails after `subprocess.Popen`, add focused regression coverage for that leak path, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted OpenCode command construction into `build_opencode_command`, moved PTY/process lifecycle into `PtyProcessSession`, replaced closure-based report capture with `RunCollector`, and added focused runner tests for collector state and cleanup-on-failure behavior. Review fix: `PtyProcessSession.start` now stops spawned process and closes both PTY descriptors if parent-side `os.close(slave_fd)` fails after `subprocess.Popen`, with regression coverage for that leak path. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Subprocess command construction is isolated from process execution.
   - [x] PTY file descriptor opening, closing, and cleanup are isolated enough to test or reason about independently.
@@ -19,4 +19,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Make `PtyProcessSession.start` clean up the spawned process and PTY descriptors if `os.close(slave_fd)` fails after `subprocess.Popen` succeeds.
 - **Non-goals**: Do not add retries or timeouts. Do not change OpenCode CLI arguments. Do not implement resumability in this issue.
