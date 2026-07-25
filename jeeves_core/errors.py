@@ -1,9 +1,62 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import NoReturn
 
 
-def die(message: str) -> NoReturn:
-    print(f"jeeves: {message}", file=sys.stderr)
-    raise SystemExit(1)
+@dataclass(frozen=True)
+class FailureDetails:
+    classification: str | None
+    message: str
+    issue_title: str | None = None
+    stage: str | None = None
+    artifact_paths: tuple[Path, ...] = ()
+
+    def display_message(self) -> str:
+        if self.classification is None:
+            return self.message
+        return f"{self.classification}: {self.message}"
+
+    def log_message(self) -> str:
+        parts = [
+            "Failure:",
+            f"category={self.classification or 'unclassified'}",
+            f"message={self.message!r}",
+        ]
+        if self.issue_title is not None:
+            parts.append(f"issue_title={self.issue_title!r}")
+        if self.stage is not None:
+            parts.append(f"stage={self.stage}")
+        if self.artifact_paths:
+            parts.append(
+                "artifacts="
+                + ",".join(str(path) for path in self.artifact_paths)
+            )
+        return " ".join(parts)
+
+
+class JeevesExit(SystemExit):
+    def __init__(self, details: FailureDetails) -> None:
+        super().__init__(1)
+        self.details = details
+
+
+def die(
+    message: str,
+    *,
+    classification: str | None = None,
+    issue_title: str | None = None,
+    stage: str | None = None,
+    artifact_paths: tuple[Path, ...] = (),
+) -> NoReturn:
+    details = FailureDetails(
+        classification=classification,
+        message=message,
+        issue_title=issue_title,
+        stage=stage,
+        artifact_paths=artifact_paths,
+    )
+    print(f"jeeves: {details.display_message()}", file=sys.stderr)
+    raise JeevesExit(details)

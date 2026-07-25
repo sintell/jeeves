@@ -35,6 +35,8 @@ class RunManifest:
             "command_line_inputs": command_line_inputs,
             "artifact_dir": str(self._artifact_dir),
             "completed_iterations": 0,
+            "failure_category": None,
+            "failure_message": None,
             "selected_issues": [],
         }
         self._write()
@@ -160,6 +162,8 @@ class RunManifest:
                 "implementation_branch": None,
                 "implementation_commit": None,
                 "review_commit": None,
+                "failure_category": None,
+                "failure_message": None,
                 "stages": [],
             }
         )
@@ -193,6 +197,8 @@ class RunManifest:
                 "token_usage": None,
                 "elapsed_time_seconds": None,
                 "backend_return_code": None,
+                "failure_category": None,
+                "failure_message": None,
                 "status": "running",
             }
         )
@@ -209,6 +215,8 @@ class RunManifest:
         parsed_report: object | None,
         usage: UsageTotals | None,
         elapsed_seconds: float | None,
+        failure_category: str | None = None,
+        failure_message: str | None = None,
     ) -> None:
         stage_entry = self._stage_entry(issue_index, stage_name)
         stage_entry["status"] = status
@@ -217,8 +225,12 @@ class RunManifest:
         stage_entry["parsed_report"] = self._serialize_parsed_report(parsed_report)
         stage_entry["token_usage"] = None if usage is None else asdict(usage)
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
+        stage_entry["failure_category"] = failure_category
+        stage_entry["failure_message"] = failure_message
 
         issue_entry = self._issue_entry(issue_index)
+        issue_entry["failure_category"] = failure_category
+        issue_entry["failure_message"] = failure_message
         if isinstance(parsed_report, ImplementationReport):
             issue_entry["implementation_branch"] = parsed_report.branch
             issue_entry["implementation_commit"] = parsed_report.commit
@@ -236,10 +248,19 @@ class RunManifest:
         self._data["finished_at"] = None
         self._write()
 
-    def mark_finished(self, *, status: str, completed_iterations: int) -> None:
+    def mark_finished(
+        self,
+        *,
+        status: str,
+        completed_iterations: int,
+        failure_category: str | None = None,
+        failure_message: str | None = None,
+    ) -> None:
         self._data["status"] = status
         self._data["completed_iterations"] = completed_iterations
         self._data["finished_at"] = _utc_now()
+        self._data["failure_category"] = failure_category
+        self._data["failure_message"] = failure_message
         self._write()
 
     def _serialize_parsed_report(self, parsed_report: object | None) -> object | None:

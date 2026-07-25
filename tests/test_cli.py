@@ -22,6 +22,7 @@ from jeeves_core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
+from jeeves_core.errors import die
 from jeeves_core.issues import IssueSelection
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -648,6 +649,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert manifest["artifact_dir"] == str(tmp_path.resolve())
     assert manifest["command_line_inputs"] == []
     assert manifest["completed_iterations"] == 0
+    assert manifest["failure_category"] is None
+    assert manifest["failure_message"] is None
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["issue_file"] == "011-issue.md"
     assert issue_entry["issue_title"] == "Isolate OpenCode backend"
@@ -659,6 +662,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["final_state"] == "review_done"
     assert issue_entry["implementation_commit"] == "abc123"
     assert issue_entry["review_commit"] == "abc123"
+    assert issue_entry["failure_category"] is None
+    assert issue_entry["failure_message"] is None
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -686,6 +691,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             },
             "elapsed_time_seconds": 0.25,
             "backend_return_code": 0,
+            "failure_category": None,
+            "failure_message": None,
             "status": "completed",
         },
         {
@@ -710,6 +717,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             },
             "elapsed_time_seconds": 0.25,
             "backend_return_code": 0,
+            "failure_category": None,
+            "failure_message": None,
             "status": "completed",
         },
     ]
@@ -853,6 +862,8 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["failure_category"] == "interrupted"
+    assert issue_entry["failure_message"] == "interrupted during implementation"
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -864,6 +875,8 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
             "token_usage": None,
             "elapsed_time_seconds": None,
             "backend_return_code": None,
+            "failure_category": "interrupted",
+            "failure_message": "interrupted during implementation",
             "status": "interrupted",
         }
     ]
@@ -1107,6 +1120,8 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["current_state"] == "interrupted"
     assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["failure_category"] == "interrupted"
+    assert issue_entry["failure_message"] == "interrupted during implementation"
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -1118,6 +1133,8 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
             "token_usage": None,
             "elapsed_time_seconds": None,
             "backend_return_code": None,
+            "failure_category": "interrupted",
+            "failure_message": "interrupted during implementation",
             "status": "interrupted",
         }
     ]
@@ -1702,6 +1719,12 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["final_state"] == "failed"
+    assert issue_entry["failure_category"] == "backend_run_failed"
+    assert (
+        issue_entry["failure_message"]
+        == "opencode implementation failed while handling: "
+        "# Issue 22: Add stage state machine"
+    )
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -1720,9 +1743,129 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
             },
             "elapsed_time_seconds": 0.1,
             "backend_return_code": 1,
+            "failure_category": "backend_run_failed",
+            "failure_message": (
+                "opencode implementation failed while handling: "
+                "# Issue 22: Add stage state machine"
+            ),
             "status": "failed",
         }
     ]
+
+
+def test_run_iteration_classifies_missing_report_separately_from_backend_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-25-failure-classification",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "025-issue.md"
+    issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    class MissingReportBackend:
+        def run(self, _request: AgentRequest) -> AgentResult:
+            return AgentResult(
+                returncode=0,
+                report=None,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                MissingReportBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert "jeeves: missing_report:" in capsys.readouterr().err
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["failure_category"] == "missing_report"
+    assert issue_entry["stages"][0]["failure_category"] == "missing_report"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "category=missing_report" in log_text
+    assert "issue_title='Add failure classification'" in log_text
+    assert "stage=implementation" in log_text
+    assert "iteration-001-implement.output" in log_text
+
+
+def test_run_iteration_classifies_backend_start_failure_separately_from_run_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-25-failure-classification",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "025-issue.md"
+    issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    class BackendStartFailingBackend:
+        def run(self, _request: AgentRequest) -> AgentResult:
+            die(
+                "opencode web did not report a web URL; see server.output",
+                classification="backend_start_failed",
+                artifact_paths=(tmp_path / "server.output",),
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                BackendStartFailingBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert "jeeves: backend_start_failed:" in capsys.readouterr().err
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["failure_category"] == "backend_start_failed"
+    assert issue_entry["stages"][0]["failure_category"] == "backend_start_failed"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "category=backend_start_failed" in log_text
+    assert "server.output" in log_text
 
 
 def test_main_creates_run_manifest_with_command_line_inputs(
@@ -1798,6 +1941,8 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         "2",
     ]
     assert manifest["completed_iterations"] == 2
+    assert manifest["failure_category"] is None
+    assert manifest["failure_message"] is None
     assert manifest["selected_issues"] == []
 
 
@@ -2226,8 +2371,76 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
     assert preserved_tmp.joinpath("iteration-001-implement.output").read_text(
         encoding="utf-8"
     ) == "partial output\n"
-    assert f"jeeves: {interrupted_message}" in capsys.readouterr().err
+    assert (
+        f"jeeves: interrupted: {interrupted_message}" in capsys.readouterr().err
+    )
+    manifest = read_manifest(preserved_tmp)
+    assert manifest["failure_category"] == "interrupted"
+    assert manifest["failure_message"] == interrupted_message
     assert interrupted_message in (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+
+
+def test_main_classifies_unhandled_harness_exception_as_internal_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "025-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 25: Add failure classification\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    preserved_tmp = tmp_path / "preserved-temp"
+
+    @contextmanager
+    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+        preserved_tmp.mkdir()
+        yield preserved_tmp
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr(
+        "jeeves_core.cli.LogWriter", lambda _path: LogWriter(tmp_path / "jeeves.log")
+    )
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.cli.run_loop",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        jeeves.main([])
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: internal_error: internal harness error: boom"
+        in capsys.readouterr().err
+    )
+    manifest = read_manifest(preserved_tmp)
+    assert manifest["failure_category"] == "internal_error"
+    assert manifest["failure_message"] == "internal harness error: boom"
+    assert "category=internal_error" in (
+        tmp_path / "jeeves.log"
+    ).read_text(encoding="utf-8")
 
 
 def test_run_iteration_fails_with_missing_required_report_field(
@@ -2283,7 +2496,8 @@ def test_run_iteration_fails_with_missing_required_report_field(
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: implementation final report missing required field: Commit"
+        "jeeves: invalid_report: implementation final report missing required "
+        "field: Commit"
         in capsys.readouterr().err
     )
 
@@ -2303,7 +2517,8 @@ def test_run_iteration_fails_with_missing_required_report_field(
                 ]
             ),
             (
-                "jeeves: implementation final report Implemented issue "
+                "jeeves: validation_failed: implementation final report "
+                "Implemented issue "
                 "mismatch: expected 'Add structured final report parsing', "
                 "got 'Wrong title'"
             ),
@@ -2320,7 +2535,8 @@ def test_run_iteration_fails_with_missing_required_report_field(
                 ]
             ),
             (
-                "jeeves: implementation final report Branch mismatch: "
+                "jeeves: validation_failed: implementation final report Branch "
+                "mismatch: "
                 "expected 'issue-14-report-parsing', got 'wrong-branch'"
             ),
         ),
@@ -2383,7 +2599,8 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
                 ]
             ),
             (
-                "jeeves: review final report Reviewed issue mismatch: "
+                "jeeves: validation_failed: review final report Reviewed issue "
+                "mismatch: "
                 "expected 'Add structured final report parsing', got "
                 "'Wrong title'"
             ),
@@ -2398,7 +2615,7 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
                 ]
             ),
             (
-                "jeeves: review final report Commit mismatch: "
+                "jeeves: validation_failed: review final report Commit mismatch: "
                 "expected 'abc123', got 'def456'"
             ),
         ),
@@ -2523,7 +2740,8 @@ def test_run_iteration_validates_implementation_report_against_pre_run_git_conte
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: implementation final report Branch mismatch: expected "
+        "jeeves: validation_failed: implementation final report Branch mismatch: "
+        "expected "
         "'issue-14-report-parsing', got 'switched-branch'"
     ) in capsys.readouterr().err
 
@@ -2604,6 +2822,7 @@ def test_run_iteration_validates_review_report_against_pre_run_git_context(
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: review final report Commit mismatch: expected 'abc123', got "
+        "jeeves: validation_failed: review final report Commit mismatch: "
+        "expected 'abc123', got "
         "'def456'"
     ) in capsys.readouterr().err

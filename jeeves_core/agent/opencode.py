@@ -180,7 +180,11 @@ class OpenCodeServer:
                 break
 
         self.stop()
-        die(f"opencode web did not report a web URL; see {self._output_file}")
+        die(
+            f"opencode web did not report a web URL; see {self._output_file}",
+            classification="backend_start_failed",
+            artifact_paths=(self._output_file,),
+        )
 
     def stop(self) -> None:
         if self._process is not None and self._process.poll() is None:

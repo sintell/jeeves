@@ -11,7 +11,7 @@ from typing import Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest
 from jeeves_core.config import Config
-from jeeves_core.errors import die
+from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.issues import (
     extract_issue_by_title,
     find_next_issue,
@@ -467,7 +467,12 @@ def issue_heading_title(issue_text: str) -> tuple[str, str]:
 def load_stage_issue_text(spec: StageSpec, issue_file: Path, issue_heading: str) -> str:
     issue_text = extract_issue_by_title(issue_file, issue_heading)
     if issue_text is None:
-        die(f"completed issue section disappeared before {spec.name}: {issue_heading}")
+        die(
+            f"completed issue section disappeared before {spec.name}: {issue_heading}",
+            classification="internal_error",
+            issue_title=issue_heading_title(issue_heading)[1],
+            stage=spec.name,
+        )
     return issue_text
 
 
@@ -501,9 +506,32 @@ def record_interrupted_stage_if_started(
             parsed_report=None,
             usage=None,
             elapsed_seconds=None,
+            failure_category="interrupted",
+            failure_message=f"interrupted during {stage_name}",
         )
     except KeyError:
         return
+
+
+def failure_details(
+    *,
+    classification: str,
+    message: str,
+    issue_title: str,
+    stage: str,
+    artifact_paths: tuple[Path, ...],
+) -> FailureDetails:
+    return FailureDetails(
+        classification=classification,
+        message=message,
+        issue_title=issue_title,
+        stage=stage,
+        artifact_paths=artifact_paths,
+    )
+
+
+def log_failure(log: LogWriter, details: FailureDetails) -> None:
+    log.line(details.log_message())
 
 
 def run_stage(
@@ -551,6 +579,7 @@ def run_stage(
     log.line(f"{stage_label} prompt: {prompt_snapshot}")
     log.line(f"{stage_label} output: {output_tmp}")
     branch, commit = current_git_context()
+    stage_artifacts = (prompt_snapshot, output_tmp)
 
     with interrupt_guard(
         log,
@@ -558,14 +587,45 @@ def run_stage(
         stage=spec.name,
         output_file=output_tmp,
     ):
-        result = backend.run(
-            AgentRequest(
-                prompt=prompt,
-                report_prefixes=spec.expected_report_prefixes,
-                output_file=output_tmp,
+        try:
+            result = backend.run(
+                AgentRequest(
+                    prompt=prompt,
+                    report_prefixes=spec.expected_report_prefixes,
+                    output_file=output_tmp,
+                )
             )
-        )
+        except JeevesExit as error:
+            details = FailureDetails(
+                classification=error.details.classification,
+                message=error.details.message,
+                issue_title=issue_title,
+                stage=spec.name,
+                artifact_paths=stage_artifacts + error.details.artifact_paths,
+            )
+            log_failure(log, details)
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="failed",
+                returncode=None,
+                final_report_text=None,
+                parsed_report=None,
+                usage=None,
+                elapsed_seconds=None,
+                failure_category=details.classification,
+                failure_message=details.message,
+            )
+            raise JeevesExit(details) from error
         if result.returncode != 0:
+            details = failure_details(
+                classification="backend_run_failed",
+                message=f"opencode {spec.name} failed while handling: {issue_heading}",
+                issue_title=issue_title,
+                stage=spec.name,
+                artifact_paths=stage_artifacts,
+            )
+            log_failure(log, details)
             manifest.record_stage_finish(
                 issue_index,
                 stage_name=spec.name,
@@ -575,9 +635,28 @@ def run_stage(
                 parsed_report=None,
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
+                failure_category=details.classification,
+                failure_message=details.message,
             )
-            die(f"opencode {spec.name} failed while handling: {issue_heading}")
+            die(
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
+            )
         if result.report is None:
+            details = failure_details(
+                classification="missing_report",
+                message=(
+                    "opencode did not return a final report starting with "
+                    f"'{spec.expected_report_prefixes[0]}' for: {issue_heading}"
+                ),
+                issue_title=issue_title,
+                stage=spec.name,
+                artifact_paths=stage_artifacts,
+            )
+            log_failure(log, details)
             manifest.record_stage_finish(
                 issue_index,
                 stage_name=spec.name,
@@ -587,16 +666,34 @@ def run_stage(
                 parsed_report=None,
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
+                failure_category=details.classification,
+                failure_message=details.message,
             )
             die(
-                "opencode did not return a final report starting with "
-                f"'{spec.expected_report_prefixes[0]}' for: {issue_heading}"
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
             )
 
         try:
             parsed_report = spec.report_parser(result.report)
             spec.report_validator(parsed_report, issue_title, branch, commit)
         except (ReportParseError, ReportValidationError) as exc:
+            classification = (
+                "invalid_report"
+                if isinstance(exc, ReportParseError)
+                else "validation_failed"
+            )
+            details = failure_details(
+                classification=classification,
+                message=str(exc),
+                issue_title=issue_title,
+                stage=spec.name,
+                artifact_paths=stage_artifacts,
+            )
+            log_failure(log, details)
             manifest.record_stage_finish(
                 issue_index,
                 stage_name=spec.name,
@@ -606,8 +703,16 @@ def run_stage(
                 parsed_report=None,
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
+                failure_category=details.classification,
+                failure_message=details.message,
             )
-            die(str(exc))
+            die(
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
+            )
 
         final_report = format_report(
             result.report,

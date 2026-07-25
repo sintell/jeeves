@@ -131,7 +131,10 @@ For every iteration, Jeeves:
 11. Records token usage and elapsed time in `jeeves.log`.
 
 If opencode exits with a non-zero status or does not produce the expected final
-report prefix, Jeeves stops with an error.
+report prefix, Jeeves stops with classified errors such as
+`backend_start_failed`, `backend_run_failed`, `missing_report`,
+`invalid_report`, `validation_failed`, `interrupted`, and `internal_error`.
+User-facing failures still begin with `jeeves:`.
 
 ## Logs And Temp Files
 
@@ -165,7 +168,10 @@ Resume reuses stored command inputs from manifest, validates current repository,
  failed, then continues only remaining stages for last validated incomplete
  issue. Resumed stage artifacts append attempt suffixes like
  `iteration-001-review-attempt-02.output` so earlier prompt snapshots and raw
- outputs stay available for inspection.
+outputs stay available for inspection. When preserved manifest ends in failure or
+interrupt, top-level `failure_category` and `failure_message` record stable
+classification for automation, and failed stage entries keep matching failure
+fields plus artifact paths in `jeeves.log`.
 
 ## Development
 

@@ -16,7 +16,7 @@ from jeeves_core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.errors import die
+from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.loop import (
     InterruptedRunError,
     ResumeValidationError,
@@ -136,16 +136,19 @@ def load_resume_manifest(path: Path) -> RunManifest:
     try:
         manifest = RunManifest.load(path)
     except FileNotFoundError:
-        die(f"resume_manifest_not_found: manifest not found: {format_path(path)}")
+        die(
+            f"manifest not found: {format_path(path)}",
+            classification="resume_manifest_not_found",
+        )
     except json.JSONDecodeError as error:
         die(
-            "resume_manifest_invalid: "
-            f"manifest is not valid JSON: {format_path(path)} ({error.msg})"
+            f"manifest is not valid JSON: {format_path(path)} ({error.msg})",
+            classification="resume_manifest_invalid",
         )
     except OSError as error:
         die(
-            "resume_manifest_unreadable: "
-            f"cannot read manifest {format_path(path)} ({error.strerror or error})"
+            f"cannot read manifest {format_path(path)} ({error.strerror or error})",
+            classification="resume_manifest_unreadable",
         )
     return manifest
 
@@ -285,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     resume_plan = validate_resume_plan(config, manifest)
                 except ResumeValidationError as error:
-                    die(error.message())
+                    die(error.detail, classification=error.classification)
                 manifest.mark_running()
             completed = 0
             try:
@@ -302,22 +305,62 @@ def main(argv: list[str] | None = None) -> int:
                     )
             except InterruptedRunError as error:
                 manifest.mark_finished(
-                    status="interrupted", completed_iterations=completed
+                    status="interrupted",
+                    completed_iterations=completed,
+                    failure_category="interrupted",
+                    failure_message=error.message(),
                 )
-                log.line(error.message())
+                log.line(
+                    FailureDetails(
+                        classification="interrupted",
+                        message=error.message(),
+                    ).log_message()
+                )
                 raise
             except KeyboardInterrupt as error:
                 manifest.mark_finished(
-                    status="interrupted", completed_iterations=completed
+                    status="interrupted",
+                    completed_iterations=completed,
+                    failure_category="interrupted",
+                    failure_message="interrupted",
                 )
-                log.line("interrupted")
+                log.line(
+                    FailureDetails(
+                        classification="interrupted",
+                        message="interrupted",
+                    ).log_message()
+                )
                 raise InterruptedRunError() from error
+            except JeevesExit as error:
+                manifest.mark_finished(
+                    status="failed",
+                    completed_iterations=completed,
+                    failure_category=error.details.classification,
+                    failure_message=error.details.message,
+                )
+                raise
+            except Exception as error:
+                details = FailureDetails(
+                    classification="internal_error",
+                    message=f"internal harness error: {error}",
+                )
+                manifest.mark_finished(
+                    status="failed",
+                    completed_iterations=completed,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                )
+                log.line(details.log_message())
+                die(details.message, classification=details.classification)
             except BaseException:
                 manifest.mark_finished(status="failed", completed_iterations=completed)
                 raise
 
-            manifest.mark_finished(status="completed", completed_iterations=completed)
+            manifest.mark_finished(
+                status="completed",
+                completed_iterations=completed,
+            )
             log.line(f"Completed iterations: {completed}")
     except InterruptedRunError as error:
-        die(error.message())
+        die(error.message(), classification="interrupted")
     return 0
