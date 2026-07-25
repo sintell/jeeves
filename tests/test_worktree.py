@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from jeeves_core.agent.types import AgentRequest, AgentResult
+from jeeves_core.config import (
+    Config,
+    IssueSourceConfig,
+    OpenCodeConfig,
+    RuntimeConfig,
+    WorktreeConfig,
+)
+from jeeves_core.loop import run_iteration
+from jeeves_core.reports import UsageTotals
+from jeeves_core.run_manifest import RunManifest
+from jeeves_core.runlog import LogWriter
+from jeeves_core.worktree import cleanup_worktree_execution, prepare_worktree_execution
+
+
+def git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        check=True,
+        capture_output=True,
+        cwd=cwd,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def init_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.name", "Jeeves Tests")
+    git(repo, "config", "user.email", "jeeves@example.com")
+    (repo / "README.md").write_text("# repo\n", encoding="utf-8")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-m", "init")
+    return repo
+
+
+def test_prepare_worktree_execution_creates_reuses_and_cleans_deterministic_path(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    worktree_root = tmp_path / "worktrees"
+    base_ref = git(repo, "rev-parse", "HEAD")
+
+    execution = prepare_worktree_execution(
+        worktree_config=WorktreeConfig(root_dir=worktree_root, cleanup=True),
+        original_cwd=repo,
+        repository_root=repo,
+        issue_heading="# Issue 29: Add isolated git worktree execution",
+        base_ref=base_ref,
+    )
+
+    assert execution.created is True
+    assert execution.branch == "issue-029-add-isolated-git-worktree-execution"
+    assert execution.worktree_path == (
+        worktree_root / "issue-029-add-isolated-git-worktree-execution"
+    )
+    assert git(execution.execution_cwd, "branch", "--show-current") == execution.branch
+
+    reused = prepare_worktree_execution(
+        worktree_config=WorktreeConfig(root_dir=worktree_root, cleanup=True),
+        original_cwd=repo,
+        repository_root=repo,
+        issue_heading="# Issue 29: Add isolated git worktree execution",
+        base_ref=base_ref,
+    )
+
+    assert reused.created is False
+    assert reused.execution_cwd == execution.execution_cwd
+
+    cleanup_worktree_execution(reused)
+    assert not execution.execution_cwd.exists()
+
+
+def test_run_iteration_uses_isolated_worktree_and_records_context(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "docs" / "issues" / "029-add-isolated-git-worktree-execution.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_text = (
+        "# Issue 29: Add isolated git worktree execution\n"
+        "- **Status**: Open\n"
+        "- **Action plan**:\n"
+        "- **Results**:\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] placeholder\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file = repo / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    git(repo, "add", "docs/issues", "instructions.md")
+    git(repo, "commit", "-m", "add issue")
+
+    worktree_root = tmp_path / "worktrees"
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            debug=False,
+            keep_temp=True,
+            worktree=WorktreeConfig(root_dir=worktree_root, cleanup=False),
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+
+    class CommittingBackend:
+        def __init__(self) -> None:
+            self.requests: list[AgentRequest] = []
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.requests.append(request)
+            worktree_issue_file = request.cwd / "docs" / "issues" / issue_file.name
+            if len(self.requests) == 1:
+                worktree_issue_file.write_text(
+                    worktree_issue_file.read_text(encoding="utf-8").replace(
+                        "- **Results**:\n",
+                        "- **Results**: Updated inside isolated worktree.\n",
+                    ),
+                    encoding="utf-8",
+                )
+                git(request.cwd, "add", str(worktree_issue_file))
+                git(request.cwd, "commit", "-m", "worktree update")
+                branch = git(request.cwd, "branch", "--show-current")
+                commit = git(request.cwd, "rev-parse", "HEAD")
+                report = "\n".join(
+                    [
+                        "Implemented issue: Add isolated git worktree execution",
+                        f"Branch: {branch}",
+                        f"Commit: {commit}",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                commit = git(request.cwd, "rev-parse", "HEAD")
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Add isolated git worktree execution",
+                        f"Commit: {commit}",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=5),
+                elapsed_seconds=0.1,
+            )
+
+    backend = CommittingBackend()
+    original_issue_text = issue_file.read_text(encoding="utf-8")
+
+    previous_cwd = Path.cwd()
+    try:
+        subprocess.run(["pwd"], check=True, capture_output=True, text=True, cwd=repo)
+        import os
+
+        os.chdir(repo)
+        with LogWriter(tmp_path / "jeeves.log") as log:
+            run_iteration(
+                config,
+                log,
+                artifact_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+            )
+    finally:
+        import os
+
+        os.chdir(previous_cwd)
+
+    expected_worktree = worktree_root / "issue-029-add-isolated-git-worktree-execution"
+    worktree_issue_text = (
+        expected_worktree / "docs" / "issues" / issue_file.name
+    ).read_text(encoding="utf-8")
+    manifest_data = json.loads(manifest.path.read_text(encoding="utf-8"))
+    issue_entry = manifest_data["selected_issues"][0]
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+
+    assert backend.requests
+    assert all(request.cwd == expected_worktree for request in backend.requests)
+    assert issue_file.read_text(encoding="utf-8") == original_issue_text
+    assert "Updated inside isolated worktree." in worktree_issue_text
+    assert manifest_data["cwd"] == str(repo.resolve())
+    assert manifest_data["execution_cwd"] == str(expected_worktree.resolve())
+    assert (
+        issue_entry["worktree_branch"]
+        == "issue-029-add-isolated-git-worktree-execution"
+    )
+    assert issue_entry["original_issue_file"].endswith(
+        "docs/issues/029-add-isolated-git-worktree-execution.md"
+    )
+    assert issue_entry["execution_issue_file"].endswith(
+        "docs/issues/029-add-isolated-git-worktree-execution.md"
+    )
+    assert f"Original cwd: {repo.resolve()}" in log_text
+    assert f"Execution cwd: {expected_worktree.resolve()}" in log_text

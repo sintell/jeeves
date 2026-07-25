@@ -6,19 +6,19 @@
 - **Related issues**: Builds on preflight validation from Issue 15 and git postcondition validation from Issue 28. Reduces collision risk alongside issue locking in Issue 30.
 - **Problem**: Jeeves currently runs the agent in the user's active worktree. Long autonomous runs can collide with user edits, other agents, or unrelated local changes.
 - **What to build**: Add an optional isolated git worktree execution mode for issue runs.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add optional CLI/config flags for isolated git worktree execution and explicit cleanup policy, introduce harness-side git worktree preparation/reuse that derives deterministic per-issue paths and task branches from selected issue metadata, thread original/worktree cwd plus issue-file mapping through manifest/logging/backend/postcondition flow so agent and validation run inside same worktree while artifacts stay under original invocation temp dir, cover creation/reuse and resume behavior with temporary git repo tests, update README, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `--worktree-dir` and `--cleanup-worktree` runtime options, deterministic per-issue worktree/branch preparation and reuse, manifest/log records for original vs execution cwd plus issue-file mapping, isolated agent and postcondition execution against worktree cwd, cleanup only when explicitly requested and worktree is clean, README guidance, and temporary-git-repo tests covering creation/reuse plus isolated iteration flow. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] CLI supports an explicit worktree mode such as `--worktree-dir PATH` or equivalent.
-  - [ ] Worktree mode creates or reuses a safe per-issue worktree path with a deterministic naming scheme.
-  - [ ] Worktree mode creates or selects an appropriate task branch without touching unrelated user changes in the original worktree.
-  - [ ] Agent backend `cwd` points to the isolated worktree while artifacts remain discoverable from the original invocation.
-  - [ ] Postcondition validation runs in the same worktree where the agent worked.
-  - [ ] Cleanup behavior is explicit: worktrees are kept by default unless a safe cleanup option is configured.
-  - [ ] Logs and manifests record original cwd, worktree cwd, branch, and issue file path handling.
-  - [ ] Tests use temporary git repositories and verify worktree creation without live OpenCode.
-  - [ ] README documents when to use worktree mode and its cleanup expectations.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] CLI supports an explicit worktree mode such as `--worktree-dir PATH` or equivalent.
+  - [x] Worktree mode creates or reuses a safe per-issue worktree path with a deterministic naming scheme.
+  - [x] Worktree mode creates or selects an appropriate task branch without touching unrelated user changes in the original worktree.
+  - [x] Agent backend `cwd` points to the isolated worktree while artifacts remain discoverable from the original invocation.
+  - [x] Postcondition validation runs in the same worktree where the agent worked.
+  - [x] Cleanup behavior is explicit: worktrees are kept by default unless a safe cleanup option is configured.
+  - [x] Logs and manifests record original cwd, worktree cwd, branch, and issue file path handling.
+  - [x] Tests use temporary git repositories and verify worktree creation without live OpenCode.
+  - [x] README documents when to use worktree mode and its cleanup expectations.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not make worktree mode mandatory. Do not delete user worktrees automatically without an explicit safe option.

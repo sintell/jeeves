@@ -22,6 +22,8 @@ issues end-to-end.
 - Verifies implementation and review postconditions against git state and issue-file updates.
 - Supports review feedback loops by treating unchecked `[Review note]` criteria
   on terminal issues as actionable work.
+- Can run each issue in its own optional git worktree to avoid collisions with
+  user edits in active worktree.
 
 ## Requirements
 
@@ -79,6 +81,11 @@ Options:
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
+- `--worktree-dir PATH`: create or reuse deterministic per-issue git worktrees
+  under `PATH`, then run agent and postconditions there instead of active
+  worktree.
+- `--cleanup-worktree`: remove isolated worktree after successful run when it is
+  clean. Requires `--worktree-dir`.
 
 Example with options:
 
@@ -88,7 +95,14 @@ Example with options:
   --quality-gate "poetry run pytest" \
   --quality-gate "poetry run ruff check ." \
   --quality-gate "poetry run mypy"
+./jeeves.py --issues-dir docs/issues instructions.md 1 \
+  --worktree-dir .jeeves-worktrees
 ```
+
+Use worktree mode when long runs may collide with uncommitted user edits,
+parallel agents, or branch switching in active checkout. Jeeves keeps isolated
+worktrees by default for inspection and resume safety; only `--cleanup-worktree`
+removes them, and only after successful clean runs.
 
 Example quality gate file:
 
@@ -155,15 +169,17 @@ For every iteration, Jeeves:
 8. Optionally runs harness-owned quality gate commands before review; failed
    gates stop run with `validation_failed` and store stdout/stderr artifacts.
 9. Validates implementation postconditions by checking the reported branch and
-   commit against repository state, requiring HEAD to match the reported
-   implementation commit, and confirming the selected issue section changed.
+   commit against repository state in same worktree where agent ran, requiring
+   HEAD to match the reported implementation commit, and confirming the selected
+   issue section changed.
 10. Re-reads the completed issue section.
 11. Runs a review prompt against the latest commit on the same server.
 12. Requires a final review report beginning with `Reviewed issue`.
 13. Validates review postconditions by checking the reviewed commit exists and
    still matches the recorded implementation commit.
-14. Records token usage, elapsed time, harness-owned gate results, and
-    postcondition results in `jeeves.log` and `run-manifest.json`.
+14. Records token usage, elapsed time, harness-owned gate results,
+    postcondition results, original cwd, execution cwd, worktree branch, and
+    issue-file path handling in `jeeves.log` and `run-manifest.json`.
 15. Checks configured token and optional cost budgets before each new stage and
     after each completed stage, then stops with `budget_exceeded` if a limit is
     already breached.

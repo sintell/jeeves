@@ -15,6 +15,12 @@ class BudgetConfig:
 
 
 @dataclass(frozen=True)
+class WorktreeConfig:
+    root_dir: Path | None = None
+    cleanup: bool = False
+
+
+@dataclass(frozen=True)
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
@@ -49,6 +55,7 @@ class RuntimeConfig:
     resume_manifest: Path | None = None
     budgets: BudgetConfig = BudgetConfig()
     quality_gates: tuple[str, ...] = ()
+    worktree: WorktreeConfig = WorktreeConfig()
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,8 @@ class Config:
         max_run_cost: float | None = None,
         token_price_per_million: float | None = None,
         quality_gates: tuple[str, ...] = (),
+        worktree_dir: Path | None = None,
+        cleanup_worktree: bool = False,
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -100,6 +109,8 @@ class Config:
                 or max_stage_cost is not None
                 or max_run_cost is not None
                 or token_price_per_million is not None
+                or worktree_dir is not None
+                or cleanup_worktree
             ):
                 raise TypeError(
                     "use either composed config objects or flat Config fields, not both"
@@ -127,6 +138,10 @@ class Config:
                     token_price_per_million=token_price_per_million,
                 ),
                 quality_gates=tuple(quality_gates),
+                worktree=WorktreeConfig(
+                    root_dir=worktree_dir,
+                    cleanup=cleanup_worktree,
+                ),
             )
             opencode = OpenCodeConfig(model=model or "openai/gpt-5.4")
 

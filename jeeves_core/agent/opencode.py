@@ -28,14 +28,17 @@ OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 
 
-def build_opencode_command(server_url: str, model: str, prompt: str) -> list[str]:
+def build_opencode_command(
+    server_url: str, model: str, prompt: str, *, cwd: Path | None = None
+) -> list[str]:
+    command_cwd = cwd or Path.cwd()
     return [
         "opencode",
         "run",
         "--attach",
         server_url,
         "--dir",
-        str(Path.cwd()),
+        str(command_cwd),
         "--model",
         model,
         "--format",
@@ -259,7 +262,9 @@ class OpenCodeRunner:
 
             session: PtyProcessSession | None = None
             try:
-                session = PtyProcessSession.start(self._command(request.prompt))
+                session = PtyProcessSession.start(
+                    self._command(request.prompt, request.cwd)
+                )
                 session.stream_output(collector.handle_line, self._output_file)
                 returncode = session.wait()
             except KeyboardInterrupt:
@@ -273,11 +278,12 @@ class OpenCodeRunner:
         elapsed_seconds = time.monotonic() - started_at
         return collector.result(returncode, elapsed_seconds)
 
-    def _command(self, prompt: str) -> list[str]:
+    def _command(self, prompt: str, cwd: Path) -> list[str]:
         return build_opencode_command(
             self._server_url,
             self._opencode_config.model,
             prompt,
+            cwd=cwd,
         )
 
     def _print_debug_header(self, live_renderer: LiveMessageRenderer) -> None:

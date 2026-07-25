@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -12,6 +12,7 @@ class AgentRequest:
     prompt: str
     report_prefixes: tuple[str, ...]
     output_file: Path
+    cwd: Path = field(default_factory=Path.cwd)
 
 
 @dataclass(frozen=True)

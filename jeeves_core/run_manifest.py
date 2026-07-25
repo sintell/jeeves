@@ -35,8 +35,12 @@ class RunManifest:
         artifact_dir: Path,
         *,
         cwd: Path,
+        execution_cwd: Path | None = None,
         command_line_inputs: list[str],
         repository_root: Path | None = None,
+        worktree_path: Path | None = None,
+        worktree_branch: str | None = None,
+        worktree_cleanup: bool = False,
     ) -> None:
         self._artifact_dir = artifact_dir.resolve()
         self.path = artifact_dir / "run-manifest.json"
@@ -46,7 +50,13 @@ class RunManifest:
             "finished_at": None,
             "status": "running",
             "cwd": str(cwd.resolve()),
+            "execution_cwd": str((execution_cwd or cwd).resolve()),
             "repository_root": str((repository_root or cwd).resolve()),
+            "worktree_path": (
+                None if worktree_path is None else str(worktree_path.resolve())
+            ),
+            "worktree_branch": worktree_branch,
+            "worktree_cleanup": worktree_cleanup,
             "command_line_inputs": command_line_inputs,
             "artifact_dir": str(self._artifact_dir),
             "completed_iterations": 0,
@@ -125,6 +135,13 @@ class RunManifest:
         return self.cwd
 
     @property
+    def execution_cwd(self) -> Path:
+        execution_cwd = self._data.get("execution_cwd")
+        if isinstance(execution_cwd, str) and execution_cwd:
+            return Path(execution_cwd)
+        return self.cwd
+
+    @property
     def command_line_inputs(self) -> list[str]:
         value = self._data.get("command_line_inputs", [])
         if not isinstance(value, list):
@@ -174,16 +191,25 @@ class RunManifest:
         self,
         *,
         issue_file: Path,
+        original_issue_file: Path | None = None,
         issue_title: str,
         iteration_number: int,
         initial_state: str,
         selected_branch: str,
         selected_commit: str,
+        worktree_branch: str | None = None,
+        worktree_path: Path | None = None,
     ) -> int:
         issues = self._issues()
         issues.append(
             {
                 "issue_file": self._relative_path(issue_file),
+                "original_issue_file": (
+                    None
+                    if original_issue_file is None
+                    else self._relative_path(original_issue_file)
+                ),
+                "execution_issue_file": self._relative_path(issue_file),
                 "issue_title": issue_title,
                 "iteration_number": iteration_number,
                 "initial_state": initial_state,
@@ -191,6 +217,12 @@ class RunManifest:
                 "final_state": None,
                 "selected_branch": selected_branch,
                 "selected_commit": selected_commit,
+                "worktree_branch": worktree_branch,
+                "worktree_path": (
+                    None
+                    if worktree_path is None
+                    else self._relative_path(worktree_path)
+                ),
                 "implementation_branch": None,
                 "implementation_commit": None,
                 "review_commit": None,
@@ -211,6 +243,22 @@ class RunManifest:
 
     def record_quality_gate_config(self, *, commands: tuple[str, ...]) -> None:
         self._data["quality_gate_config"] = list(commands)
+        self._write()
+
+    def record_execution_context(
+        self,
+        *,
+        execution_cwd: Path,
+        worktree_path: Path | None,
+        worktree_branch: str | None,
+        worktree_cleanup: bool,
+    ) -> None:
+        self._data["execution_cwd"] = str(execution_cwd.resolve())
+        self._data["worktree_path"] = (
+            None if worktree_path is None else str(worktree_path.resolve())
+        )
+        self._data["worktree_branch"] = worktree_branch
+        self._data["worktree_cleanup"] = worktree_cleanup
         self._write()
 
     def record_issue_state(self, issue_index: int, state: str) -> None:

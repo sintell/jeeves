@@ -48,6 +48,12 @@ from jeeves_core.reports import (
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
+from jeeves_core.worktree import (
+    WorktreeExecution,
+    cleanup_worktree_execution,
+    prepare_worktree_execution,
+    pushd,
+)
 
 
 @dataclass
@@ -258,12 +264,18 @@ def validate_stage_postconditions(
     if spec.name == "implementation":
         return validate_implementation_postconditions(
             cast(ImplementationReport, parsed_report),
-            repository_root=manifest.repository_root,
+            repository_root=manifest.execution_cwd,
             issue_file=issue_file,
             issue_heading=issue_heading,
             original_issue_text=issue_text,
-            current_branch=current_git_branch(),
-            head_commit=current_git_commit(),
+            current_branch=cast(
+                str,
+                _invoke_git_reader(current_git_branch, manifest.execution_cwd),
+            ),
+            head_commit=cast(
+                str,
+                _invoke_git_reader(current_git_commit, manifest.execution_cwd),
+            ),
         )
 
     if spec.name == "review":
@@ -271,7 +283,7 @@ def validate_stage_postconditions(
         implementation_commit = issue_entry.get("implementation_commit")
         return validate_review_postconditions(
             cast(ReviewReport, parsed_report),
-            repository_root=manifest.repository_root,
+            repository_root=manifest.execution_cwd,
             implementation_commit=(
                 implementation_commit
                 if isinstance(implementation_commit, str)
@@ -350,42 +362,75 @@ def build_quality_gate_artifact_path(
     )
 
 
-def current_git_branch() -> str:
+def current_git_branch(cwd: Path | None = None) -> str:
     result = subprocess.run(
         ["git", "branch", "--show-current"],
         capture_output=True,
         check=True,
         text=True,
+        cwd=cwd,
     )
     return result.stdout.strip()
 
 
-def current_git_commit() -> str:
+def current_git_commit(cwd: Path | None = None) -> str:
     result = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         capture_output=True,
         check=True,
         text=True,
+        cwd=cwd,
     )
     return result.stdout.strip()
 
 
-def current_git_repository_root() -> Path:
+def current_git_repository_root(cwd: Path | None = None) -> Path:
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
         capture_output=True,
         check=True,
         text=True,
+        cwd=cwd,
     )
     return Path(result.stdout.strip()).resolve()
 
 
-def current_git_context() -> tuple[str, str]:
-    return current_git_branch(), current_git_commit()
+def current_git_context(cwd: Path | None = None) -> tuple[str, str]:
+    return cast(str, _invoke_git_reader(current_git_branch, cwd)), cast(
+        str, _invoke_git_reader(current_git_commit, cwd)
+    )
+
+
+def read_current_git_context(cwd: Path | None = None) -> tuple[str, str]:
+    if cwd is None:
+        return current_git_context()
+    try:
+        return current_git_context(cwd)
+    except TypeError:
+        return current_git_context()
+
+
+def _invoke_git_reader(
+    reader: Callable[..., str | Path], cwd: Path | None
+) -> str | Path:
+    if cwd is None:
+        return reader()
+    try:
+        return reader(cwd)
+    except TypeError:
+        return reader()
 
 
 def resolve_repository_commit(repository_root: Path, commit: str) -> str | None:
     return resolve_git_commit(repository_root, commit)
+
+
+def resolve_issue_paths(
+    issue_file: Path, execution: WorktreeExecution
+) -> tuple[Path, Path | None]:
+    if not execution.enabled:
+        return issue_file, issue_file
+    return execution.map_path(issue_file), issue_file.resolve()
 
 
 def stage_index_by_name(stage_name: str) -> int:
@@ -451,7 +496,9 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
             "manifest does not contain a selected issue to resume",
         )
 
-    current_repository_root = current_git_repository_root()
+    current_repository_root = cast(
+        Path, _invoke_git_reader(current_git_repository_root, manifest.cwd)
+    )
     if current_repository_root != manifest.repository_root.resolve():
         raise ResumeValidationError(
             "resume_repository_mismatch",
@@ -481,7 +528,9 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
             "manifest already reached completed review state",
         )
 
-    issue_file_value = issue_entry.get("issue_file")
+    issue_file_value = issue_entry.get("execution_issue_file") or issue_entry.get(
+        "issue_file"
+    )
     issue_title_value = issue_entry.get("issue_title")
     iteration_number_value = issue_entry.get("iteration_number")
     selected_branch = issue_entry.get("selected_branch")
@@ -504,17 +553,23 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
 
     issue_file = manifest.artifact_dir.joinpath(issue_file_value)
     if not issue_file.is_absolute():
-        issue_file = manifest.cwd.joinpath(issue_file_value)
+        issue_file = manifest.execution_cwd.joinpath(issue_file_value)
     issue_file = issue_file.resolve()
 
-    configured_issue_files = [
-        path.resolve() for path in config.issue_source.issue_files()
-    ]
-    if issue_file not in configured_issue_files:
-        raise ResumeValidationError(
-            "resume_issue_file_mismatch",
-            "configured issue file does not match manifest selected issue file",
-        )
+    original_issue_value = issue_entry.get("original_issue_file")
+    if isinstance(original_issue_value, str) and original_issue_value:
+        configured_issue_files = [
+            path.resolve() for path in config.issue_source.issue_files()
+        ]
+        original_issue_file = manifest.artifact_dir.joinpath(original_issue_value)
+        if not original_issue_file.is_absolute():
+            original_issue_file = manifest.cwd.joinpath(original_issue_value)
+        original_issue_file = original_issue_file.resolve()
+        if original_issue_file not in configured_issue_files:
+            raise ResumeValidationError(
+                "resume_issue_file_mismatch",
+                "configured issue file does not match manifest selected issue file",
+            )
 
     issue_heading: str | None = None
     issue_text: str | None = None
@@ -531,7 +586,7 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
         )
 
     resume_state, start_stage_index = infer_resume_target(issue_entry)
-    current_branch, current_commit = current_git_context()
+    current_branch, current_commit = read_current_git_context(manifest.execution_cwd)
 
     if resume_state == "selected":
         if current_branch != selected_branch or current_commit != selected_commit:
@@ -765,7 +820,7 @@ def run_quality_gates(
             check=False,
             capture_output=True,
             text=True,
-            cwd=Path.cwd(),
+            cwd=manifest.execution_cwd,
         )
         elapsed_seconds = time.perf_counter() - started_at
         stdout_path.write_text(result.stdout, encoding="utf-8")
@@ -938,7 +993,9 @@ def run_stage(
             f"{stage_label} reusing persisted backend result from attempt "
             f"{attempt_number}"
         )
-    pre_stage_branch, pre_stage_commit = current_git_context()
+    pre_stage_branch, pre_stage_commit = read_current_git_context(
+        manifest.execution_cwd
+    )
     stage_artifacts = (prompt_snapshot, output_tmp)
 
     with interrupt_guard(
@@ -961,6 +1018,7 @@ def run_stage(
                         prompt=prompt,
                         report_prefixes=spec.expected_report_prefixes,
                         output_file=output_tmp,
+                        cwd=manifest.execution_cwd,
                     )
                 )
             )
@@ -1058,7 +1116,7 @@ def run_stage(
         try:
             parsed_report = spec.report_parser(result.report)
             validation_branch, validation_commit = (
-                current_git_context()
+                read_current_git_context(manifest.execution_cwd)
                 if spec.name == "implementation"
                 else (pre_stage_branch, pre_stage_commit)
             )
@@ -1068,7 +1126,7 @@ def run_stage(
                 validation_branch,
                 validation_commit,
                 lambda candidate: resolve_repository_commit(
-                    manifest.repository_root, candidate
+                    manifest.execution_cwd, candidate
                 ),
             )
             postcondition_results = validate_stage_postconditions(
@@ -1204,33 +1262,74 @@ def run_iteration(
     manifest: RunManifest | None = None,
 ) -> None:
     if manifest is None:
-        manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
+        manifest = RunManifest(
+            tmp_dir,
+            cwd=Path.cwd(),
+            execution_cwd=Path.cwd(),
+            command_line_inputs=[],
+        )
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    selected_branch = current_git_branch()
-    selected_commit = current_git_commit()
+    original_issue_file = issue_file.resolve()
+    worktree_execution = prepare_worktree_execution(
+        worktree_config=config.runtime.worktree,
+        original_cwd=manifest.cwd,
+        repository_root=manifest.repository_root,
+        issue_heading=issue_heading,
+        base_ref=cast(str, _invoke_git_reader(current_git_commit, manifest.cwd)),
+    )
+    issue_file, recorded_original_issue_file = resolve_issue_paths(
+        original_issue_file, worktree_execution
+    )
+    manifest.record_execution_context(
+        execution_cwd=worktree_execution.execution_cwd,
+        worktree_path=worktree_execution.worktree_path,
+        worktree_branch=worktree_execution.branch,
+        worktree_cleanup=worktree_execution.cleanup,
+    )
+    selected_branch = cast(
+        str,
+        _invoke_git_reader(current_git_branch, worktree_execution.execution_cwd),
+    )
+    selected_commit = cast(
+        str,
+        _invoke_git_reader(current_git_commit, worktree_execution.execution_cwd),
+    )
     issue_index = manifest.record_issue_selection(
         issue_file=issue_file,
+        original_issue_file=recorded_original_issue_file,
         issue_title=selected_issue_title,
         iteration_number=iteration_number,
         initial_state="selected",
         selected_branch=selected_branch,
         selected_commit=selected_commit,
+        worktree_branch=worktree_execution.branch,
+        worktree_path=worktree_execution.worktree_path,
     )
-    run_selected_iteration(
-        config=config,
-        log=log,
-        tmp_dir=tmp_dir,
-        backend=backend,
-        iteration_number=iteration_number,
-        issue_file=issue_file,
-        issue_text=issue_text,
-        issue_heading=issue_heading,
-        selected_issue_title=selected_issue_title,
-        manifest=manifest,
-        issue_index=issue_index,
-        start_stage_index=0,
-        state_before_resume=None,
-    )
+    with pushd(worktree_execution.execution_cwd):
+        try:
+            run_selected_iteration(
+                config=config,
+                log=log,
+                tmp_dir=tmp_dir,
+                backend=backend,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_text=(
+                    issue_text
+                    if issue_file == original_issue_file
+                    else load_stage_issue_text(
+                        stage_specs()[0], issue_file, issue_heading
+                    )
+                ),
+                issue_heading=issue_heading,
+                selected_issue_title=selected_issue_title,
+                manifest=manifest,
+                issue_index=issue_index,
+                start_stage_index=0,
+                state_before_resume=None,
+            )
+        finally:
+            cleanup_worktree_execution(worktree_execution)
 
 
 def run_selected_iteration(
@@ -1264,6 +1363,12 @@ def run_selected_iteration(
     log.line(f"=== Iteration {iteration_number}/{config.runtime.iterations} ===")
     log.line(f"Issue: {issue_heading}")
     log.line(f"Issue file: {issue_file}")
+    log.line(f"Original cwd: {manifest.cwd}")
+    log.line(f"Execution cwd: {manifest.execution_cwd}")
+    issue_entry = manifest.selected_issues[issue_index]
+    log.line(f"Worktree branch: {issue_entry.get('worktree_branch')}")
+    log.line(f"Original issue file: {issue_entry.get('original_issue_file')}")
+    log.line(f"Execution issue file: {issue_entry.get('execution_issue_file')}")
     log.line(f"Temp dir: {tmp_dir}")
     if state_before_resume is not None:
         resume_stage = stage_specs()[start_stage_index].name
@@ -1411,25 +1516,31 @@ def run_loop(
     resume_plan: ResumePlan | None = None,
 ) -> int:
     if manifest is None:
-        manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
+        manifest = RunManifest(
+            tmp_dir,
+            cwd=Path.cwd(),
+            execution_cwd=Path.cwd(),
+            command_line_inputs=[],
+        )
     completed = manifest.completed_iterations
 
     if resume_plan is not None:
-        run_selected_iteration(
-            config=config,
-            log=log,
-            tmp_dir=tmp_dir,
-            backend=backend,
-            iteration_number=resume_plan.iteration_number,
-            issue_file=resume_plan.issue_file,
-            issue_text=resume_plan.issue_text,
-            issue_heading=resume_plan.issue_heading,
-            selected_issue_title=resume_plan.issue_title,
-            manifest=manifest,
-            issue_index=resume_plan.issue_index,
-            start_stage_index=resume_plan.start_stage_index,
-            state_before_resume=resume_plan.resume_state,
-        )
+        with pushd(manifest.execution_cwd):
+            run_selected_iteration(
+                config=config,
+                log=log,
+                tmp_dir=tmp_dir,
+                backend=backend,
+                iteration_number=resume_plan.iteration_number,
+                issue_file=resume_plan.issue_file,
+                issue_text=resume_plan.issue_text,
+                issue_heading=resume_plan.issue_heading,
+                selected_issue_title=resume_plan.issue_title,
+                manifest=manifest,
+                issue_index=resume_plan.issue_index,
+                start_stage_index=resume_plan.start_stage_index,
+                state_before_resume=resume_plan.resume_state,
+            )
         completed += 1
         manifest.record_completed_iterations(completed)
 

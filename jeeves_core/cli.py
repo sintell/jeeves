@@ -17,6 +17,7 @@ from jeeves_core.config import (
     IssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
+    WorktreeConfig,
 )
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.loop import (
@@ -164,6 +165,9 @@ def _parse_config_args(
     quality_gates = list(args.quality_gate or [])
     if quality_gates_file is not None:
         quality_gates.extend(load_quality_gate_commands(quality_gates_file))
+    worktree_dir = args.worktree_dir
+    if worktree_dir is not None and base_dir is not None:
+        worktree_dir = _resolve_path_arg(str(worktree_dir), base_dir=base_dir)
 
     return Config(
         issue_source=IssueSourceConfig(
@@ -184,6 +188,10 @@ def _parse_config_args(
                 token_price_per_million=args.token_price_per_million,
             ),
             quality_gates=tuple(quality_gates),
+            worktree=WorktreeConfig(
+                root_dir=worktree_dir,
+                cleanup=args.cleanup_worktree,
+            ),
         ),
         opencode=OpenCodeConfig(model=args.model),
     )
@@ -253,6 +261,16 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument(
         "--resume", type=Path, help="resume an interrupted run manifest"
     )
+    parser.add_argument(
+        "--worktree-dir",
+        type=Path,
+        help="create or reuse deterministic per-issue git worktrees under PATH",
+    )
+    parser.add_argument(
+        "--cleanup-worktree",
+        action="store_true",
+        help="remove clean isolated worktree after successful issue run",
+    )
     args = parser.parse_args(argv)
 
     if args.resume is not None:
@@ -279,6 +297,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 resume_manifest=args.resume,
                 budgets=resumed.runtime.budgets,
                 quality_gates=resumed.runtime.quality_gates,
+                worktree=resumed.runtime.worktree,
             ),
             opencode=resumed.opencode,
         )
@@ -345,6 +364,11 @@ def validate_config(config: Config) -> None:
             "cost budgets require --token-price-per-million pricing",
             classification="invalid_config",
         )
+    if config.runtime.worktree.cleanup and config.runtime.worktree.root_dir is None:
+        die(
+            "--cleanup-worktree requires --worktree-dir",
+            classification="invalid_config",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -369,8 +393,11 @@ def main(argv: list[str] | None = None) -> int:
             manifest = resume_manifest or RunManifest(
                 tmp_dir,
                 cwd=Path.cwd(),
+                execution_cwd=Path.cwd(),
                 command_line_inputs=command_line_inputs,
                 repository_root=repository_root,
+                worktree_path=config.runtime.worktree.root_dir,
+                worktree_cleanup=config.runtime.worktree.cleanup,
             )
             if resume_manifest is None:
                 manifest.record_budget_config(

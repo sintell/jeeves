@@ -38,6 +38,8 @@ def git_branch_exists(repository_root: Path, branch: str) -> bool:
         text=True,
     )
     return result.returncode == 0
+
+
 def validate_implementation_postconditions(
     report: ImplementationReport,
     *,
