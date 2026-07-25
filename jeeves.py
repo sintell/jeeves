@@ -18,8 +18,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
-
+from typing import NoReturn, TextIO
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
@@ -57,7 +56,7 @@ def int_value(value: object) -> int:
     return 0
 
 
-def die(message: str) -> None:
+def die(message: str) -> NoReturn:
     print(f"jeeves: {message}", file=sys.stderr)
     raise SystemExit(1)
 
@@ -332,7 +331,7 @@ def log_opencode_event(
         text = part.get("text") or ""
         if not text:
             return
-        log.block("text", text)
+        log.block("text", str(text))
     elif event.event_type == "tool_use":
         tool = part.get("tool") or "unknown"
         title = part.get("title") or ""
@@ -780,9 +779,18 @@ def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> 
         [
             "You are running one iteration of the jeeves task loop.",
             "Handle exactly one issue/task from the issue section below.",
-            "Use the provided task-handling instructions as the controlling instructions.",
-            "First check uncommitted changes on current branch; if they match current issue action plan, continue development from them.",
-            "If the task is completed, update the issue file with Results and completed acceptance criteria as appropriate.",
+            (
+                "Use the provided task-handling instructions as the controlling "
+                "instructions."
+            ),
+            (
+                "First check uncommitted changes on current branch; if they match "
+                "current issue action plan, continue development from them."
+            ),
+            (
+                "If the task is completed, update the issue file with Results and "
+                "completed acceptance criteria as appropriate."
+            ),
             f"Issue file path: {issues_file}",
             "",
             "Task-handling instructions:",
@@ -803,14 +811,32 @@ def build_review_prompt(issues_file: Path, issue_text: str) -> str:
             "/caveman-review",
             "You are running the review stage of one jeeves task loop iteration.",
             "Review only the latest commit on the current branch (HEAD).",
-            "Do not edit code. Do not commit. Only update the provided issue section in the issue file when needed.",
-            "Use git and repository context to inspect the latest commit diff and relevant surrounding code.",
-            "Report high and medium priority issues as unchecked acceptance criteria in the same issue section.",
-            "Each added acceptance criterion must be marked as a review note and be directly actionable, using this format:",
+            (
+                "Do not edit code. Do not commit. Only update the provided issue "
+                "section in the issue file when needed."
+            ),
+            (
+                "Use git and repository context to inspect the latest commit diff "
+                "and relevant surrounding code."
+            ),
+            (
+                "Report high and medium priority issues as unchecked acceptance "
+                "criteria in the same issue section."
+            ),
+            (
+                "Each added acceptance criterion must be marked as a review note "
+                "and be directly actionable, using this format:"
+            ),
             "- [ ] [Review note] <fix needed>",
-            "Do not add low priority issues, nits, style-only comments, or praise as acceptance criteria.",
+            (
+                "Do not add low priority issues, nits, style-only comments, or "
+                "praise as acceptance criteria."
+            ),
             "Add a short gist from review comments to the issue Results field.",
-            "If there are no high or medium priority issues, add 'Review notes: none' to Results and add no acceptance criteria.",
+            (
+                "If there are no high or medium priority issues, add 'Review notes: "
+                "none' to Results and add no acceptance criteria."
+            ),
             f"Issue file path: {issues_file}",
             "",
             "Issue section to review:",
@@ -824,7 +850,10 @@ def build_review_prompt(issues_file: Path, issue_text: str) -> str:
             "Findings: <high/medium findings added as review-note criteria, or none>",
             "Review notes: <gist added to issue Results>",
             "",
-            "First line must start with `Reviewed issue`. Do not output any other final-report format.",
+            (
+                "First line must start with `Reviewed issue`. Do not output any "
+                "other final-report format."
+            ),
             "",
         ]
     )
@@ -873,11 +902,13 @@ def run_iteration(
         die(f"opencode run failed while handling: {issue_title}")
     if result.report is None:
         die(
-            f"opencode did not return a final report starting with 'Implemented issue' for: {issue_title}"
+            "opencode did not return a final report starting with "
+            f"'Implemented issue' for: {issue_title}"
         )
+    implemented_report = result.report
 
     final_report = format_report(
-        result.report,
+        implemented_report,
         result.usage,
         result.elapsed_seconds,
     )
@@ -902,11 +933,13 @@ def run_iteration(
         die(f"opencode review failed while handling: {issue_title}")
     if review_result.report is None:
         die(
-            f"opencode did not return a final report starting with 'Reviewed issue' for: {issue_title}"
+            "opencode did not return a final report starting with "
+            f"'Reviewed issue' for: {issue_title}"
         )
+    reviewed_report = review_result.report
 
     review_final_report = format_report(
-        review_result.report,
+        reviewed_report,
         review_result.usage,
         review_result.elapsed_seconds,
     )
@@ -948,7 +981,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
     if issues_file is not None or issues_dir is not None:
         if len(args.paths) != 2:
             parser.error(
-                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or --issues-dir"
+                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or "
+                "--issues-dir"
             )
         instruction_file = Path(args.paths[0])
         iterations_arg = args.paths[1]
@@ -1020,7 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
                 issue = find_next_issue(config)
                 if issue is None:
                     print(
-                        f"jeeves: no incomplete issues found in {issue_source_description(config)}",
+                        "jeeves: no incomplete issues found in "
+                        f"{issue_source_description(config)}",
                         file=sys.stderr,
                     )
                     break
@@ -1030,9 +1065,10 @@ def main(argv: list[str] | None = None) -> int:
                     server_url = server.start()
                     log.line(f"OpenCode web: {server_url}")
                 else:
-                    server_url = server.local_url
-                    if server_url is None:
+                    local_url = server.local_url
+                    if local_url is None:
                         die("opencode web server URL is unavailable")
+                    server_url = local_url
 
                 run_iteration(
                     config,

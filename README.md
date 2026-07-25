@@ -150,11 +150,20 @@ after Jeeves exits.
 
 ## Development
 
-Run the CLI directly from the repository root:
+Install the development toolchain with Poetry:
 
 ```sh
-./jeeves.py --help
+poetry install
 ```
 
-The project is intentionally dependency-free and currently consists of one Python
-module plus the default task instruction file.
+Common quality gates:
+
+```sh
+poetry run pytest
+poetry run ruff check .
+poetry run mypy
+poetry run python jeeves.py --help
+```
+
+The project keeps runtime dependencies standard-library-only and currently uses
+Poetry in non-package mode until the `jeeves_core` package exists.
