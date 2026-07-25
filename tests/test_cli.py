@@ -3220,6 +3220,111 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     )
 
 
+def test_validate_resume_plan_allows_detached_head_review_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.loop.git_branch_exists",
+        lambda repository_root, branch: (
+            repository_root == tmp_path and branch == "issue-24-resume"
+        ),
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    review_prompt = tmp_path / "iteration-001-review.prompt.md"
+    review_output = tmp_path / "iteration-001-review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("partial", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="interrupted",
+        returncode=None,
+        final_report_text=None,
+        parsed_report=None,
+        usage=None,
+        elapsed_seconds=None,
+    )
+    manifest.record_issue_state(issue_index, "interrupted")
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.resume_state == "implementation_done"
+    assert plan.start_stage_index == 1
+
+
 def test_main_refuses_unsafe_resume_without_starting_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -23,6 +23,7 @@ from jeeves_core.issues import (
 )
 from jeeves_core.postconditions import (
     PostconditionResult,
+    git_branch_exists,
     validate_implementation_postconditions,
     validate_review_postconditions,
 )
@@ -551,9 +552,13 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "resume_manifest_invalid",
                 "manifest is missing implementation commit for review resume",
             )
-        if (
-            current_branch != implementation_branch
-            or current_commit != implementation_commit
+        branch_matches = current_branch == implementation_branch
+        detached_head_matches = (
+            not current_branch
+            and git_branch_exists(current_repository_root, implementation_branch)
+        )
+        if (not branch_matches and not detached_head_matches) or (
+            current_commit != implementation_commit
         ):
             raise ResumeValidationError(
                 "resume_git_state_mismatch",
