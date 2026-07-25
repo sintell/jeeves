@@ -6,8 +6,8 @@
 - **Related issues**: Builds on parsed issue sections from Issue 17, state tracking from Issue 22, and manifests from Issue 23. Complements issue locking in Issue 30 and resumable runs in Issue 24.
 - **Problem**: Jeeves infers issue state from Markdown text only. That keeps the issue files human-friendly, but it makes it difficult to correlate selected issues with run state, manifests, locks, and resumed stages without fragile text matching.
 - **What to build**: Add machine-readable issue/run correlation metadata while preserving the human-authored Markdown issue format as the source of truth.
-- **Action plan**: Add stable machine-readable issue identity and status history to `run-manifest.json`, reuse same identity for lock correlation, validate resume against recorded identity after issue reloads, cover creation/update/resume mismatch paths in tests, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added stable `issue_id` correlation metadata and machine-readable `status_history` entries to `run-manifest.json`, linked manifest issue entries to lock metadata when present, validated resume against recorded issue identity, documented metadata behavior in `README.md`, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Switch manifest issue identity derivation to original repository issue paths when worktree execution remaps files, validate resume against same original-path identity, add worktree regression coverage for manifest/resume behavior, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added original-path-aware `issue_id` derivation so worktree manifest entries now reuse lock-stable issue identity, updated resume validation to compare against original repository issue paths when present, added worktree regression coverage for manifest and resume behavior, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Each run can correlate an issue file and issue title with a stable manifest issue entry.
   - [x] Machine-readable status lives in the manifest or a sidecar file unless a hidden Markdown metadata block is explicitly justified.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Derive manifest `issue_id` from the original repository issue path, not the worktree-local mapped path, so worktree runs reuse the same identity as issue locks and keep lock/manifest correlation stable; add a regression test for worktree mode.
 - **Non-goals**: Do not replace Markdown issues with a database. Do not require authors to maintain generated metadata manually.

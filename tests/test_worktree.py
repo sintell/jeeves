@@ -12,6 +12,7 @@ from jeeves_core.config import (
     RuntimeConfig,
     WorktreeConfig,
 )
+from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.loop import run_iteration
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
@@ -212,6 +213,9 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
     )
     assert issue_entry["original_issue_file"].endswith(
         "docs/issues/029-add-isolated-git-worktree-execution.md"
+    )
+    assert issue_entry["issue_id"] == issue_identity_key(
+        issue_file, "Add isolated git worktree execution"
     )
     assert issue_entry["execution_issue_file"].endswith(
         "docs/issues/029-add-isolated-git-worktree-execution.md"

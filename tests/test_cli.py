@@ -2779,6 +2779,64 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     assert error.value.classification == "resume_issue_identity_mismatch"
 
 
+def test_validate_resume_plan_allows_worktree_execution_path_when_original_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    worktree_dir = tmp_path / "worktrees" / "issue-24"
+    worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
+    worktree_issue_file.parent.mkdir(parents=True)
+    worktree_issue_file.write_text(
+        issue_file.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=worktree_dir,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=worktree_issue_file,
+        original_issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.issue_title == "Add resumable runs"
+    assert plan.issue_file == worktree_issue_file.resolve()
+
+
 def test_run_loop_resumes_remaining_quality_gates_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

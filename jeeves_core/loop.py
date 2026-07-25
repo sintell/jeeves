@@ -576,6 +576,7 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
     issue_file = issue_file.resolve()
 
     original_issue_value = issue_entry.get("original_issue_file")
+    identity_issue_file = issue_file
     if isinstance(original_issue_value, str) and original_issue_value:
         configured_issue_files = [
             path.resolve() for path in config.issue_source.issue_files()
@@ -589,6 +590,7 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "resume_issue_file_mismatch",
                 "configured issue file does not match manifest selected issue file",
             )
+        identity_issue_file = original_issue_file
 
     issue_heading: str | None = None
     issue_text: str | None = None
@@ -609,7 +611,7 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
             "resume_manifest_invalid",
             "manifest selected issue is missing issue identity metadata",
         )
-    if issue_id_value != issue_identity_key(issue_file, issue_title_value):
+    if issue_id_value != issue_identity_key(identity_issue_file, issue_title_value):
         raise ResumeValidationError(
             "resume_issue_identity_mismatch",
             "manifest selected issue identity no longer matches configured issue file",

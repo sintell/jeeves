@@ -262,7 +262,11 @@ class RunManifest:
         worktree_path: Path | None = None,
     ) -> int:
         issues = self._issues()
-        issue_id = issue_identity_key(issue_file, issue_title)
+        issue_id = issue_identity_key(
+            issue_file,
+            issue_title,
+            original_issue_file=original_issue_file,
+        )
         status_history = [
             {
                 "state": initial_state,
