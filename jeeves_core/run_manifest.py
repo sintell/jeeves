@@ -21,6 +21,7 @@ class RunManifest:
         *,
         cwd: Path,
         command_line_inputs: list[str],
+        repository_root: Path | None = None,
     ) -> None:
         self._artifact_dir = artifact_dir.resolve()
         self.path = artifact_dir / "run-manifest.json"
@@ -30,12 +31,21 @@ class RunManifest:
             "finished_at": None,
             "status": "running",
             "cwd": str(cwd.resolve()),
+            "repository_root": str((repository_root or cwd).resolve()),
             "command_line_inputs": command_line_inputs,
             "artifact_dir": str(self._artifact_dir),
             "completed_iterations": 0,
             "selected_issues": [],
         }
         self._write()
+
+    @classmethod
+    def load(cls, path: Path) -> "RunManifest":
+        manifest = cls.__new__(cls)
+        manifest.path = path.resolve()
+        manifest._artifact_dir = manifest.path.parent.resolve()
+        manifest._data = json.loads(manifest.path.read_text(encoding="utf-8"))
+        return manifest
 
     def _write(self) -> None:
         tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
@@ -68,6 +78,45 @@ class RunManifest:
     def _issues(self) -> list[dict[str, object]]:
         return self._data["selected_issues"]  # type: ignore[return-value]
 
+    @property
+    def data(self) -> dict[str, object]:
+        return self._data
+
+    @property
+    def artifact_dir(self) -> Path:
+        return self._artifact_dir
+
+    @property
+    def cwd(self) -> Path:
+        return Path(str(self._data["cwd"]))
+
+    @property
+    def repository_root(self) -> Path:
+        repository_root = self._data.get("repository_root")
+        if isinstance(repository_root, str) and repository_root:
+            return Path(repository_root)
+        return self.cwd
+
+    @property
+    def command_line_inputs(self) -> list[str]:
+        value = self._data.get("command_line_inputs", [])
+        if not isinstance(value, list):
+            return []
+        return [str(item) for item in value]
+
+    @property
+    def completed_iterations(self) -> int:
+        completed = self._data.get("completed_iterations", 0)
+        if isinstance(completed, bool):
+            return int(completed)
+        if isinstance(completed, (int, float, str)):
+            return int(completed)
+        return 0
+
+    @property
+    def selected_issues(self) -> list[dict[str, object]]:
+        return self._issues()
+
     def _issue_entry(self, issue_index: int) -> dict[str, object]:
         return self._issues()[issue_index]
 
@@ -75,10 +124,17 @@ class RunManifest:
         return self._issue_entry(issue_index)["stages"]  # type: ignore[return-value]
 
     def _stage_entry(self, issue_index: int, stage_name: str) -> dict[str, object]:
-        for stage_entry in self._stage_entries(issue_index):
+        for stage_entry in reversed(self._stage_entries(issue_index)):
             if stage_entry["stage_name"] == stage_name:
                 return stage_entry
         raise KeyError(stage_name)
+
+    def stage_attempt_count(self, issue_index: int, stage_name: str) -> int:
+        return sum(
+            1
+            for stage_entry in self._stage_entries(issue_index)
+            if stage_entry["stage_name"] == stage_name
+        )
 
     def record_issue_selection(
         self,
@@ -87,6 +143,8 @@ class RunManifest:
         issue_title: str,
         iteration_number: int,
         initial_state: str,
+        selected_branch: str,
+        selected_commit: str,
     ) -> int:
         issues = self._issues()
         issues.append(
@@ -97,6 +155,9 @@ class RunManifest:
                 "initial_state": initial_state,
                 "current_state": initial_state,
                 "final_state": None,
+                "selected_branch": selected_branch,
+                "selected_commit": selected_commit,
+                "implementation_branch": None,
                 "implementation_commit": None,
                 "review_commit": None,
                 "stages": [],
@@ -119,10 +180,12 @@ class RunManifest:
         stage_name: str,
         prompt_snapshot: Path,
         raw_output: Path,
+        attempt_number: int = 1,
     ) -> None:
         self._stage_entries(issue_index).append(
             {
                 "stage_name": stage_name,
+                "attempt_number": attempt_number,
                 "prompt_snapshot_path": self._relative_path(prompt_snapshot),
                 "raw_output_path": self._relative_path(raw_output),
                 "final_report_text": None,
@@ -157,6 +220,7 @@ class RunManifest:
 
         issue_entry = self._issue_entry(issue_index)
         if isinstance(parsed_report, ImplementationReport):
+            issue_entry["implementation_branch"] = parsed_report.branch
             issue_entry["implementation_commit"] = parsed_report.commit
         elif isinstance(parsed_report, ReviewReport):
             issue_entry["review_commit"] = parsed_report.reviewed_commit
@@ -165,6 +229,11 @@ class RunManifest:
 
     def record_completed_iterations(self, completed: int) -> None:
         self._data["completed_iterations"] = completed
+        self._write()
+
+    def mark_running(self) -> None:
+        self._data["status"] = "running"
+        self._data["finished_at"] = None
         self._write()
 
     def mark_finished(self, *, status: str, completed_iterations: int) -> None:

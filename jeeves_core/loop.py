@@ -16,6 +16,7 @@ from jeeves_core.issues import (
     extract_issue_by_title,
     find_next_issue,
     issue_source_description,
+    parse_issue_sections,
 )
 from jeeves_core.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
@@ -53,6 +54,27 @@ class InterruptedRunError(Exception):
         if not details:
             return "interrupted"
         return "interrupted " + " ".join(details)
+
+
+@dataclass(frozen=True)
+class ResumeValidationError(Exception):
+    classification: str
+    detail: str
+
+    def message(self) -> str:
+        return f"{self.classification}: {self.detail}"
+
+
+@dataclass(frozen=True)
+class ResumePlan:
+    issue_index: int
+    iteration_number: int
+    issue_file: Path
+    issue_heading: str
+    issue_title: str
+    issue_text: str
+    start_stage_index: int
+    resume_state: StageState
 
 
 @dataclass(frozen=True)
@@ -221,8 +243,13 @@ def build_stage_artifact_path(
     iteration_number: int,
     stage: str,
     suffix: str,
+    *,
+    attempt_number: int = 1,
 ) -> Path:
-    return tmp_dir / f"iteration-{iteration_number:03d}-{stage}.{suffix}"
+    name = f"iteration-{iteration_number:03d}-{stage}"
+    if attempt_number > 1:
+        name += f"-attempt-{attempt_number:02d}"
+    return tmp_dir / f"{name}.{suffix}"
 
 
 def current_git_branch() -> str:
@@ -245,8 +272,183 @@ def current_git_commit() -> str:
     return result.stdout.strip()
 
 
+def current_git_repository_root() -> Path:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return Path(result.stdout.strip()).resolve()
+
+
 def current_git_context() -> tuple[str, str]:
     return current_git_branch(), current_git_commit()
+
+
+def stage_index_by_name(stage_name: str) -> int:
+    for index, spec in enumerate(stage_specs()):
+        if spec.name == stage_name:
+            return index
+    raise ResumeValidationError(
+        "resume_unsupported_stage",
+        f"manifest recorded unknown stage {stage_name!r}",
+    )
+
+
+def infer_resume_target(
+    issue_entry: dict[str, object],
+) -> tuple[StageState, int]:
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing stage records",
+        )
+    if not stages:
+        return "selected", 0
+
+    last_stage = stages[-1]
+    stage_name = last_stage.get("stage_name")
+    stage_status = last_stage.get("status")
+    if not isinstance(stage_name, str) or not isinstance(stage_status, str):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue has invalid stage metadata",
+        )
+
+    if stage_name == "implementation":
+        if stage_status == "completed":
+            return "implementation_done", stage_index_by_name("review")
+        return "selected", stage_index_by_name("implementation")
+
+    if stage_name == "review":
+        if stage_status == "completed":
+            raise ResumeValidationError(
+                "resume_not_needed",
+                "manifest already completed review for last selected issue",
+            )
+        return "implementation_done", stage_index_by_name("review")
+
+    raise ResumeValidationError(
+        "resume_unsupported_stage",
+        f"manifest recorded unsupported stage {stage_name!r}",
+    )
+
+
+def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
+    if not manifest.selected_issues:
+        raise ResumeValidationError(
+            "resume_no_selected_issue",
+            "manifest does not contain a selected issue to resume",
+        )
+
+    current_repository_root = current_git_repository_root()
+    if current_repository_root != manifest.repository_root.resolve():
+        raise ResumeValidationError(
+            "resume_repository_mismatch",
+            "current repository root does not match manifest repository root",
+        )
+
+    issue_entry = manifest.selected_issues[-1]
+    current_state = issue_entry.get("current_state")
+    if current_state == "review_done":
+        raise ResumeValidationError(
+            "resume_not_needed",
+            "manifest already reached completed review state",
+        )
+
+    issue_file_value = issue_entry.get("issue_file")
+    issue_title_value = issue_entry.get("issue_title")
+    iteration_number_value = issue_entry.get("iteration_number")
+    selected_branch = issue_entry.get("selected_branch")
+    selected_commit = issue_entry.get("selected_commit")
+    if not isinstance(issue_file_value, str) or not isinstance(issue_title_value, str):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing issue file or title",
+        )
+    if not isinstance(iteration_number_value, int):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing iteration number",
+        )
+    if not isinstance(selected_branch, str) or not isinstance(selected_commit, str):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing selected git state",
+        )
+
+    issue_file = manifest.artifact_dir.joinpath(issue_file_value)
+    if not issue_file.is_absolute():
+        issue_file = manifest.cwd.joinpath(issue_file_value)
+    issue_file = issue_file.resolve()
+
+    configured_issue_files = [
+        path.resolve() for path in config.issue_source.issue_files()
+    ]
+    if issue_file not in configured_issue_files:
+        raise ResumeValidationError(
+            "resume_issue_file_mismatch",
+            "configured issue file does not match manifest selected issue file",
+        )
+
+    issue_heading: str | None = None
+    issue_text: str | None = None
+    for section in parse_issue_sections(issue_file):
+        section_heading, section_title = issue_heading_title(section.text)
+        if section_title == issue_title_value:
+            issue_heading = section_heading
+            issue_text = section.text
+            break
+    if issue_text is None or issue_heading is None:
+        raise ResumeValidationError(
+            "resume_issue_title_mismatch",
+            "manifest selected issue title no longer exists in configured issue file",
+        )
+
+    resume_state, start_stage_index = infer_resume_target(issue_entry)
+    current_branch, current_commit = current_git_context()
+
+    if resume_state == "selected":
+        if current_branch != selected_branch or current_commit != selected_commit:
+            raise ResumeValidationError(
+                "resume_git_state_mismatch",
+                "current branch or commit no longer matches manifest selection state",
+            )
+    else:
+        implementation_branch = issue_entry.get("implementation_branch")
+        implementation_commit = issue_entry.get("implementation_commit")
+        if not isinstance(implementation_branch, str) or not implementation_branch:
+            raise ResumeValidationError(
+                "resume_manifest_invalid",
+                "manifest is missing implementation branch for review resume",
+            )
+        if not isinstance(implementation_commit, str) or not implementation_commit:
+            raise ResumeValidationError(
+                "resume_manifest_invalid",
+                "manifest is missing implementation commit for review resume",
+            )
+        if (
+            current_branch != implementation_branch
+            or current_commit != implementation_commit
+        ):
+            raise ResumeValidationError(
+                "resume_git_state_mismatch",
+                "current branch or commit no longer matches manifest "
+                "implementation state",
+            )
+
+    return ResumePlan(
+        issue_index=len(manifest.selected_issues) - 1,
+        iteration_number=iteration_number_value,
+        issue_file=issue_file,
+        issue_heading=issue_heading,
+        issue_title=issue_title_value,
+        issue_text=issue_text,
+        start_stage_index=start_stage_index,
+        resume_state=resume_state,
+    )
 
 
 def issue_heading_title(issue_text: str) -> tuple[str, str]:
@@ -313,11 +515,20 @@ def run_stage(
     manifest: RunManifest,
     issue_index: int,
 ) -> None:
+    attempt_number = manifest.stage_attempt_count(issue_index, spec.name) + 1
     prompt_snapshot = build_stage_artifact_path(
-        tmp_dir, iteration_number, spec.artifact_slug, "prompt.md"
+        tmp_dir,
+        iteration_number,
+        spec.artifact_slug,
+        "prompt.md",
+        attempt_number=attempt_number,
     )
     output_tmp = build_stage_artifact_path(
-        tmp_dir, iteration_number, spec.artifact_slug, "output"
+        tmp_dir,
+        iteration_number,
+        spec.artifact_slug,
+        "output",
+        attempt_number=attempt_number,
     )
     prompt = spec.prompt_builder(config, issue_file, issue_text)
     prompt_snapshot.write_text(prompt, encoding="utf-8")
@@ -326,6 +537,7 @@ def run_stage(
         stage_name=spec.name,
         prompt_snapshot=prompt_snapshot,
         raw_output=output_tmp,
+        attempt_number=attempt_number,
     )
 
     stage_label = spec.name.capitalize()
@@ -427,29 +639,75 @@ def run_iteration(
     if manifest is None:
         manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    selected_branch = current_git_branch()
+    selected_commit = current_git_commit()
     issue_index = manifest.record_issue_selection(
         issue_file=issue_file,
         issue_title=selected_issue_title,
         iteration_number=iteration_number,
         initial_state="selected",
+        selected_branch=selected_branch,
+        selected_commit=selected_commit,
     )
+    run_selected_iteration(
+        config=config,
+        log=log,
+        tmp_dir=tmp_dir,
+        backend=backend,
+        iteration_number=iteration_number,
+        issue_file=issue_file,
+        issue_text=issue_text,
+        issue_heading=issue_heading,
+        selected_issue_title=selected_issue_title,
+        manifest=manifest,
+        issue_index=issue_index,
+        start_stage_index=0,
+        state_before_resume=None,
+    )
+
+
+def run_selected_iteration(
+    *,
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    backend: AgentBackend,
+    iteration_number: int,
+    issue_file: Path,
+    issue_text: str,
+    issue_heading: str,
+    selected_issue_title: str,
+    manifest: RunManifest,
+    issue_index: int,
+    start_stage_index: int,
+    state_before_resume: StageState | None,
+) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
         issue_file,
         log,
         manifest,
         issue_index,
+        state=state_before_resume,
     )
-    state_machine.transition("selected", stage_name="selection")
+    if state_before_resume is None:
+        state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
 
     log.line(f"=== Iteration {iteration_number}/{config.runtime.iterations} ===")
     log.line(f"Issue: {issue_heading}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
+    if state_before_resume is not None:
+        resume_stage = stage_specs()[start_stage_index].name
+        log.line(
+            "Resume iteration: "
+            f"iteration={iteration_number} state={state_before_resume} "
+            f"stage={resume_stage}"
+        )
 
     stage_issue_text = issue_text
-    for spec in stage_specs():
+    for spec in stage_specs()[start_stage_index:]:
         state_machine.transition(running_stage_state(spec), stage_name=spec.name)
         try:
             if spec.requires_issue_reload:
@@ -487,16 +745,61 @@ def run_iteration(
         state_machine.transition(completed_stage_state(spec), stage_name=spec.name)
 
 
+def resume_iteration(
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    backend: AgentBackend,
+    manifest: RunManifest,
+) -> None:
+    plan = validate_resume_plan(config, manifest)
+    run_selected_iteration(
+        config=config,
+        log=log,
+        tmp_dir=tmp_dir,
+        backend=backend,
+        iteration_number=plan.iteration_number,
+        issue_file=plan.issue_file,
+        issue_text=plan.issue_text,
+        issue_heading=plan.issue_heading,
+        selected_issue_title=plan.issue_title,
+        manifest=manifest,
+        issue_index=plan.issue_index,
+        start_stage_index=plan.start_stage_index,
+        state_before_resume=plan.resume_state,
+    )
+
+
 def run_loop(
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
     backend: AgentBackend,
     manifest: RunManifest | None = None,
+    resume_plan: ResumePlan | None = None,
 ) -> int:
     if manifest is None:
         manifest = RunManifest(tmp_dir, cwd=Path.cwd(), command_line_inputs=[])
-    completed = 0
+    completed = manifest.completed_iterations
+
+    if resume_plan is not None:
+        run_selected_iteration(
+            config=config,
+            log=log,
+            tmp_dir=tmp_dir,
+            backend=backend,
+            iteration_number=resume_plan.iteration_number,
+            issue_file=resume_plan.issue_file,
+            issue_text=resume_plan.issue_text,
+            issue_heading=resume_plan.issue_heading,
+            selected_issue_title=resume_plan.issue_title,
+            manifest=manifest,
+            issue_index=resume_plan.issue_index,
+            start_stage_index=resume_plan.start_stage_index,
+            state_before_resume=resume_plan.resume_state,
+        )
+        completed += 1
+        manifest.record_completed_iterations(completed)
 
     while completed < config.runtime.iterations:
         issue = find_next_issue(config.issue_source)

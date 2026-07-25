@@ -1,24 +1,24 @@
 # Issue 24: Add resumable runs
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 16, Issue 23, Issue 25
 - **Related issues**: Uses interrupt cleanup from Issue 16, run manifests from Issue 23, and failure classification from Issue 25. Interacts with issue locking in Issue 30 and git postcondition validation in Issue 28.
 - **Problem**: Failed or interrupted runs require manual inspection and restart. Because the harness can modify issues, code, branches, commits, logs, and artifacts, a naive restart can duplicate work or review the wrong commit.
 - **What to build**: Add a safe resume mode that continues from the last validated incomplete stage recorded in a run manifest.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add explicit `--resume` CLI flow that reloads saved command inputs from `run-manifest.json`, validates manifest repo/issue/git metadata before backend startup, resumes only last incomplete issue from implementation or review with versioned stage artifacts, and cover safe/unsafe resume paths plus README and full `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` gates.
+- **Results**: Added `--resume MANIFEST_PATH` flow that reloads stored command inputs from `run-manifest.json`, validates repository, issue file/title, and stage-specific branch/commit state before backend startup, resumes only remaining implementation or review stages, versions resumed stage artifacts with attempt suffixes, covers safe and unsafe resume paths with fake-backend tests, and documents resume safety checks in README; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] CLI accepts `--resume MANIFEST_PATH` or an equivalent explicit resume argument.
-  - [ ] Resume validates that the current repository, issue file, issue title, and relevant git state match the manifest before continuing.
-  - [ ] Resume can continue when implementation never started.
-  - [ ] Resume can continue from implementation completed but review not completed.
-  - [ ] Resume can continue from interrupted review when validation confirms the reviewed commit is still appropriate.
-  - [ ] Resume refuses unsafe cases with a clear failure classification and no additional agent run.
-  - [ ] Resumed stages append or clearly version artifacts without overwriting useful prior artifacts.
-  - [ ] Tests cover safe resume and unsafe resume using fake backends and temporary files.
-  - [ ] README documents resume behavior and safety checks.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] CLI accepts `--resume MANIFEST_PATH` or an equivalent explicit resume argument.
+  - [x] Resume validates that the current repository, issue file, issue title, and relevant git state match the manifest before continuing.
+  - [x] Resume can continue when implementation never started.
+  - [x] Resume can continue from implementation completed but review not completed.
+  - [x] Resume can continue from interrupted review when validation confirms the reviewed commit is still appropriate.
+  - [x] Resume refuses unsafe cases with a clear failure classification and no additional agent run.
+  - [x] Resumed stages append or clearly version artifacts without overwriting useful prior artifacts.
+  - [x] Tests cover safe resume and unsafe resume using fake backends and temporary files.
+  - [x] README documents resume behavior and safety checks.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement automatic retries. Do not resume from arbitrary hand-edited manifests. Do not infer resume state from logs alone.

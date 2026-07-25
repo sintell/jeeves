@@ -52,6 +52,7 @@ def make_config(
     model: str = "openai/gpt-5.4",
     debug: bool = False,
     keep_temp: bool = False,
+    resume_manifest: Path | None = None,
 ) -> Config:
     return Config(
         issue_source=IssueSourceConfig(
@@ -63,6 +64,7 @@ def make_config(
             iterations=iterations,
             debug=debug,
             keep_temp=keep_temp,
+            resume_manifest=resume_manifest,
         ),
         opencode=OpenCodeConfig(model=model),
     )
@@ -272,6 +274,27 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
     assert config.model == "test-model"
     assert config.debug is True
     assert config.keep_temp is True
+
+
+def test_parse_args_supports_resume_manifest_form(tmp_path: Path) -> None:
+    issue_file = tmp_path / "docs" / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.parent.mkdir()
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=["--issues-file", "docs/issues.md", "instructions.md", "2"],
+        repository_root=tmp_path,
+    )
+
+    config = parse_args(["--resume", str(manifest.path)])
+
+    assert config.issues_file == issue_file
+    assert config.instruction_file == instruction_file
+    assert config.iterations == 2
+    assert config.runtime.resume_manifest == manifest.path
 
 
 def test_parse_args_rejects_both_issue_source_flags(
@@ -505,6 +528,9 @@ def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
     assert build_stage_artifact_path(tmp_path, 12, "review", "prompt.md") == (
         tmp_path / "iteration-012-review.prompt.md"
     )
+    assert build_stage_artifact_path(
+        tmp_path, 12, "review", "output", attempt_number=2
+    ) == (tmp_path / "iteration-012-review-attempt-02.output")
 
 
 def test_run_iteration_uses_backend_interface_for_implementation_and_review(
@@ -627,12 +653,16 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["issue_title"] == "Isolate OpenCode backend"
     assert issue_entry["iteration_number"] == 1
     assert issue_entry["initial_state"] == "selected"
+    assert issue_entry["selected_branch"] == "issue-14-report-parsing"
+    assert issue_entry["selected_commit"] == "abc123"
+    assert issue_entry["implementation_branch"] == "issue-14-report-parsing"
     assert issue_entry["final_state"] == "review_done"
     assert issue_entry["implementation_commit"] == "abc123"
     assert issue_entry["review_commit"] == "abc123"
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
             "final_report_text": expected_reports[0],
@@ -660,6 +690,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         },
         {
             "stage_name": "review",
+            "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-review.prompt.md",
             "raw_output_path": "iteration-001-review.output",
             "final_report_text": expected_reports[1],
@@ -825,6 +856,7 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
             "final_report_text": None,
@@ -1078,6 +1110,7 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
             "final_report_text": None,
@@ -1161,6 +1194,382 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     ]
 
 
+def test_run_loop_resumes_when_implementation_never_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add resumable runs",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert completed == 1
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-implement.output",
+        "iteration-001-review.output",
+    ]
+
+
+def test_run_loop_resumes_review_after_completed_implementation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add resumable runs",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert completed == 1
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-review.output"
+    ]
+
+
+def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    review_prompt = tmp_path / "iteration-001-review.prompt.md"
+    review_output = tmp_path / "iteration-001-review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("partial", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="interrupted",
+        returncode=None,
+        final_report_text=None,
+        parsed_report=None,
+        usage=None,
+        elapsed_seconds=None,
+    )
+    manifest.record_issue_state(issue_index, "interrupted")
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add resumable runs",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert completed == 1
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-review-attempt-02.output"
+    ]
+    resumed_manifest = read_manifest(tmp_path)
+    assert resumed_manifest["selected_issues"][0]["stages"][1]["raw_output_path"] == (
+        "iteration-001-review.output"
+    )
+    assert resumed_manifest["selected_issues"][0]["stages"][2]["attempt_number"] == 2
+    assert resumed_manifest["selected_issues"][0]["stages"][2]["raw_output_path"] == (
+        "iteration-001-review-attempt-02.output"
+    )
+
+
+def test_main_refuses_unsafe_resume_without_starting_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    backend_events: list[str] = []
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            backend_events.append("enter")
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            backend_events.append("exit")
+
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "zzz999")
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
+    with pytest.raises(SystemExit) as excinfo:
+        jeeves.main(["--resume", str(manifest.path)])
+
+    assert excinfo.value.code == 1
+    assert backend_events == []
+    assert "resume_git_state_mismatch" in capsys.readouterr().err
+
+
 def test_run_iteration_marks_failed_when_implementation_stage_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1219,6 +1628,7 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
             "final_report_text": None,
@@ -1280,7 +1690,7 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(
         "jeeves_core.cli.run_loop",
-        lambda _config, _log, _tmp_dir, _backend, manifest: (
+        lambda _config, _log, _tmp_dir, _backend, manifest, _resume_plan=None: (
             manifest.record_completed_iterations(2),
             2,
         )[1],
@@ -1712,6 +2122,7 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
         tmp_dir: Path,
         _backend: object,
         _manifest: object,
+        _resume_plan: object = None,
     ) -> int:
         (tmp_dir / "iteration-001-implement.output").write_text(
             "partial output\n", encoding="utf-8"

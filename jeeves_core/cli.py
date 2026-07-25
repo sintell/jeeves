@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from jeeves_core.agent.opencode import OpenCodeBackend
@@ -15,7 +17,12 @@ from jeeves_core.config import (
     RuntimeConfig,
 )
 from jeeves_core.errors import die
-from jeeves_core.loop import InterruptedRunError, run_loop
+from jeeves_core.loop import (
+    InterruptedRunError,
+    ResumeValidationError,
+    run_loop,
+    validate_resume_plan,
+)
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
@@ -52,13 +59,105 @@ def in_git_repository(cwd: Path) -> bool:
     return result.returncode == 0
 
 
+def git_repository_root(cwd: Path) -> Path:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        check=True,
+        text=True,
+        cwd=cwd,
+    )
+    return Path(result.stdout.strip()).resolve()
+
+
+def _resolve_path_arg(value: str, *, base_dir: Path | None) -> Path:
+    path = Path(value)
+    if path.is_absolute() or base_dir is None:
+        return path
+    return (base_dir / path).resolve()
+
+
+def _parse_config_args(
+    args: argparse.Namespace, *, base_dir: Path | None = None
+) -> Config:
+    issues_file = args.issues_file
+    issues_dir = args.issues_dir
+
+    if issues_file is not None and base_dir is not None:
+        issues_file = _resolve_path_arg(str(issues_file), base_dir=base_dir)
+    if issues_dir is not None and base_dir is not None:
+        issues_dir = _resolve_path_arg(str(issues_dir), base_dir=base_dir)
+
+    if issues_file is not None and issues_dir is not None:
+        raise argparse.ArgumentError(
+            None, "use exactly one of --issues-file or --issues-dir"
+        )
+
+    if issues_file is not None or issues_dir is not None:
+        if len(args.paths) != 2:
+            raise argparse.ArgumentError(
+                None,
+                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or "
+                "--issues-dir",
+            )
+        instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+        iterations_arg = args.paths[1]
+    else:
+        if len(args.paths) != 3:
+            raise argparse.ArgumentError(
+                None, "expected ISSUES_FILE INSTRUCTION_FILE ITERATIONS"
+            )
+        issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+        instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
+        iterations_arg = args.paths[2]
+
+    try:
+        iterations = positive_int(iterations_arg)
+    except argparse.ArgumentTypeError as error:
+        raise argparse.ArgumentError(None, f"argument ITERATIONS: {error}") from error
+
+    return Config(
+        issue_source=IssueSourceConfig(
+            issues_file=issues_file,
+            issues_dir=issues_dir,
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=iterations,
+            debug=args.debug,
+            keep_temp=args.keep_temp,
+            resume_manifest=args.resume,
+        ),
+        opencode=OpenCodeConfig(model=args.model),
+    )
+
+
+def load_resume_manifest(path: Path) -> RunManifest:
+    try:
+        manifest = RunManifest.load(path)
+    except FileNotFoundError:
+        die(f"resume_manifest_not_found: manifest not found: {format_path(path)}")
+    except json.JSONDecodeError as error:
+        die(
+            "resume_manifest_invalid: "
+            f"manifest is not valid JSON: {format_path(path)} ({error.msg})"
+        )
+    except OSError as error:
+        die(
+            "resume_manifest_unreadable: "
+            f"cannot read manifest {format_path(path)} ({error.strerror or error})"
+        )
+    return manifest
+
+
 def parse_args(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
             "INSTRUCTION_FILE ITERATIONS\n"
-            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE ITERATIONS"
+            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE ITERATIONS\n"
+            "       %(prog)s --resume MANIFEST_PATH"
         ),
         description="Run opencode against incomplete issues from issue markdown files.",
     )
@@ -75,47 +174,41 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     parser.add_argument("--model", default="openai/gpt-5.4")
+    parser.add_argument(
+        "--resume", type=Path, help="resume an interrupted run manifest"
+    )
     args = parser.parse_args(argv)
 
-    issues_file = args.issues_file
-    issues_dir = args.issues_dir
-
-    if issues_file is not None and issues_dir is not None:
-        parser.error("use exactly one of --issues-file or --issues-dir")
-
-    if issues_file is not None or issues_dir is not None:
-        if len(args.paths) != 2:
+    if args.resume is not None:
+        if args.issues_file is not None or args.issues_dir is not None or args.paths:
             parser.error(
-                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or "
-                "--issues-dir"
+                "--resume cannot be combined with issue source, instruction, "
+                "or iteration arguments"
             )
-        instruction_file = Path(args.paths[0])
-        iterations_arg = args.paths[1]
-    else:
-        if len(args.paths) != 3:
-            parser.error("expected ISSUES_FILE INSTRUCTION_FILE ITERATIONS")
-        issues_file = Path(args.paths[0])
-        instruction_file = Path(args.paths[1])
-        iterations_arg = args.paths[2]
+        manifest = load_resume_manifest(args.resume)
+        resume_args = parser.parse_args(manifest.command_line_inputs)
+        if resume_args.resume is not None:
+            parser.error("stored resume command cannot include --resume")
+        try:
+            resumed = _parse_config_args(resume_args, base_dir=manifest.cwd)
+        except argparse.ArgumentError as error:
+            parser.error(str(error))
+        return Config(
+            issue_source=resumed.issue_source,
+            runtime=RuntimeConfig(
+                instruction_file=resumed.runtime.instruction_file,
+                iterations=resumed.runtime.iterations,
+                debug=resumed.runtime.debug,
+                keep_temp=resumed.runtime.keep_temp,
+                resume_manifest=args.resume,
+            ),
+            opencode=resumed.opencode,
+        )
 
     try:
-        iterations = positive_int(iterations_arg)
-    except argparse.ArgumentTypeError as error:
-        parser.error(f"argument ITERATIONS: {error}")
-
-    return Config(
-        issue_source=IssueSourceConfig(
-            issues_file=issues_file,
-            issues_dir=issues_dir,
-        ),
-        runtime=RuntimeConfig(
-            instruction_file=instruction_file,
-            iterations=iterations,
-            debug=args.debug,
-            keep_temp=args.keep_temp,
-        ),
-        opencode=OpenCodeConfig(model=args.model),
-    )
+        return _parse_config_args(args)
+    except argparse.ArgumentError as error:
+        parser.error(str(error))
 
 
 def validate_config(config: Config) -> None:
@@ -166,24 +259,47 @@ def main(argv: list[str] | None = None) -> int:
     config = parse_args(argv)
     validate_config(config)
     command_line_inputs = list(sys.argv[1:] if argv is None else argv)
-
     log_file = Path.cwd() / "jeeves.log"
+    repository_root = git_repository_root(Path.cwd())
+    resume_manifest = (
+        load_resume_manifest(config.runtime.resume_manifest)
+        if config.runtime.resume_manifest is not None
+        else None
+    )
 
     try:
-        with make_temp_dir(config.runtime.keep_temp) as tmp_dir, LogWriter(
-            log_file
-        ) as log:
-            manifest = RunManifest(
+        temp_dir_context = (
+            nullcontext(resume_manifest.artifact_dir)
+            if resume_manifest is not None
+            else make_temp_dir(config.runtime.keep_temp)
+        )
+        with temp_dir_context as tmp_dir, LogWriter(log_file) as log:
+            manifest = resume_manifest or RunManifest(
                 tmp_dir,
                 cwd=Path.cwd(),
                 command_line_inputs=command_line_inputs,
+                repository_root=repository_root,
             )
+            resume_plan = None
+            if resume_manifest is not None:
+                try:
+                    resume_plan = validate_resume_plan(config, manifest)
+                except ResumeValidationError as error:
+                    die(error.message())
+                manifest.mark_running()
             completed = 0
             try:
                 with OpenCodeBackend(
                     config.runtime, config.opencode, log, tmp_dir
                 ) as backend:
-                    completed = run_loop(config, log, tmp_dir, backend, manifest)
+                    completed = run_loop(
+                        config,
+                        log,
+                        tmp_dir,
+                        backend,
+                        manifest,
+                        resume_plan,
+                    )
             except InterruptedRunError as error:
                 manifest.mark_finished(
                     status="interrupted", completed_iterations=completed

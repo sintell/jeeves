@@ -37,6 +37,7 @@ class RuntimeConfig:
     iterations: int
     debug: bool
     keep_temp: bool
+    resume_manifest: Path | None = None
 
 
 @dataclass(frozen=True)

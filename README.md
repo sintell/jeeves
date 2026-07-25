@@ -153,6 +153,19 @@ run metadata plus per-issue and per-stage prompt snapshots, raw outputs, final
 reports, token usage, elapsed times, return codes, and commit hashes when
 reports provide them.
 
+Resume preserved runs with:
+
+```sh
+poetry run python jeeves.py --resume /path/to/run-manifest.json
+```
+
+Resume reuses stored command inputs from manifest, validates current repository,
+ selected issue file, selected issue title, and expected git branch and commit
+ before any agent run, then continues only remaining stages for last incomplete
+ issue. Resumed stage artifacts append attempt suffixes like
+ `iteration-001-review-attempt-02.output` so earlier prompt snapshots and raw
+ outputs stay available for inspection.
+
 ## Development
 
 Install the development toolchain with Poetry:
