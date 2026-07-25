@@ -7,16 +7,47 @@ from jeeves_core.reports import UsageTotals, extract_report_block
 from jeeves_core.runlog import LogWriter
 
 
-def is_thinking_text_part(part: dict[str, object]) -> bool:
-    metadata = part.get("metadata")
-    if isinstance(metadata, dict):
-        openai_metadata = metadata.get("openai")
-        if isinstance(openai_metadata, dict):
-            phase = str(openai_metadata.get("phase") or "").lower()
-            if phase in {"thinking", "reasoning"}:
-                return True
+def event_part_type(event: OpenCodeEvent) -> str:
+    return str(event.part.get("type") or "")
 
-    return str(part.get("type") or "").lower() == "thinking"
+
+def event_text(event: OpenCodeEvent) -> str:
+    text = event.part.get("text")
+    return text if isinstance(text, str) else ""
+
+
+def event_tool(event: OpenCodeEvent) -> str:
+    return str(event.part.get("tool") or "")
+
+
+def event_title(event: OpenCodeEvent) -> str:
+    return str(event.part.get("title") or "")
+
+
+def event_openai_phase(event: OpenCodeEvent) -> str:
+    metadata = event.part.get("metadata")
+    if not isinstance(metadata, dict):
+        return ""
+
+    openai_metadata = metadata.get("openai")
+    if not isinstance(openai_metadata, dict):
+        return ""
+
+    return str(openai_metadata.get("phase") or "")
+
+
+def is_text_event(event: OpenCodeEvent) -> bool:
+    return event.event_type == "text"
+
+
+def is_thinking_event(event: OpenCodeEvent) -> bool:
+    return event_openai_phase(event).lower() in {"thinking", "reasoning"} or (
+        event_part_type(event).lower() == "thinking"
+    )
+
+
+def is_thinking_text_part(part: dict[str, object]) -> bool:
+    return is_thinking_event(OpenCodeEvent(event_type="text", part=part, json_line=""))
 
 
 @dataclass(frozen=True)
@@ -39,37 +70,35 @@ def parse_opencode_event(raw_line: str) -> OpenCodeEvent | None:
 
 
 def event_report(event: OpenCodeEvent, report_prefixes: tuple[str, ...]) -> str | None:
-    if event.event_type != "text":
+    if not is_text_event(event):
         return None
 
-    text = event.part.get("text") or ""
-    if isinstance(text, str):
-        return extract_report_block(text, report_prefixes)
-    return None
+    text = event_text(event)
+    return extract_report_block(text, report_prefixes) if text else None
 
 
 def event_live_message(event: OpenCodeEvent) -> str | None:
-    if event.event_type != "text":
+    if not is_text_event(event):
         return None
 
-    text = event.part.get("text") or ""
-    if not text or is_thinking_text_part(event.part):
+    text = event_text(event)
+    if not text or is_thinking_event(event):
         return None
-    return str(text)
+    return text
 
 
 def log_opencode_event(
     log: LogWriter, event: OpenCodeEvent, usage: UsageTotals
 ) -> None:
     part = event.part
-    if event.event_type == "text":
-        text = part.get("text") or ""
+    if is_text_event(event):
+        text = event_text(event)
         if not text:
             return
-        log.block("text", str(text))
+        log.block("text", text)
     elif event.event_type == "tool_use":
-        tool = part.get("tool") or "unknown"
-        title = part.get("title") or ""
+        tool = event_tool(event) or "unknown"
+        title = event_title(event)
         status = ""
         state = part.get("state")
         if isinstance(state, dict):
@@ -115,18 +144,11 @@ def describe_opencode_output_line(raw_line: str) -> str:
         json_line = raw_line.rstrip("\n")
         return f"raw len={len(json_line)}"
 
-    part = event.part
-    part_type = str(part.get("type") or "")
-    text = str(part.get("text") or "")
-    title = str(part.get("title") or "")
-    tool = str(part.get("tool") or "")
-    phase = ""
-
-    metadata = part.get("metadata")
-    if isinstance(metadata, dict):
-        openai_metadata = metadata.get("openai")
-        if isinstance(openai_metadata, dict):
-            phase = str(openai_metadata.get("phase") or "")
+    part_type = event_part_type(event)
+    text = event_text(event)
+    title = event_title(event)
+    tool = event_tool(event)
+    phase = event_openai_phase(event)
 
     parts = [f"event={event.event_type}"]
     if part_type:

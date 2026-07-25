@@ -4,7 +4,14 @@ from jeeves_core.agent.events import (
     OpenCodeEvent,
     describe_opencode_output_line,
     event_live_message,
+    event_openai_phase,
+    event_part_type,
     event_report,
+    event_text,
+    event_title,
+    event_tool,
+    is_text_event,
+    is_thinking_text_part,
     parse_opencode_event,
 )
 from jeeves_core.reports import UsageTotals
@@ -43,6 +50,51 @@ def test_event_report_uses_configurable_prefixes() -> None:
         "RESULT: final answer\nBranch: test"
     )
     assert event_report(event, ("Summary:",)) is None
+
+
+def test_event_accessors_normalize_missing_fields() -> None:
+    event = OpenCodeEvent(event_type="tool_use", part={}, json_line="{}")
+
+    assert event_part_type(event) == ""
+    assert event_text(event) == ""
+    assert event_tool(event) == ""
+    assert event_title(event) == ""
+    assert event_openai_phase(event) == ""
+    assert is_text_event(event) is False
+
+
+def test_event_accessors_ignore_non_dict_metadata() -> None:
+    event = OpenCodeEvent(
+        event_type="text",
+        part={"type": "text", "text": "live", "metadata": "bad"},
+        json_line="{}",
+    )
+
+    assert event_text(event) == "live"
+    assert event_openai_phase(event) == ""
+    assert is_text_event(event) is True
+
+
+def test_event_accessors_read_tool_title_and_openai_phase() -> None:
+    event = OpenCodeEvent(
+        event_type="tool_use",
+        part={
+            "type": "tool_use",
+            "tool": "bash",
+            "title": "Run tests",
+            "metadata": {"openai": {"phase": "reasoning"}},
+        },
+        json_line="{}",
+    )
+
+    assert event_part_type(event) == "tool_use"
+    assert event_tool(event) == "bash"
+    assert event_title(event) == "Run tests"
+    assert event_openai_phase(event) == "reasoning"
+
+
+def test_is_thinking_text_part_handles_missing_openai_metadata() -> None:
+    assert is_thinking_text_part({"type": "text", "metadata": {}}) is False
 
 
 @pytest.mark.parametrize(
@@ -126,6 +178,18 @@ def test_describe_opencode_output_line_summarizes_event_fields() -> None:
     )
 
     assert summary == "event=tool_use part=tool_use tool=bash title='Run tests'"
+
+
+def test_describe_opencode_output_line_includes_reasoning_phase() -> None:
+    summary = describe_opencode_output_line(
+        '{"type":"text","part":{"type":"text","text":"hide reasoning",'
+        '"metadata":{"openai":{"phase":"reasoning"}}}}\n'
+    )
+
+    assert summary == (
+        "event=text part=text phase=reasoning text_len=14 "
+        "text_preview='hide reasoning'"
+    )
 
 
 def test_describe_opencode_output_line_summarizes_raw_lines() -> None:

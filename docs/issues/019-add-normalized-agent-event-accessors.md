@@ -1,22 +1,22 @@
 # Issue 19: Add normalized agent event accessors
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 9
 - **Related issues**: Builds on event extraction from Issue 9 and prepares normalized timelines in Issue 33. Keeps backend isolation in Issue 11 simpler by making event-field access consistent.
 - **Problem**: Event handling repeatedly reaches into raw event dictionaries for `part.type`, `part.text`, tool metadata, and OpenAI phase metadata. The repeated access pattern is noisy and increases the risk that future event handling code interprets missing or malformed fields differently.
 - **What to build**: Add small event accessor helpers and use them throughout event reporting, live-message filtering, logging, and debug descriptions.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add small accessor helpers in `jeeves_core.agent.events`, refactor report/live/debug/logging paths to use them and centralize thinking detection, extend event tests for missing or malformed fields and reasoning metadata, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added normalized event accessor helpers in `jeeves_core.agent.events`, refactored report/live/debug/logging paths and thinking detection to use them while preserving logging output, expanded event characterization tests for missing and malformed fields plus reasoning/tool cases, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Helpers exist for `event_text(event)`, `event_part_type(event)`, `event_tool(event)`, `event_title(event)`, `event_openai_phase(event)`, and `is_text_event(event)` or equivalent names.
-  - [ ] Thinking/reasoning detection uses normalized accessors instead of manually traversing metadata in multiple places.
-  - [ ] Report extraction uses normalized event text access.
-  - [ ] Live-message extraction uses normalized event text and phase access.
-  - [ ] Debug descriptions use normalized accessors and remain at least as informative as before.
-  - [ ] Event logging behavior remains unchanged except for import paths and internal helper usage.
-  - [ ] Tests cover missing `part`, non-dict metadata, missing OpenAI metadata, text events, tool events, and thinking/reasoning events.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Helpers exist for `event_text(event)`, `event_part_type(event)`, `event_tool(event)`, `event_title(event)`, `event_openai_phase(event)`, and `is_text_event(event)` or equivalent names.
+  - [x] Thinking/reasoning detection uses normalized accessors instead of manually traversing metadata in multiple places.
+  - [x] Report extraction uses normalized event text access.
+  - [x] Live-message extraction uses normalized event text and phase access.
+  - [x] Debug descriptions use normalized accessors and remain at least as informative as before.
+  - [x] Event logging behavior remains unchanged except for import paths and internal helper usage.
+  - [x] Tests cover missing `part`, non-dict metadata, missing OpenAI metadata, text events, tool events, and thinking/reasoning events.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change the raw OpenCode JSON event schema. Do not implement provider-neutral event normalization beyond helpers needed by current code.
