@@ -77,7 +77,11 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     assert [event["event_type"] for event in timeline] == [
         "issue_selected",
         "stage_start",
+        "artifact",
+        "artifact",
         "validation",
+        "artifact",
+        "artifact",
         "validation",
         "stage_finish",
         "failure",
@@ -101,6 +105,14 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "raw_output_path": "iteration-003-implement.output",
     }
     assert timeline[2]["payload"] == {
+        "artifact_type": "prompt_snapshot",
+        "path": "iteration-003-implement.prompt.md",
+    }
+    assert timeline[3]["payload"] == {
+        "artifact_type": "raw_output",
+        "path": "iteration-003-implement.output",
+    }
+    assert timeline[4]["payload"] == {
         "validator": "quality_gate",
         "command": "poetry run pytest",
         "stdout_path": "iteration-003-quality-gate-01.stdout",
@@ -109,7 +121,15 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "elapsed_time_seconds": 1.25,
         "status": "completed",
     }
-    assert timeline[3]["payload"] == {
+    assert timeline[5]["payload"] == {
+        "artifact_type": "quality_gate_stdout",
+        "path": "iteration-003-quality-gate-01.stdout",
+    }
+    assert timeline[6]["payload"] == {
+        "artifact_type": "quality_gate_stderr",
+        "path": "iteration-003-quality-gate-01.stderr",
+    }
+    assert timeline[7]["payload"] == {
         "validator": "postcondition",
         "status": "passed",
         "category": "note",
@@ -119,7 +139,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "[REDACTED]"
         ),
     }
-    assert timeline[4]["payload"] == {
+    assert timeline[8]["payload"] == {
         "status": "completed",
         "returncode": 0,
         "elapsed_time_seconds": 2.5,
@@ -134,10 +154,65 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "cache_read_tokens": 0,
         },
     }
-    assert timeline[5]["payload"] == {
+    assert timeline[9]["payload"] == {
         "scope": "issue",
         "failure_category": "validation_failed",
         "failure_message": "Authorization: Bearer [REDACTED]",
+    }
+
+
+def test_record_stage_finish_emits_stage_failure_event_for_failed_stage(
+    tmp_path: Path,
+) -> None:
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[],
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=tmp_path / "docs" / "issues" / "033.md",
+        issue_title="Add event timeline output",
+        iteration_number=3,
+        initial_state="selected",
+        selected_branch="issue-33-event-timeline",
+        selected_commit="0123456789abcdef0123456789abcdef01234567",
+    )
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=tmp_path / "iteration-003-review.prompt.md",
+        raw_output=tmp_path / "iteration-003-review.output",
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="failed",
+        returncode=1,
+        final_report_text=None,
+        parsed_report=None,
+        usage=None,
+        elapsed_seconds=4.0,
+        failure_category="review_failed",
+        failure_message="review checklist failed",
+    )
+
+    timeline = read_timeline(tmp_path / "event-timeline.jsonl")
+
+    assert timeline[-2]["event_type"] == "stage_finish"
+    assert timeline[-1] == {
+        "timestamp": timeline[-1]["timestamp"],
+        "run_id": timeline[-1]["run_id"],
+        "iteration_number": 3,
+        "issue_title": "Add event timeline output",
+        "stage_name": "review",
+        "event_type": "failure",
+        "payload": {
+            "scope": "stage",
+            "failure_category": "review_failed",
+            "failure_message": "review checklist failed",
+            "status": "failed",
+            "returncode": 1,
+        },
     }
 
 

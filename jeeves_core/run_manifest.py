@@ -321,6 +321,24 @@ class RunManifest:
             stage_name=stage_name,
         )
 
+    def _emit_artifact_event(
+        self,
+        *,
+        issue_index: int,
+        stage_name: str,
+        artifact_type: str,
+        path: Path,
+    ) -> None:
+        self.emit_timeline_event(
+            event_type="artifact",
+            payload={
+                "artifact_type": artifact_type,
+                "path": self._relative_path(path),
+            },
+            issue_index=issue_index,
+            stage_name=stage_name,
+        )
+
     def record_budget_config(self, *, budgets: dict[str, int | float | None]) -> None:
         self._data["budget_config"] = budgets
         self._write()
@@ -458,6 +476,18 @@ class RunManifest:
             issue_index=issue_index,
             stage_name="implementation",
         )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name="implementation",
+            artifact_type="quality_gate_stdout",
+            path=stdout_path,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name="implementation",
+            artifact_type="quality_gate_stderr",
+            path=stderr_path,
+        )
         self._write()
 
     def record_stage_start(
@@ -495,6 +525,18 @@ class RunManifest:
             },
             issue_index=issue_index,
             stage_name=stage_name,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type="prompt_snapshot",
+            path=prompt_snapshot,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type="raw_output",
+            path=raw_output,
         )
         self._write()
 
@@ -549,6 +591,19 @@ class RunManifest:
             issue_index=issue_index,
             stage_name=stage_name,
         )
+        if status == "failed":
+            self.emit_timeline_event(
+                event_type="failure",
+                payload={
+                    "scope": "stage",
+                    "failure_category": failure_category,
+                    "failure_message": failure_message,
+                    "status": status,
+                    "returncode": returncode,
+                },
+                issue_index=issue_index,
+                stage_name=stage_name,
+            )
 
         self._write()
 
