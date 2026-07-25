@@ -6,17 +6,17 @@
 - **Related issues**: Builds on stream extraction in Issue 10 and should land before or alongside OpenCode backend isolation in Issue 11. Supports graceful interrupt cleanup in Issue 16 and failure classification in Issue 25.
 - **Problem**: `OpenCodeRunner.run` currently owns subprocess spawning, PTY file descriptor management, stream consumption, event processing, report capture, usage accounting, process waiting, elapsed-time measurement, and cleanup. It also uses a mutable closure dictionary to capture the final report.
 - **What to build**: Split runner process lifecycle responsibilities and replace closure mutation with an explicit collector object.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Extract runner command builder and PTY-backed process session, route stream lines through explicit collector object that owns report/live-message/usage side effects, cover collector and cleanup failure paths with focused tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted OpenCode command construction into `build_opencode_command`, moved PTY/process lifecycle into `PtyProcessSession`, replaced closure-based report capture with `RunCollector`, and added focused runner tests for collector state and cleanup-on-failure behavior. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Subprocess command construction is isolated from process execution.
-  - [ ] PTY file descriptor opening, closing, and cleanup are isolated enough to test or reason about independently.
-  - [ ] Stream consumption receives a clear line handler rather than reaching into runner internals.
-  - [ ] A `RunCollector`, `EventCollector`, or equivalent object captures final report, live messages, token usage, and event/log side effects.
-  - [ ] `stream_report = {"report": None}` or equivalent closure mutation is removed.
-  - [ ] Process cleanup behavior remains compatible with current successful and failed runs.
-  - [ ] Tests cover collector behavior and runner failure paths without requiring live OpenCode where possible.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Subprocess command construction is isolated from process execution.
+  - [x] PTY file descriptor opening, closing, and cleanup are isolated enough to test or reason about independently.
+  - [x] Stream consumption receives a clear line handler rather than reaching into runner internals.
+  - [x] A `RunCollector`, `EventCollector`, or equivalent object captures final report, live messages, token usage, and event/log side effects.
+  - [x] `stream_report = {"report": None}` or equivalent closure mutation is removed.
+  - [x] Process cleanup behavior remains compatible with current successful and failed runs.
+  - [x] Tests cover collector behavior and runner failure paths without requiring live OpenCode where possible.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add retries or timeouts. Do not change OpenCode CLI arguments. Do not implement resumability in this issue.

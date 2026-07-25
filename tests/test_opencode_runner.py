@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from jeeves_core.agent.opencode import (
+    OpenCodeRunner,
+    PtyProcessSession,
+    RunCollector,
+    build_opencode_command,
+)
+from jeeves_core.agent.types import AgentRequest
+from jeeves_core.config import OpenCodeConfig, RuntimeConfig
+from jeeves_core.runlog import LogWriter
+
+
+class FakeLiveRenderer:
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def update(self, message: str) -> None:
+        self.messages.append(message)
+
+
+class FakeProcess:
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+        self.events: list[str] = []
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.events.append("terminate")
+        self.returncode = 130
+
+    def kill(self) -> None:
+        self.events.append("kill")
+        self.returncode = -9
+
+
+def test_build_opencode_command_isolated_from_runner_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.Path.cwd",
+        lambda: Path("/worktree"),
+    )
+
+    assert build_opencode_command("http://127.0.0.1:4321", "test-model", "prompt") == [
+        "opencode",
+        "run",
+        "--attach",
+        "http://127.0.0.1:4321",
+        "--dir",
+        "/worktree",
+        "--model",
+        "test-model",
+        "--format",
+        "json",
+        "prompt",
+    ]
+
+
+def test_run_collector_tracks_report_live_messages_usage_and_logs(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "jeeves.log"
+    renderer = FakeLiveRenderer()
+    report_text = "\n".join(
+        [
+            "Implemented issue: Clean up runner process lifecycle",
+            "Branch: test",
+            "Commit: abc123",
+            "Quality gates: pytest",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+    text_event = json.dumps(
+        {"type": "text", "part": {"type": "text", "text": report_text}}
+    )
+    step_finish_event = json.dumps(
+        {
+            "type": "step_finish",
+            "part": {
+                "reason": "done",
+                "tokens": {
+                    "input": 11,
+                    "output": 7,
+                    "reasoning": 5,
+                    "total": 23,
+                    "cache": {"write": 3, "read": 2},
+                },
+            },
+        }
+    )
+
+    with LogWriter(log_path) as log:
+        collector = RunCollector(
+            log=log,
+            live_renderer=renderer,  # type: ignore[arg-type]
+            debug=False,
+            report_prefixes=("Implemented issue",),
+        )
+        collector.handle_line(f"{text_event}\n")
+        collector.handle_line(f"{step_finish_event}\n")
+
+    assert collector.report == (
+        "Implemented issue: Clean up runner process lifecycle\n"
+        "Branch: test\n"
+        "Commit: abc123\n"
+        "Quality gates: pytest\n"
+        "Assumptions: none\n"
+        "Follow-up: none"
+    )
+    assert collector.live_messages == [report_text]
+    assert renderer.messages == collector.live_messages
+    assert collector.usage.input_tokens == 11
+    assert collector.usage.output_tokens == 7
+    assert collector.usage.reasoning_tokens == 5
+    assert collector.usage.total_tokens == 23
+    assert collector.usage.cache_write_tokens == 3
+    assert collector.usage.cache_read_tokens == 2
+    assert log_path.read_text(encoding="utf-8") == (
+        "[text]\n"
+        "Implemented issue: Clean up runner process lifecycle\n"
+        "Branch: test\n"
+        "Commit: abc123\n"
+        "Quality gates: pytest\n"
+        "Assumptions: none\n"
+        "Follow-up: none\n"
+        "[step_finish] reason: done\n"
+    )
+
+
+def test_pty_process_session_closes_descriptors_and_stops_active_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    master_fd, slave_fd = os.pipe()
+    original_close = os.close
+    closed_fds: list[int] = []
+    fake_process = FakeProcess()
+
+    def close_and_record(fd: int) -> None:
+        closed_fds.append(fd)
+        original_close(fd)
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.pty.openpty",
+        lambda: (master_fd, slave_fd),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.subprocess.Popen",
+        lambda *args, **kwargs: fake_process,
+    )
+    monkeypatch.setattr("jeeves_core.agent.opencode.os.close", close_and_record)
+
+    session = PtyProcessSession.start(["opencode", "run"])
+    session.close()
+
+    assert session.master_fd == -1
+    assert session.slave_fd == -1
+    assert closed_fds == [slave_fd, master_fd]
+    assert fake_process.events == ["terminate"]
+
+
+def test_runner_closes_session_on_stream_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close_events: list[str] = []
+
+    class FakeSession:
+        def stream_output(self, _on_line: object, _output_file: Path) -> None:
+            raise RuntimeError("boom")
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            close_events.append("stop")
+
+        def close(self) -> None:
+            close_events.append("close")
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        lambda _command: FakeSession(),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                instruction_file=tmp_path / "instructions.md",
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(RuntimeError, match="boom"):
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                )
+            )
+
+    assert close_events == ["close"]

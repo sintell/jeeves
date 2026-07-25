@@ -8,7 +8,8 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from jeeves_core.agent.events import (
@@ -27,26 +28,104 @@ OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 
 
-def handle_stream_line(
-    raw_line: str,
-    log: LogWriter,
-    usage: UsageTotals,
-    live_renderer: LiveMessageRenderer,
-    debug: bool,
-    report_prefixes: tuple[str, ...],
-) -> str | None:
-    if debug:
-        print(f"debug: {describe_opencode_output_line(raw_line)}")
+def build_opencode_command(server_url: str, model: str, prompt: str) -> list[str]:
+    return [
+        "opencode",
+        "run",
+        "--attach",
+        server_url,
+        "--dir",
+        str(Path.cwd()),
+        "--model",
+        model,
+        "--format",
+        "json",
+        prompt,
+    ]
 
-    report, live_message = process_opencode_output_line(
-        raw_line,
-        log,
-        usage,
-        report_prefixes,
-    )
-    if live_message is not None:
-        live_renderer.update(live_message)
-    return report
+
+@dataclass
+class RunCollector:
+    log: LogWriter
+    live_renderer: LiveMessageRenderer
+    debug: bool
+    report_prefixes: tuple[str, ...]
+    usage: UsageTotals = field(default_factory=UsageTotals)
+    report: str | None = None
+    live_messages: list[str] = field(default_factory=list)
+
+    def handle_line(self, raw_line: str) -> None:
+        if self.debug:
+            print(f"debug: {describe_opencode_output_line(raw_line)}")
+
+        report, live_message = process_opencode_output_line(
+            raw_line,
+            self.log,
+            self.usage,
+            self.report_prefixes,
+        )
+        if report is not None:
+            self.report = report
+        if live_message is not None:
+            self.live_messages.append(live_message)
+            self.live_renderer.update(live_message)
+
+    def result(self, returncode: int, elapsed_seconds: float) -> "OpenCodeResult":
+        return OpenCodeResult(
+            returncode=returncode,
+            report=self.report,
+            usage=self.usage,
+            elapsed_seconds=elapsed_seconds,
+        )
+
+
+@dataclass
+class PtyProcessSession:
+    process: subprocess.Popen[bytes]
+    master_fd: int
+    slave_fd: int = -1
+
+    @classmethod
+    def start(cls, command: list[str]) -> "PtyProcessSession":
+        master_fd, slave_fd = pty.openpty()
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                text=False,
+            )
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.close(slave_fd)
+            with contextlib.suppress(OSError):
+                os.close(master_fd)
+            raise
+
+        os.close(slave_fd)
+        return cls(process=process, master_fd=master_fd)
+
+    def stream_output(self, on_line: Callable[[str], None], output_file: Path) -> None:
+        stream_process_output(self.master_fd, on_line, output_file)
+
+    def wait(self) -> int:
+        return self.process.wait()
+
+    def stop(self) -> None:
+        OpenCodeRunner._stop_process(self.process)
+
+    def close(self) -> None:
+        if self.slave_fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(self.slave_fd)
+            self.slave_fd = -1
+        if self.master_fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(self.master_fd)
+            self.master_fd = -1
+        if self.process.poll() is None:
+            self.stop()
 
 
 @dataclass(frozen=True)
@@ -152,80 +231,41 @@ class OpenCodeRunner:
             process.wait()
 
     def run(self, request: AgentRequest) -> OpenCodeResult:
-        usage = UsageTotals()
-        stream_report: dict[str, str | None] = {"report": None}
         started_at = time.monotonic()
-        process: subprocess.Popen[bytes] | None = None
-        master_fd = -1
-        slave_fd = -1
         returncode = 1
 
         with LiveMessageRenderer() as live_renderer:
+            collector = RunCollector(
+                log=self._log,
+                live_renderer=live_renderer,
+                debug=self._runtime_config.debug,
+                report_prefixes=request.report_prefixes,
+            )
             if self._runtime_config.debug:
                 self._print_debug_header(live_renderer)
 
+            session: PtyProcessSession | None = None
             try:
-                master_fd, slave_fd = pty.openpty()
-                process = subprocess.Popen(
-                    self._command(request.prompt),
-                    stdin=subprocess.DEVNULL,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    text=False,
-                )
-                os.close(slave_fd)
-                slave_fd = -1
-
-                def on_line(raw_line: str) -> None:
-                    line_report = handle_stream_line(
-                        raw_line,
-                        self._log,
-                        usage,
-                        live_renderer,
-                        self._runtime_config.debug,
-                        request.report_prefixes,
-                    )
-                    if line_report is not None:
-                        stream_report["report"] = line_report
-
-                stream_process_output(master_fd, on_line, self._output_file)
-                returncode = process.wait()
+                session = PtyProcessSession.start(self._command(request.prompt))
+                session.stream_output(collector.handle_line, self._output_file)
+                returncode = session.wait()
             except KeyboardInterrupt:
-                if process is not None:
-                    self._stop_process(process)
+                if session is not None:
+                    session.stop()
                 raise
             finally:
-                if slave_fd >= 0:
-                    with contextlib.suppress(OSError):
-                        os.close(slave_fd)
-                if master_fd >= 0:
-                    with contextlib.suppress(OSError):
-                        os.close(master_fd)
-                if process is not None and process.poll() is None:
-                    self._stop_process(process)
+                if session is not None:
+                    session.close()
 
         elapsed_seconds = time.monotonic() - started_at
-        return OpenCodeResult(
-            returncode=returncode,
-            report=stream_report["report"],
-            usage=usage,
-            elapsed_seconds=elapsed_seconds,
-        )
+        return collector.result(returncode, elapsed_seconds)
 
     def _command(self, prompt: str) -> list[str]:
-        return [
-            "opencode",
-            "run",
-            "--attach",
+        return build_opencode_command(
             self._server_url,
-            "--dir",
-            str(Path.cwd()),
-            "--model",
             self._opencode_config.model,
-            "--format",
-            "json",
             prompt,
-        ]
+        )
 
     def _print_debug_header(self, live_renderer: LiveMessageRenderer) -> None:
         print(f"debug: cwd={Path.cwd()}")
