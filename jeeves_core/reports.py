@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+
+FIELD_LINE_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z -]+): (?P<value>.*)$")
 
 
 def int_value(value: object) -> int:
@@ -47,6 +50,117 @@ class UsageTotals:
             cache_write=self.cache_write_tokens,
             cache_read=self.cache_read_tokens,
         )
+
+
+@dataclass(frozen=True)
+class ImplementationReport:
+    issue_title: str
+    branch: str
+    commit: str
+    quality_gates: str
+    assumptions: str
+    follow_up: str
+
+
+@dataclass(frozen=True)
+class ReviewReport:
+    issue_title: str
+    reviewed_commit: str
+    findings: str
+    review_notes: str
+
+
+class ReportParseError(ValueError):
+    def __init__(self, stage: str, field: str) -> None:
+        self.stage = stage
+        self.field = field
+        super().__init__(f"{stage} final report missing required field: {field}")
+
+
+def extract_report_block(text: str, report_prefixes: tuple[str, ...]) -> str | None:
+    lines = text.splitlines()
+    start_index: int | None = None
+
+    for index, line in enumerate(lines):
+        if line.startswith(report_prefixes):
+            start_index = index
+            break
+
+    if start_index is None:
+        return None
+
+    report_lines = [lines[start_index]]
+    for line in lines[start_index + 1 :]:
+        if not line.strip():
+            break
+        if FIELD_LINE_RE.match(line) is None:
+            break
+        report_lines.append(line)
+
+    return "\n".join(report_lines)
+
+
+def _parse_required_fields(
+    report: str,
+    stage: str,
+    required_fields: tuple[str, ...],
+) -> dict[str, str]:
+    values: dict[str, str] = {}
+
+    for line in report.splitlines():
+        match = FIELD_LINE_RE.match(line)
+        if match is None:
+            continue
+        values[match.group("label")] = match.group("value")
+
+    for field in required_fields:
+        value = values.get(field)
+        if value is None or not value.strip():
+            raise ReportParseError(stage=stage, field=field)
+
+    return values
+
+
+def parse_implementation_report(report: str) -> ImplementationReport:
+    values = _parse_required_fields(
+        report,
+        stage="implementation",
+        required_fields=(
+            "Implemented issue",
+            "Branch",
+            "Commit",
+            "Quality gates",
+            "Assumptions",
+            "Follow-up",
+        ),
+    )
+    return ImplementationReport(
+        issue_title=values["Implemented issue"],
+        branch=values["Branch"],
+        commit=values["Commit"],
+        quality_gates=values["Quality gates"],
+        assumptions=values["Assumptions"],
+        follow_up=values["Follow-up"],
+    )
+
+
+def parse_review_report(report: str) -> ReviewReport:
+    values = _parse_required_fields(
+        report,
+        stage="review",
+        required_fields=(
+            "Reviewed issue",
+            "Commit",
+            "Findings",
+            "Review notes",
+        ),
+    )
+    return ReviewReport(
+        issue_title=values["Reviewed issue"],
+        reviewed_commit=values["Commit"],
+        findings=values["Findings"],
+        review_notes=values["Review notes"],
+    )
 
 
 def format_report(

@@ -35,11 +35,13 @@ def test_parse_opencode_event_raises_for_valid_non_object_json(raw_line: str) ->
 def test_event_report_uses_configurable_prefixes() -> None:
     event = OpenCodeEvent(
         event_type="text",
-        part={"type": "text", "text": "RESULT: final answer"},
+        part={"type": "text", "text": "noise\nRESULT: final answer\nBranch: test"},
         json_line="{}",
     )
 
-    assert event_report(event, ("Final report:", "RESULT:")) == "RESULT: final answer"
+    assert event_report(event, ("Final report:", "RESULT:")) == (
+        "RESULT: final answer\nBranch: test"
+    )
     assert event_report(event, ("Summary:",)) is None
 
 

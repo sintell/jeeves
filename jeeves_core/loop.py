@@ -17,7 +17,12 @@ from jeeves_core.prompts import (
     build_prompt,
     build_review_prompt,
 )
-from jeeves_core.reports import format_report
+from jeeves_core.reports import (
+    ReportParseError,
+    format_report,
+    parse_implementation_report,
+    parse_review_report,
+)
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
 
@@ -81,6 +86,11 @@ def run_iteration(
             f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_title}"
         )
 
+    try:
+        implementation_report = parse_implementation_report(result.report)
+    except ReportParseError as exc:
+        die(str(exc))
+
     final_report = format_report(
         result.report,
         result.usage,
@@ -91,6 +101,12 @@ def run_iteration(
 
     log.line(f"Token usage: {result.usage.summary()}")
     log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
+    log.line(f"Implementation issue title: {implementation_report.issue_title}")
+    log.line(f"Implementation branch: {implementation_report.branch}")
+    log.line(f"Implementation commit: {implementation_report.commit}")
+    log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
+    log.line(f"Implementation assumptions: {implementation_report.assumptions}")
+    log.line(f"Implementation follow-up: {implementation_report.follow_up}")
 
     review_issue_text = extract_issue_by_title(issue_file, issue_title)
     if review_issue_text is None:
@@ -118,6 +134,11 @@ def run_iteration(
             f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_title}"
         )
 
+    try:
+        parsed_review_report = parse_review_report(review_result.report)
+    except ReportParseError as exc:
+        die(str(exc))
+
     review_final_report = format_report(
         review_result.report,
         review_result.usage,
@@ -128,6 +149,10 @@ def run_iteration(
 
     log.line(f"Review token usage: {review_result.usage.summary()}")
     log.line(f"Review elapsed: {review_result.elapsed_seconds:.2f}s")
+    log.line(f"Review issue title: {parsed_review_report.issue_title}")
+    log.line(f"Review commit: {parsed_review_report.reviewed_commit}")
+    log.line(f"Review findings: {parsed_review_report.findings}")
+    log.line(f"Review notes: {parsed_review_report.review_notes}")
 
 
 def run_loop(

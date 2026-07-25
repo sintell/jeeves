@@ -1,21 +1,21 @@
 # Issue 14: Add structured final report parsing
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 7, Issue 12
 - **Related issues**: Uses prompt contracts extracted in Issue 7. Complements Issue 13 by making saved artifacts easier to correlate with structured stage outcomes.
 - **Problem**: The harness only checks that final reports start with the expected prefix. It does not parse required fields such as branch, commit, quality gates, findings, or assumptions.
 - **What to build**: Parse implementation and review final reports into structured result objects while preserving the existing human-readable output.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add strict implementation/review report parsers in report handling, wire parsed fields into loop validation and `jeeves.log`, preserve existing console formatting, cover valid reports plus missing-field and surrounding-text cases, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added structured implementation and review report parsers with required-field validation, taught stream handling to extract report blocks even with surrounding text, logged parsed report fields in `jeeves.log`, preserved console report output, and covered success plus missing-field cases in tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Implementation reports are parsed into fields for issue title, branch, commit, quality gates, assumptions, and follow-up.
-  - [ ] Review reports are parsed into fields for issue title, reviewed commit, findings, and review notes.
-  - [ ] Missing required fields produce a clear harness error that names the missing field and stage.
-  - [ ] Parsed fields are logged in `jeeves.log`.
-  - [ ] Console output remains compatible with the current formatted report text.
-  - [ ] Tests cover valid implementation reports, valid review reports, missing fields, and unrelated text before/after report blocks if supported.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Implementation reports are parsed into fields for issue title, branch, commit, quality gates, assumptions, and follow-up.
+  - [x] Review reports are parsed into fields for issue title, reviewed commit, findings, and review notes.
+  - [x] Missing required fields produce a clear harness error that names the missing field and stage.
+  - [x] Parsed fields are logged in `jeeves.log`.
+  - [x] Console output remains compatible with the current formatted report text.
+  - [x] Tests cover valid implementation reports, valid review reports, missing fields, and unrelated text before/after report blocks if supported.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not ask the LLM for JSON output in this issue. Do not change the final report wording unless required to make existing contracts explicit.

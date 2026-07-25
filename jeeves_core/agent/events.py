@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from jeeves_core.reports import UsageTotals
+from jeeves_core.reports import UsageTotals, extract_report_block
 from jeeves_core.runlog import LogWriter
 
 
@@ -43,8 +43,8 @@ def event_report(event: OpenCodeEvent, report_prefixes: tuple[str, ...]) -> str 
         return None
 
     text = event.part.get("text") or ""
-    if isinstance(text, str) and text.startswith(report_prefixes):
-        return text
+    if isinstance(text, str):
+        return extract_report_block(text, report_prefixes)
     return None
 
 

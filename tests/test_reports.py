@@ -1,6 +1,19 @@
 from __future__ import annotations
 
-from jeeves_core.reports import UsageTotals, format_report
+from collections.abc import Callable
+
+import pytest
+
+from jeeves_core.reports import (
+    ImplementationReport,
+    ReportParseError,
+    ReviewReport,
+    UsageTotals,
+    extract_report_block,
+    format_report,
+    parse_implementation_report,
+    parse_review_report,
+)
 
 
 def test_format_report_includes_report_usage_and_elapsed_lines() -> None:
@@ -42,3 +55,108 @@ def test_format_report_uses_optional_line_formatter() -> None:
             "ELAPSED: 2.00S",
         ]
     )
+
+
+def test_extract_report_block_skips_unrelated_text_before_and_after() -> None:
+    text = "\n".join(
+        [
+            "thinking out loud",
+            "Implemented issue: Example",
+            "Branch: feature/report-parser",
+            "Commit: abc123",
+            "Quality gates: pytest, ruff, mypy",
+            "Assumptions: none",
+            "Follow-up: none",
+            "extra trailing line",
+        ]
+    )
+
+    assert extract_report_block(text, ("Implemented issue",)) == "\n".join(
+        [
+            "Implemented issue: Example",
+            "Branch: feature/report-parser",
+            "Commit: abc123",
+            "Quality gates: pytest, ruff, mypy",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+
+
+def test_parse_implementation_report_returns_structured_fields() -> None:
+    report = "\n".join(
+        [
+            "Implemented issue: Example",
+            "Branch: feature/report-parser",
+            "Commit: abc123",
+            (
+                "Quality gates: poetry run pytest; poetry run ruff check .; "
+                "poetry run mypy"
+            ),
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+
+    assert parse_implementation_report(report) == ImplementationReport(
+        issue_title="Example",
+        branch="feature/report-parser",
+        commit="abc123",
+        quality_gates="poetry run pytest; poetry run ruff check .; poetry run mypy",
+        assumptions="none",
+        follow_up="none",
+    )
+
+
+def test_parse_review_report_returns_structured_fields() -> None:
+    report = "\n".join(
+        [
+            "Reviewed issue: Example",
+            "Commit: def456",
+            "Findings: none",
+            "Review notes: none",
+        ]
+    )
+
+    assert parse_review_report(report) == ReviewReport(
+        issue_title="Example",
+        reviewed_commit="def456",
+        findings="none",
+        review_notes="none",
+    )
+
+
+@pytest.mark.parametrize(
+    ("parser", "report", "expected_error"),
+    [
+        (
+            parse_implementation_report,
+            "\n".join(
+                [
+                    "Implemented issue: Example",
+                    "Branch: feature/report-parser",
+                    "Quality gates: pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "implementation final report missing required field: Commit",
+        ),
+        (
+            parse_review_report,
+            "\n".join(
+                [
+                    "Reviewed issue: Example",
+                    "Commit: def456",
+                    "Review notes: none",
+                ]
+            ),
+            "review final report missing required field: Findings",
+        ),
+    ],
+)
+def test_parse_report_errors_name_stage_and_missing_field(
+    parser: Callable[[str], object], report: str, expected_error: str
+) -> None:
+    with pytest.raises(ReportParseError, match=expected_error):
+        parser(report)
