@@ -12,7 +12,7 @@ from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import parse_args
 from jeeves_core.config import Config
 from jeeves_core.issues import IssueSelection
-from jeeves_core.loop import run_iteration, run_loop
+from jeeves_core.loop import build_stage_artifact_path, run_iteration, run_loop
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 
@@ -117,6 +117,17 @@ class FakeBackend:
         )
 
 
+def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
+    tmp_path: Path,
+) -> None:
+    assert build_stage_artifact_path(tmp_path, 1, "implement", "output") == (
+        tmp_path / "iteration-001-implement.output"
+    )
+    assert build_stage_artifact_path(tmp_path, 12, "review", "prompt.md") == (
+        tmp_path / "iteration-012-review.prompt.md"
+    )
+
+
 def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -153,17 +164,36 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         )
 
     assert [request.output_file.name for request in requests] == [
-        "opencode.output",
-        "opencode.review.output",
+        "iteration-001-implement.output",
+        "iteration-001-review.output",
     ]
     assert requests[0].report_prefixes == ("Implemented issue",)
     assert requests[1].report_prefixes == ("Reviewed issue",)
     assert requests[0].prompt.startswith("You are running one iteration")
     assert requests[1].prompt.startswith("/caveman-review")
+    assert (tmp_path / "iteration-001-implement.prompt.md").read_text(
+        encoding="utf-8"
+    ) == requests[0].prompt
+    assert (tmp_path / "iteration-001-review.prompt.md").read_text(
+        encoding="utf-8"
+    ) == requests[1].prompt
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert (
+        f"Implementation prompt: {tmp_path / 'iteration-001-implement.prompt.md'}"
+        in log_text
+    )
+    assert (
+        f"Implementation output: {tmp_path / 'iteration-001-implement.output'}"
+        in log_text
+    )
+    assert f"Review prompt: {tmp_path / 'iteration-001-review.prompt.md'}" in log_text
+    assert f"Review output: {tmp_path / 'iteration-001-review.output'}" in log_text
 
     output = capsys.readouterr().out
     assert "Implemented issue: Isolate OpenCode backend" in output
     assert "Reviewed issue: Isolate OpenCode backend" in output
+    assert "You are running one iteration" not in output
+    assert "/caveman-review" not in output
 
 
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
@@ -207,8 +237,8 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
 
     assert completed == 1
     assert calls == [
-        ("Implemented issue", "opencode.output"),
-        ("Reviewed issue", "opencode.review.output"),
+        ("Implemented issue", "iteration-001-implement.output"),
+        ("Reviewed issue", "iteration-001-review.output"),
     ]
 
 

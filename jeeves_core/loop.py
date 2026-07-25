@@ -22,6 +22,15 @@ from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import BOLD, MUTED, style
 
 
+def build_stage_artifact_path(
+    tmp_dir: Path,
+    iteration_number: int,
+    stage: str,
+    suffix: str,
+) -> Path:
+    return tmp_dir / f"iteration-{iteration_number:03d}-{stage}.{suffix}"
+
+
 def run_iteration(
     config: Config,
     log: LogWriter,
@@ -31,17 +40,30 @@ def run_iteration(
     issue_file: Path,
     issue_text: str,
 ) -> None:
-    output_tmp = tmp_dir / "opencode.output"
-    review_output_tmp = tmp_dir / "opencode.review.output"
+    output_tmp = build_stage_artifact_path(
+        tmp_dir, iteration_number, "implement", "output"
+    )
+    prompt_snapshot = build_stage_artifact_path(
+        tmp_dir, iteration_number, "implement", "prompt.md"
+    )
+    review_output_tmp = build_stage_artifact_path(
+        tmp_dir, iteration_number, "review", "output"
+    )
+    review_prompt_snapshot = build_stage_artifact_path(
+        tmp_dir, iteration_number, "review", "prompt.md"
+    )
     issue_title = issue_text.splitlines()[0]
     print(style(issue_title, BOLD))
 
     prompt = build_prompt(config.instruction_file, issue_file, issue_text)
+    prompt_snapshot.write_text(prompt, encoding="utf-8")
 
     log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
     log.line(f"Issue: {issue_title}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
+    log.line(f"Implementation prompt: {prompt_snapshot}")
+    log.line(f"Implementation output: {output_tmp}")
 
     result = backend.run(
         AgentRequest(
@@ -75,7 +97,10 @@ def run_iteration(
         die(f"completed issue section disappeared before review: {issue_title}")
 
     review_prompt = build_review_prompt(issue_file, review_issue_text)
+    review_prompt_snapshot.write_text(review_prompt, encoding="utf-8")
     log.line(f"=== Review {iteration_number}/{config.iterations} ===")
+    log.line(f"Review prompt: {review_prompt_snapshot}")
+    log.line(f"Review output: {review_output_tmp}")
 
     review_result = backend.run(
         AgentRequest(

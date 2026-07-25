@@ -6,17 +6,17 @@
 - **Related issues**: Builds on the stage/backend boundary from Issue 11 and Issue 12. Supports debugging structured reports in Issue 14.
 - **Problem**: Raw OpenCode output files currently use fixed names per temp directory, which makes multi-iteration artifact inspection ambiguous. Prompt text is not saved as a first-class artifact.
 - **What to build**: Create stable per-iteration, per-stage artifact paths for raw output and prompt snapshots.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add a small loop-level artifact naming helper for per-iteration implementation/review prompt and output files, write prompt snapshots before each backend call, log all artifact paths in `jeeves.log`, preserve them under `--keep-temp` via the existing temp-dir lifecycle, and cover naming/logging behavior with non-OpenCode unit tests plus `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added per-iteration implementation/review artifact naming in the loop, wrote implementation and review prompt snapshots before backend calls, logged prompt/output artifact paths to `jeeves.log`, and added unit tests for artifact naming plus temp-dir cleanup behavior. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Implementation and review raw outputs use distinct iteration/stage filenames such as `iteration-001-implement.output` and `iteration-001-review.output`.
-  - [ ] Implementation and review prompts are written to prompt snapshot files before invoking the backend.
-  - [ ] Artifact paths are logged in `jeeves.log`.
-  - [ ] `--keep-temp` preserves all per-stage artifacts for all iterations.
-  - [ ] Normal runs without `--keep-temp` still clean up temporary artifacts.
-  - [ ] Existing console output remains concise and does not dump prompt bodies.
-  - [ ] Tests verify artifact path generation without invoking OpenCode.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Implementation and review raw outputs use distinct iteration/stage filenames such as `iteration-001-implement.output` and `iteration-001-review.output`.
+  - [x] Implementation and review prompts are written to prompt snapshot files before invoking the backend.
+  - [x] Artifact paths are logged in `jeeves.log`.
+  - [x] `--keep-temp` preserves all per-stage artifacts for all iterations.
+  - [x] Normal runs without `--keep-temp` still clean up temporary artifacts.
+  - [x] Existing console output remains concise and does not dump prompt bodies.
+  - [x] Tests verify artifact path generation without invoking OpenCode.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change prompt content or final report parsing in this issue.
