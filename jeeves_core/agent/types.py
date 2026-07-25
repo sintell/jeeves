@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from jeeves_core.reports import UsageTotals
@@ -10,6 +11,7 @@ from jeeves_core.reports import UsageTotals
 class AgentRequest:
     prompt: str
     report_prefixes: tuple[str, ...]
+    output_file: Path
 
 
 @dataclass(frozen=True)

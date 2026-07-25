@@ -8,13 +8,14 @@ from .events import (
     parse_opencode_event,
     process_opencode_output_line,
 )
-from .opencode import OpenCodeResult, OpenCodeRunner, OpenCodeServer
+from .opencode import OpenCodeBackend, OpenCodeResult, OpenCodeRunner, OpenCodeServer
 from .types import AgentBackend, AgentRequest, AgentResult
 
 __all__ = [
     "AgentBackend",
     "AgentRequest",
     "AgentResult",
+    "OpenCodeBackend",
     "OpenCodeEvent",
     "OpenCodeResult",
     "OpenCodeRunner",

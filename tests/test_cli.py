@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.config import Config
 from jeeves_core.reports import UsageTotals
@@ -101,18 +102,12 @@ def test_parse_args_rejects_invalid_iterations(
 
 
 class FakeBackend:
-    def __init__(
-        self,
-        output_file: Path,
-        requests: list[tuple[Path, AgentRequest]],
-        reports: list[str],
-    ) -> None:
-        self._output_file = output_file
+    def __init__(self, requests: list[AgentRequest], reports: list[str]) -> None:
         self._requests = requests
         self._reports = reports
 
     def run(self, request: AgentRequest) -> AgentResult:
-        self._requests.append((self._output_file, request))
+        self._requests.append(request)
         return AgentResult(
             returncode=0,
             report=self._reports.pop(0),
@@ -138,36 +133,108 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         debug=False,
         keep_temp=False,
     )
-    requests: list[tuple[Path, AgentRequest]] = []
+    requests: list[AgentRequest] = []
     reports = [
         "Implemented issue: Isolate OpenCode backend",
         "Reviewed issue: Isolate OpenCode backend",
     ]
-
-    def backend_factory(output_file: Path) -> FakeBackend:
-        return FakeBackend(output_file, requests, reports)
+    backend = FakeBackend(requests, reports)
 
     with LogWriter(tmp_path / "jeeves.log") as log:
         run_iteration(
             config,
             log,
             tmp_path,
-            "http://127.0.0.1:1234",
-            backend_factory,
+            backend,
             1,
             issue_file,
             issue_text,
         )
 
-    assert [path.name for path, _ in requests] == [
+    assert [request.output_file.name for request in requests] == [
         "opencode.output",
         "opencode.review.output",
     ]
-    assert requests[0][1].report_prefixes == ("Implemented issue",)
-    assert requests[1][1].report_prefixes == ("Reviewed issue",)
-    assert requests[0][1].prompt.startswith("You are running one iteration")
-    assert requests[1][1].prompt.startswith("/caveman-review")
+    assert requests[0].report_prefixes == ("Implemented issue",)
+    assert requests[1].report_prefixes == ("Reviewed issue",)
+    assert requests[0].prompt.startswith("You are running one iteration")
+    assert requests[1].prompt.startswith("/caveman-review")
 
     output = capsys.readouterr().out
     assert "Implemented issue: Isolate OpenCode backend" in output
     assert "Reviewed issue: Isolate OpenCode backend" in output
+
+
+def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[Path] = []
+    stopped: list[str] = []
+    runner_calls: list[tuple[Path, str, str]] = []
+
+    class FakeServer:
+        def __init__(self, tmp_dir: Path) -> None:
+            started.append(tmp_dir)
+
+        def start(self) -> str:
+            return "http://127.0.0.1:4321"
+
+        def stop(self) -> None:
+            stopped.append("stopped")
+
+    class FakeRunner:
+        def __init__(
+            self,
+            config: Config,
+            log: LogWriter,
+            output_file: Path,
+            server_url: str,
+        ) -> None:
+            runner_calls.append((output_file, server_url, config.model))
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            return AgentResult(
+                returncode=0,
+                report=request.report_prefixes[0],
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    monkeypatch.setattr(opencode_module, "OpenCodeServer", FakeServer)
+    monkeypatch.setattr(opencode_module, "OpenCodeRunner", FakeRunner)
+
+    config = Config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with opencode_module.OpenCodeBackend(config, log, tmp_path) as backend:
+            backend.run(
+                AgentRequest(
+                    prompt="first",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "one.output",
+                )
+            )
+            backend.run(
+                AgentRequest(
+                    prompt="second",
+                    report_prefixes=("Reviewed issue",),
+                    output_file=tmp_path / "two.output",
+                )
+            )
+
+    assert started == [tmp_path]
+    assert stopped == ["stopped"]
+    assert runner_calls == [
+        (tmp_path / "one.output", "http://127.0.0.1:4321", "openai/gpt-5.4"),
+        (tmp_path / "two.output", "http://127.0.0.1:4321", "openai/gpt-5.4"),
+    ]
+    output = capsys.readouterr().out
+    assert output.count("OpenCode web: http://127.0.0.1:4321") == 2

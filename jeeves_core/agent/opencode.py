@@ -21,7 +21,7 @@ from jeeves_core.config import Config
 from jeeves_core.errors import die
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import LiveMessageRenderer, strip_ansi
+from jeeves_core.terminal import MUTED, LiveMessageRenderer, strip_ansi, style
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
@@ -219,3 +219,43 @@ class OpenCodeRunner:
         print(f"debug: temp_dir={self._output_file.parent}")
         print(f"debug: output_file={self._output_file}")
         print("debug: streaming events...")
+
+
+class OpenCodeBackend:
+    def __init__(self, config: Config, log: LogWriter, tmp_dir: Path) -> None:
+        self._config = config
+        self._log = log
+        self._tmp_dir = tmp_dir
+        self._server: OpenCodeServer | None = None
+        self._server_url: str | None = None
+
+    def __enter__(self) -> OpenCodeBackend:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def run(self, request: AgentRequest) -> OpenCodeResult:
+        server_url = self._ensure_server_url()
+        print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
+        runner = OpenCodeRunner(
+            self._config,
+            self._log,
+            request.output_file,
+            server_url,
+        )
+        return runner.run(request)
+
+    def close(self) -> None:
+        if self._server is not None:
+            self._server.stop()
+            self._server = None
+
+    def _ensure_server_url(self) -> str:
+        if self._server_url is not None:
+            return self._server_url
+
+        self._server = OpenCodeServer(self._tmp_dir)
+        self._server_url = self._server.start()
+        self._log.line(f"OpenCode web: {self._server_url}")
+        return self._server_url

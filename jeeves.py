@@ -8,10 +8,10 @@ import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
-from jeeves_core.agent.opencode import OpenCodeRunner, OpenCodeServer
+from jeeves_core.agent.opencode import OpenCodeBackend
 from jeeves_core.agent.types import AgentBackend, AgentRequest
 from jeeves_core.config import Config
 from jeeves_core.errors import die
@@ -50,8 +50,7 @@ def run_iteration(
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
-    server_url: str,
-    backend_factory: Callable[[Path], AgentBackend],
+    backend: AgentBackend,
     iteration_number: int,
     issue_file: Path,
     issue_text: str,
@@ -67,13 +66,12 @@ def run_iteration(
     log.line(f"Issue: {issue_title}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
-    print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
 
-    runner = backend_factory(output_tmp)
-    result = runner.run(
+    result = backend.run(
         AgentRequest(
             prompt=prompt,
             report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
+            output_file=output_tmp,
         )
     )
 
@@ -104,13 +102,12 @@ def run_iteration(
 
     review_prompt = build_review_prompt(issue_file, review_issue_text)
     log.line(f"=== Review {iteration_number}/{config.iterations} ===")
-    print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
 
-    review_runner = backend_factory(review_output_tmp)
-    review_result = review_runner.run(
+    review_result = backend.run(
         AgentRequest(
             prompt=review_prompt,
             report_prefixes=REVIEW_REPORT_PREFIXES,
+            output_file=review_output_tmp,
         )
     )
 
@@ -234,8 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     completed = 0
 
     with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
-        server: OpenCodeServer | None = None
-        try:
+        with OpenCodeBackend(config, log, tmp_dir) as backend:
             while completed < config.iterations:
                 issue = find_next_issue(config)
                 if issue is None:
@@ -246,36 +242,17 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     break
 
-                if server is None:
-                    server = OpenCodeServer(tmp_dir)
-                    server_url = server.start()
-                    log.line(f"OpenCode web: {server_url}")
-                else:
-                    local_url = server.local_url
-                    if local_url is None:
-                        die("opencode web server URL is unavailable")
-                    server_url = local_url
-
                 run_iteration(
                     config,
                     log,
                     tmp_dir,
-                    server_url,
-                    lambda output_file: OpenCodeRunner(
-                        config,
-                        log,
-                        output_file,
-                        server_url,
-                    ),
+                    backend,
                     completed + 1,
                     issue.issue_file,
                     issue.text,
                 )
                 completed += 1
-        finally:
-            if server is not None:
-                server.stop()
-            log.line(f"Completed iterations: {completed}")
+        log.line(f"Completed iterations: {completed}")
     return 0
 
 
