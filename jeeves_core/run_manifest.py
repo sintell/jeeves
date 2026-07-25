@@ -194,6 +194,7 @@ class RunManifest:
                 "implementation_branch": None,
                 "implementation_commit": None,
                 "review_commit": None,
+                "postconditions": [],
                 "failure_category": None,
                 "failure_message": None,
                 "budget_checks": [],
@@ -293,6 +294,7 @@ class RunManifest:
                 "parsed_report": None,
                 "token_usage": None,
                 "elapsed_time_seconds": None,
+                "postconditions": [],
                 "backend_return_code": None,
                 "failure_category": None,
                 "failure_message": None,
@@ -351,6 +353,34 @@ class RunManifest:
         stage_entry["final_report_text"] = final_report_text
         stage_entry["token_usage"] = None if usage is None else asdict(usage)
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
+        self._write()
+
+    def record_postcondition_result(
+        self,
+        issue_index: int,
+        *,
+        stage_name: str,
+        status: str,
+        category: str,
+        message: str,
+    ) -> None:
+        result = {
+            "stage_name": stage_name,
+            "status": status,
+            "category": category,
+            "message": message,
+        }
+        issue_entry = self._issue_entry(issue_index)
+        postconditions = issue_entry.setdefault("postconditions", [])
+        if not isinstance(postconditions, list):
+            raise TypeError("manifest issue postconditions must be a list")
+        postconditions.append(result)
+
+        stage_entry = self._stage_entry(issue_index, stage_name)
+        stage_postconditions = stage_entry.setdefault("postconditions", [])
+        if not isinstance(stage_postconditions, list):
+            raise TypeError("manifest stage postconditions must be a list")
+        stage_postconditions.append(result.copy())
         self._write()
 
     def load_persisted_stage_backend_result(

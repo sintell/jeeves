@@ -212,8 +212,6 @@ def validate_implementation_report(
     report: ImplementationReport,
     *,
     issue_title: str,
-    branch: str,
-    commit: str,
 ) -> None:
     _validate_field(
         "implementation",
@@ -221,18 +219,14 @@ def validate_implementation_report(
         report.issue_title,
         issue_title,
     )
-    _validate_field("implementation", "Branch", report.branch, branch)
-    _validate_field("implementation", "Commit", report.commit, commit)
 
 
 def validate_review_report(
     report: ReviewReport,
     *,
     issue_title: str,
-    commit: str,
 ) -> None:
     _validate_field("review", "Reviewed issue", report.issue_title, issue_title)
-    _validate_field("review", "Commit", report.reviewed_commit, commit)
 
 
 def format_report(

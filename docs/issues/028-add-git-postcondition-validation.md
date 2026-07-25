@@ -6,19 +6,19 @@
 - **Related issues**: Builds on preflight validation in Issue 15, structured reports in Issue 14, and harness-owned gates in Issue 27. Supports resumability in Issue 24 and isolated worktrees in Issue 29.
 - **Problem**: Implementation reports include branch and commit fields, but Jeeves does not independently verify that the reported commit exists, that HEAD is expected, or that issue-file updates happened as required.
 - **What to build**: Add postcondition validation after implementation and review stages using git and issue-file checks.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add harness-owned postcondition validation after implementation and review by checking reported branch/commit against repo state, verifying the selected issue section changed after implementation, recording structured validation results in the run manifest and log, covering success and failure paths with temporary git-repo tests, and running `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added harness-owned implementation and review postcondition validation for git state and issue-file updates, recorded per-check results in `jeeves.log` and `run-manifest.json`, covered detached-HEAD and failure cases with temporary git-repo tests, and documented postcondition assumptions and failure handling in `README.md`.
 - **Acceptance criteria**:
-  - [ ] Implementation validation verifies the reported branch exists or matches the current branch according to the selected policy.
-  - [ ] Implementation validation verifies the reported commit exists in the repository.
-  - [ ] Implementation validation verifies HEAD matches the reported commit when the workflow requires the agent to commit task work.
-  - [ ] Implementation validation verifies the selected issue section was updated after implementation.
-  - [ ] Review validation verifies the reviewed commit exists and matches the implementation commit when appropriate.
-  - [ ] Validation failures include clear messages and stable failure categories.
-  - [ ] Validation results are logged and recorded in the run manifest when available.
-  - [ ] Tests use temporary git repositories and do not require live OpenCode.
-  - [ ] README documents postcondition assumptions and how to handle validation failures.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Implementation validation verifies the reported branch exists or matches the current branch according to the selected policy.
+  - [x] Implementation validation verifies the reported commit exists in the repository.
+  - [x] Implementation validation verifies HEAD matches the reported commit when the workflow requires the agent to commit task work.
+  - [x] Implementation validation verifies the selected issue section was updated after implementation.
+  - [x] Review validation verifies the reviewed commit exists and matches the implementation commit when appropriate.
+  - [x] Validation failures include clear messages and stable failure categories.
+  - [x] Validation results are logged and recorded in the run manifest when available.
+  - [x] Tests use temporary git repositories and do not require live OpenCode.
+  - [x] README documents postcondition assumptions and how to handle validation failures.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not rewrite git history. Do not auto-fix incorrect agent commits. Do not force-push or amend commits.

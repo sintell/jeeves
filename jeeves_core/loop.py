@@ -20,6 +20,11 @@ from jeeves_core.issues import (
     issue_source_description,
     parse_issue_sections,
 )
+from jeeves_core.postconditions import (
+    PostconditionResult,
+    validate_implementation_postconditions,
+    validate_review_postconditions,
+)
 from jeeves_core.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
@@ -165,11 +170,11 @@ def _validate_implementation_stage_report(
     report: object, issue_title: str, branch: str, commit: str
 ) -> None:
     implementation_report = cast(ImplementationReport, report)
+    del branch
+    del commit
     validate_implementation_report(
         implementation_report,
         issue_title=issue_title,
-        branch=branch,
-        commit=commit,
     )
 
 
@@ -177,8 +182,9 @@ def _validate_review_stage_report(
     report: object, issue_title: str, branch: str, commit: str
 ) -> None:
     del branch
+    del commit
     review_report = cast(ReviewReport, report)
-    validate_review_report(review_report, issue_title=issue_title, commit=commit)
+    validate_review_report(review_report, issue_title=issue_title)
 
 
 def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
@@ -197,6 +203,66 @@ def _log_review_stage_report(log: LogWriter, report: object) -> None:
     log.line(f"Review commit: {review_report.reviewed_commit}")
     log.line(f"Review findings: {review_report.findings}")
     log.line(f"Review notes: {review_report.review_notes}")
+
+
+def log_postcondition_result(log: LogWriter, result: PostconditionResult) -> None:
+    log.line(
+        "Postcondition validation: "
+        f"stage={result.stage} status={result.status} "
+        f"category={result.category} message={result.message}"
+    )
+
+
+def record_postcondition_results(
+    manifest: RunManifest,
+    issue_index: int,
+    results: list[PostconditionResult],
+) -> None:
+    for result in results:
+        manifest.record_postcondition_result(
+            issue_index,
+            stage_name=result.stage,
+            status=result.status,
+            category=result.category,
+            message=result.message,
+        )
+
+
+def validate_stage_postconditions(
+    *,
+    spec: StageSpec,
+    parsed_report: object,
+    issue_file: Path,
+    issue_heading: str,
+    issue_text: str,
+    manifest: RunManifest,
+    issue_index: int,
+) -> list[PostconditionResult]:
+    if spec.name == "implementation":
+        return validate_implementation_postconditions(
+            cast(ImplementationReport, parsed_report),
+            repository_root=manifest.repository_root,
+            issue_file=issue_file,
+            issue_heading=issue_heading,
+            original_issue_text=issue_text,
+            current_branch=current_git_branch(),
+            head_commit=current_git_commit(),
+        )
+
+    if spec.name == "review":
+        issue_entry = manifest.selected_issues[issue_index]
+        implementation_commit = issue_entry.get("implementation_commit")
+        return validate_review_postconditions(
+            cast(ReviewReport, parsed_report),
+            repository_root=manifest.repository_root,
+            implementation_commit=(
+                implementation_commit
+                if isinstance(implementation_commit, str)
+                else None
+            ),
+        )
+
+    return []
 
 
 def stage_specs() -> tuple[StageSpec, ...]:
@@ -967,6 +1033,15 @@ def run_stage(
         try:
             parsed_report = spec.report_parser(result.report)
             spec.report_validator(parsed_report, issue_title, branch, commit)
+            postcondition_results = validate_stage_postconditions(
+                spec=spec,
+                parsed_report=parsed_report,
+                issue_file=issue_file,
+                issue_heading=issue_heading,
+                issue_text=issue_text,
+                manifest=manifest,
+                issue_index=issue_index,
+            )
         except (ReportParseError, ReportValidationError) as exc:
             classification = (
                 "invalid_report"
@@ -976,6 +1051,49 @@ def run_stage(
             details = failure_details(
                 classification=classification,
                 message=str(exc),
+                issue_title=issue_title,
+                stage=spec.name,
+                artifact_paths=stage_artifacts,
+            )
+            log_failure(log, details)
+            manifest.record_stage_finish(
+                issue_index,
+                stage_name=spec.name,
+                status="failed",
+                returncode=result.returncode,
+                final_report_text=result.report,
+                parsed_report=None,
+                usage=result.usage,
+                elapsed_seconds=result.elapsed_seconds,
+                failure_category=details.classification,
+                failure_message=details.message,
+            )
+            die(
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
+            )
+
+        record_postcondition_results(manifest, issue_index, postcondition_results)
+        for postcondition_result in postcondition_results:
+            log_postcondition_result(log, postcondition_result)
+        failed_postcondition = next(
+            (
+                result
+                for result in postcondition_results
+                if result.status == "failed"
+            ),
+            None,
+        )
+        if failed_postcondition is not None:
+            details = failure_details(
+                classification="validation_failed",
+                message=(
+                    f"{spec.name} postcondition {failed_postcondition.category}: "
+                    f"{failed_postcondition.message}"
+                ),
                 issue_title=issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts,

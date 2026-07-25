@@ -19,6 +19,7 @@ issues end-to-end.
 - Logs text, tool use, step boundaries, token usage, and elapsed time to
   `jeeves.log`.
 - Runs a review pass against the latest commit after implementation.
+- Verifies implementation and review postconditions against git state and issue-file updates.
 - Supports review feedback loops by treating unchecked `[Review note]` criteria
   on terminal issues as actionable work.
 
@@ -153,12 +154,17 @@ For every iteration, Jeeves:
 7. Requires a final implementation report beginning with `Implemented issue`.
 8. Optionally runs harness-owned quality gate commands before review; failed
    gates stop run with `validation_failed` and store stdout/stderr artifacts.
-9. Re-reads the completed issue section.
-10. Runs a review prompt against the latest commit on the same server.
-11. Requires a final review report beginning with `Reviewed issue`.
-12. Records token usage, elapsed time, and harness-owned gate results in
-    `jeeves.log` and `run-manifest.json`.
-13. Checks configured token and optional cost budgets before each new stage and
+9. Validates implementation postconditions by checking the reported branch and
+   commit against repository state, requiring HEAD to match the reported
+   implementation commit, and confirming the selected issue section changed.
+10. Re-reads the completed issue section.
+11. Runs a review prompt against the latest commit on the same server.
+12. Requires a final review report beginning with `Reviewed issue`.
+13. Validates review postconditions by checking the reviewed commit exists and
+   still matches the recorded implementation commit.
+14. Records token usage, elapsed time, harness-owned gate results, and
+    postcondition results in `jeeves.log` and `run-manifest.json`.
+15. Checks configured token and optional cost budgets before each new stage and
     after each completed stage, then stops with `budget_exceeded` if a limit is
     already breached.
 
@@ -167,6 +173,12 @@ report prefix, Jeeves stops with classified errors such as
 `backend_start_failed`, `backend_run_failed`, `missing_report`,
 `invalid_report`, `validation_failed`, `interrupted`, and `internal_error`.
 User-facing failures still begin with `jeeves:`.
+
+Postcondition validation assumes the implementation stage leaves task work at
+`HEAD` and updates the selected issue section before review starts. Validation
+failures are recorded with stable per-check categories in `run-manifest.json`
+and `jeeves.log`; fix the repo state or issue-file update, then rerun Jeeves
+instead of rewriting history automatically.
 
 ## Logs And Temp Files
 

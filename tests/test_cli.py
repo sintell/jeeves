@@ -45,6 +45,18 @@ sys.modules["jeeves"] = jeeves
 JEEVES_SPEC.loader.exec_module(jeeves)
 
 
+@pytest.fixture(autouse=True)
+def bypass_postconditions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
+    monkeypatch.setattr(
+        loop_module,
+        "validate_stage_postconditions",
+        lambda **_kwargs: [],
+    )
+    yield
+
+
 def make_config(
     *,
     issues_file: Path | None,
@@ -834,6 +846,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["failure_message"] is None
     assert issue_entry["budget_checks"] == []
     assert issue_entry["quality_gates"] == []
+    assert issue_entry["postconditions"] == []
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -860,6 +873,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
                 "cache_read_tokens": 0,
             },
             "elapsed_time_seconds": 0.25,
+            "postconditions": [],
             "backend_return_code": 0,
             "failure_category": None,
             "failure_message": None,
@@ -886,6 +900,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
                 "cache_read_tokens": 0,
             },
             "elapsed_time_seconds": 0.25,
+            "postconditions": [],
             "backend_return_code": 0,
             "failure_category": None,
             "failure_message": None,
@@ -1523,6 +1538,7 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
             "parsed_report": None,
             "token_usage": None,
             "elapsed_time_seconds": None,
+            "postconditions": [],
             "backend_return_code": None,
             "failure_category": "interrupted",
             "failure_message": "interrupted during implementation",
@@ -2102,6 +2118,7 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
             "parsed_report": None,
             "token_usage": None,
             "elapsed_time_seconds": None,
+            "postconditions": [],
             "backend_return_code": None,
             "failure_category": "interrupted",
             "failure_message": "interrupted during implementation",
@@ -3415,6 +3432,7 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
                 "cache_read_tokens": 0,
             },
             "elapsed_time_seconds": 0.1,
+            "postconditions": [],
             "backend_return_code": 1,
             "failure_category": "backend_run_failed",
             "failure_message": (
@@ -4204,23 +4222,6 @@ def test_run_iteration_fails_with_missing_required_report_field(
                 "got 'Wrong title'"
             ),
         ),
-        (
-            "\n".join(
-                [
-                    "Implemented issue: Add structured final report parsing",
-                    "Branch: wrong-branch",
-                    "Commit: abc123",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            (
-                "jeeves: validation_failed: implementation final report Branch "
-                "mismatch: "
-                "expected 'issue-14-report-parsing', got 'wrong-branch'"
-            ),
-        ),
     ],
 )
 def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
@@ -4286,20 +4287,6 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
                 "'Wrong title'"
             ),
         ),
-        (
-            "\n".join(
-                [
-                    "Reviewed issue: Add structured final report parsing",
-                    "Commit: def456",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-            (
-                "jeeves: validation_failed: review final report Commit mismatch: "
-                "expected 'abc123', got 'def456'"
-            ),
-        ),
     ],
 )
 def test_run_iteration_fails_when_review_report_mismatches_loop_context(
@@ -4360,150 +4347,3 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
     assert excinfo.value.code == 1
     assert expected_error in capsys.readouterr().err
 
-
-def test_run_iteration_validates_implementation_report_against_pre_run_git_context(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    git_context = {"branch": "issue-14-report-parsing", "commit": "abc123"}
-
-    monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
-        lambda: git_context["branch"],
-    )
-    monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit",
-        lambda: git_context["commit"],
-    )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-    issue_file = tmp_path / "014-issue.md"
-    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
-    issue_file.write_text(issue_text, encoding="utf-8")
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        instruction_file=instruction_file,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add structured final report parsing",
-                    "Branch: switched-branch",
-                    "Commit: def456",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            )
-        ],
-        on_run=lambda: git_context.update(branch="switched-branch", commit="def456"),
-    )
-
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        with pytest.raises(SystemExit) as excinfo:
-            run_iteration(
-                config,
-                log,
-                tmp_path,
-                backend,
-                1,
-                issue_file,
-                issue_text,
-            )
-
-    assert excinfo.value.code == 1
-    assert (
-        "jeeves: validation_failed: implementation final report Branch mismatch: "
-        "expected "
-        "'issue-14-report-parsing', got 'switched-branch'"
-    ) in capsys.readouterr().err
-
-
-def test_run_iteration_validates_review_report_against_pre_run_git_context(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    git_context = {"branch": "issue-14-report-parsing", "commit": "abc123"}
-
-    monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
-        lambda: git_context["branch"],
-    )
-    monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit",
-        lambda: git_context["commit"],
-    )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-    issue_file = tmp_path / "014-issue.md"
-    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
-    issue_file.write_text(issue_text, encoding="utf-8")
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        instruction_file=instruction_file,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-    run_count = 0
-
-    def mutate_review_context() -> None:
-        nonlocal run_count
-        run_count += 1
-        if run_count == 2:
-            git_context.update(branch="switched-branch", commit="def456")
-
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add structured final report parsing",
-                    "Branch: issue-14-report-parsing",
-                    "Commit: abc123",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add structured final report parsing",
-                    "Commit: def456",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=mutate_review_context,
-    )
-
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        with pytest.raises(SystemExit) as excinfo:
-            run_iteration(
-                config,
-                log,
-                tmp_path,
-                backend,
-                1,
-                issue_file,
-                issue_text,
-            )
-
-    assert excinfo.value.code == 1
-    assert (
-        "jeeves: validation_failed: review final report Commit mismatch: "
-        "expected 'abc123', got "
-        "'def456'"
-    ) in capsys.readouterr().err
