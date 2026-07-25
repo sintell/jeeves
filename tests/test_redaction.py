@@ -13,6 +13,8 @@ def test_redactor_redacts_common_secrets_but_keeps_commits_and_issues() -> None:
         [
             "Authorization: Bearer abcdef1234567890TOKEN",
             "OPENAI_API_KEY=sk-secretSecret12345",
+            "DATABASE_PASSWORD=hunter2",
+            "MY_OPENAI_API_KEY=sk-prefixedSecret12345",
             "password = hunter2",
             "GitHub token: ghp_1234567890abcdef1234567890abcd",
             "Commit: 0123456789abcdef0123456789abcdef01234567",
@@ -24,10 +26,13 @@ def test_redactor_redacts_common_secrets_but_keeps_commits_and_issues() -> None:
 
     assert "abcdef1234567890TOKEN" not in redacted
     assert "sk-secretSecret12345" not in redacted
+    assert "sk-prefixedSecret12345" not in redacted
     assert "hunter2" not in redacted
     assert "ghp_1234567890abcdef1234567890abcd" not in redacted
     assert "Authorization: Bearer [REDACTED]" in redacted
     assert "OPENAI_API_KEY=[REDACTED]" in redacted
+    assert "DATABASE_PASSWORD=[REDACTED]" in redacted
+    assert "MY_OPENAI_API_KEY=[REDACTED]" in redacted
     assert "password = [REDACTED]" in redacted
     assert "GitHub token: [REDACTED]" in redacted
     assert "Commit: 0123456789abcdef0123456789abcdef01234567" in redacted
@@ -61,12 +66,17 @@ def test_log_writer_redacts_normalized_log_output(tmp_path: Path) -> None:
 def test_run_manifest_redacts_sensitive_text_fields_and_custom_patterns(
     tmp_path: Path,
 ) -> None:
+    redactor = build_redactor((r"TOPSECRET-\d+",))
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=["TOPSECRET-42"],
+        redactor=redactor,
     )
-    manifest.set_redactor(build_redactor((r"TOPSECRET-\d+",)))
+
+    initial_data = json.loads(manifest.path.read_text(encoding="utf-8"))
+    assert initial_data["command_line_inputs"] == ["[REDACTED]"]
+
     issue_index = manifest.record_issue_selection(
         issue_file=tmp_path / "docs" / "issues" / "032.md",
         issue_title="Secrets redaction",

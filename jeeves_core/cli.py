@@ -555,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
                 repository_root=repository_root,
                 worktree_path=config.runtime.worktree.root_dir,
                 worktree_cleanup=config.runtime.worktree.cleanup,
+                redactor=redactor,
             )
             manifest.set_redactor(redactor)
             if resume_manifest is None:

@@ -42,10 +42,11 @@ class RunManifest:
         worktree_path: Path | None = None,
         worktree_branch: str | None = None,
         worktree_cleanup: bool = False,
+        redactor: Redactor | None = None,
     ) -> None:
         self._artifact_dir = artifact_dir.resolve()
         self.path = artifact_dir / "run-manifest.json"
-        self._redactor = build_redactor()
+        self._redactor = redactor or build_redactor()
         self._data: dict[str, object] = {
             "run_id": uuid.uuid4().hex,
             "started_at": _utc_now(),

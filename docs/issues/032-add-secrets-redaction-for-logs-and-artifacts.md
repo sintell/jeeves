@@ -1,13 +1,13 @@
 # Issue 32: Add secrets redaction for logs and artifacts
 
 - **Type**: Harness safety
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 13, Issue 23
 - **Related issues**: Builds on artifact management from Issue 13 and manifest indexing from Issue 23. Applies to normalized event timelines in Issue 33.
 - **Problem**: Agent output, tool output, prompts, and logs can accidentally contain credentials or tokens. Jeeves currently writes raw and normalized data without an explicit redaction policy.
 - **What to build**: Add a conservative redaction layer for normalized logs and metadata while clearly documenting raw artifact behavior.
-- **Action plan**: Add shared redaction helper with conservative built-in patterns plus optional custom regex config, apply it to normalized `jeeves.log` writes and redaction-sensitive `run-manifest.json` text fields while keeping raw stage output artifacts unchanged by design, update README with raw-vs-redacted behavior, and verify with focused tests plus `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added shared redaction for normalized `jeeves.log` and `run-manifest.json` text using built-in secret patterns plus optional `--redaction-pattern` regexes, left raw stage/prompt/stdout-stderr artifacts raw by design and documented that policy in `README.md`, and added coverage for secret redaction, commit-hash/issue-number false-positive avoidance, multiline private keys, custom patterns, and manifest/log writes. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Fix the two remaining review notes by passing the configured redactor into fresh `RunManifest` creation before the first write, expanding secret-assignment matching to catch prefixed credential-like env vars such as `DATABASE_PASSWORD` and `MY_OPENAI_API_KEY`, and verify with focused redaction tests plus `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added shared redaction for normalized `jeeves.log` and `run-manifest.json` text using built-in secret patterns plus optional `--redaction-pattern` regexes, left raw stage/prompt/stdout-stderr artifacts raw by design and documented that policy in `README.md`, and added coverage for secret redaction, commit-hash/issue-number false-positive avoidance, multiline private keys, custom patterns, and manifest/log writes. Follow-up review fixes now pass the configured redactor into fresh `RunManifest` creation before the first write and expand secret-assignment matching to redact prefixed credential-like env vars such as `DATABASE_PASSWORD` and `MY_OPENAI_API_KEY`. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Redaction rules cover common secret patterns such as API keys, bearer tokens, private keys, password assignments, and credential-like environment variables.
   - [x] Normalized logs apply redaction before writing sensitive-looking values.
@@ -20,4 +20,6 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Pass the configured redactor into fresh `RunManifest` creation so the very first `run-manifest.json` write cannot persist unredacted custom-pattern matches before `set_redactor()` runs.
+  - [x] [Review note] Expand secret-assignment matching to redact credential-like env vars with non-secret prefixes, such as `DATABASE_PASSWORD=` and `MY_OPENAI_API_KEY=`.
 - **Non-goals**: Do not guarantee complete secret detection. Do not mutate repository source files to remove secrets. Do not rewrite existing artifacts.

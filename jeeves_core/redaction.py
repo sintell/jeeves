@@ -37,8 +37,11 @@ _SECRET_NAME_PATTERN = (
     r"|aws(?:_|-)?secret(?:_|-)?access(?:_|-)?key"
     r")"
 )
+_SECRET_VARIABLE_NAME_PATTERN = (
+    rf"(?:{_SECRET_NAME_PATTERN}|(?:[A-Za-z][A-Za-z0-9]*[_-])+{_SECRET_NAME_PATTERN})"
+)
 _SECRET_ASSIGNMENT_RE = re.compile(
-    rf"(?i)(?P<name>\b(?:export\s+)?{_SECRET_NAME_PATTERN}\b)(?P<spacing>\s*[:=]\s*)(?P<quote>['\"]?)(?P<value>[^\s'\",;]+)(?P=quote)"
+    rf"(?i)(?P<name>\b(?:export\s+)?{_SECRET_VARIABLE_NAME_PATTERN}\b)(?P<spacing>\s*[:=]\s*)(?P<quote>['\"]?)(?P<value>[^\s'\",;]+)(?P=quote)"
 )
 
 
