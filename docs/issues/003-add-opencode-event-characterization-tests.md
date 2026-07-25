@@ -1,0 +1,22 @@
+# Issue 3: Add OpenCode event characterization tests
+
+- **Type**: Test
+- **Status**: Open
+- **Blocked by**: Issue 1
+- **Related issues**: Protects Issue 9 and Issue 10 from changing streaming/report behavior. Complements Issue 2 by covering LLM backend event semantics.
+- **Problem**: OpenCode JSON event parsing determines live terminal output, final report detection, logging, and token accounting. Those contracts are not tested before extraction.
+- **What to build**: Add pytest coverage for current OpenCode event parsing and usage aggregation behavior.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Tests cover valid JSON event parsing into `OpenCodeEvent`.
+  - [ ] Tests cover invalid JSON returning `None` rather than raising.
+  - [ ] Tests cover final report extraction using configurable report prefixes.
+  - [ ] Tests cover live-message extraction ignoring thinking/reasoning text parts.
+  - [ ] Tests cover `UsageTotals.add_event` including cache read/write tokens.
+  - [ ] Tests cover `describe_opencode_output_line` producing useful debug summaries.
+  - [ ] Tests do not spawn OpenCode or depend on a PTY.
+  - [ ] `poetry run pytest tests/test_opencode_events.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+- **Non-goals**: Do not change event parsing semantics in this issue. Do not introduce a backend abstraction yet.

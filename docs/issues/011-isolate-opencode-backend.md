@@ -1,0 +1,22 @@
+# Issue 11: Isolate OpenCode backend
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 8, Issue 9, Issue 10
+- **Related issues**: Enables Issue 12 to depend on a reusable backend boundary and enables future non-OpenCode agent harnesses without rewriting orchestration.
+- **Problem**: The current orchestration directly constructs `OpenCodeRunner` and depends on OpenCode-specific subprocess details, making the harness hard to reuse or extend.
+- **What to build**: Move OpenCode server and runner code into an `agent` backend module and introduce request/result types suitable for future backends.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `OpenCodeServer`, `OpenCodeRunner`, and `OpenCodeResult` move to `jeeves_core/agent/opencode.py`.
+  - [ ] `AgentRequest` and `AgentResult` types are introduced in `jeeves_core/agent/types.py` or another focused module.
+  - [ ] A backend protocol or minimal interface exposes a `run(request)`-style method for orchestration code.
+  - [ ] OpenCode-specific command construction remains isolated inside the OpenCode backend.
+  - [ ] Server lifecycle remains explicit and does not leak into issue parsing, prompt building, or report formatting modules.
+  - [ ] Existing implementation and review stages still use the same OpenCode commands and report prefixes.
+  - [ ] Tests use a fake backend where possible and avoid live OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement additional agent providers. Do not change OpenCode CLI behavior beyond extraction.

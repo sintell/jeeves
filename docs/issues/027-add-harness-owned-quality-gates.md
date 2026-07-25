@@ -1,0 +1,23 @@
+# Issue 27: Add harness-owned quality gates
+
+- **Type**: Harness control
+- **Status**: Open
+- **Blocked by**: Issue 12, Issue 14
+- **Related issues**: Builds on loop extraction from Issue 12 and structured implementation reports from Issue 14. Strengthens git postcondition validation in Issue 28 and run manifests in Issue 23.
+- **Problem**: The implementation prompt instructs the agent to run quality gates, but Jeeves does not independently run or verify any commands before review. A model can omit gates, misreport them, or run a different subset than expected.
+- **What to build**: Add optional harness-owned quality gate commands that run after implementation and before review.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Users can configure quality gate commands through CLI arguments or a small config file without changing issue text.
+  - [ ] Default behavior remains unchanged when no harness-owned gates are configured.
+  - [ ] Gate commands run after implementation succeeds and before review starts.
+  - [ ] Gate stdout, stderr, exit code, and elapsed time are captured in artifacts or logs.
+  - [ ] Gate failure prevents review from running and records a validation failure.
+  - [ ] Gate results are recorded in the run manifest when available.
+  - [ ] Tests cover successful gates, failed gates, multiple gates, and no-gate default behavior.
+  - [ ] README documents configuration examples such as `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not remove the prompt instruction that asks the agent to run gates. Do not auto-detect every repository's gate commands in this issue.

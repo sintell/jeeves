@@ -1,0 +1,23 @@
+# Issue 20: Decompose runtime configuration
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 5
+- **Related issues**: Builds on shared config extraction in Issue 5. Reduces coupling before issue parsing in Issue 6, backend isolation in Issue 11, and CLI extraction in Issue 12 become harder to change.
+- **Problem**: The current `Config` dataclass mixes issue source configuration, instruction file path, iteration count, OpenCode model, debug behavior, and temp retention. Modules that only need one concern receive the whole configuration object.
+- **What to build**: Split configuration into focused dataclasses while preserving command-line compatibility and existing defaults.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `IssueSourceConfig` or equivalent owns `issues_file`, `issues_dir`, and source-description behavior.
+  - [ ] `OpenCodeConfig` or equivalent owns model selection and OpenCode-specific settings.
+  - [ ] `RuntimeConfig` or equivalent owns iteration count, debug mode, temp retention, and instruction file path if no better owner exists.
+  - [ ] A top-level `Config` composes the focused config objects for CLI convenience.
+  - [ ] CLI argument compatibility remains unchanged for positional form, `--issues-file`, `--issues-dir`, `--model`, `--debug`, and `--keep-temp`.
+  - [ ] Modules receive the smallest config object they need instead of the full top-level config when practical.
+  - [ ] Tests from Issue 4 are updated only for import paths or explicit config structure assertions.
+  - [ ] README usage remains correct.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change CLI flags or defaults. Do not add config files. Do not change OpenCode command construction in this issue.

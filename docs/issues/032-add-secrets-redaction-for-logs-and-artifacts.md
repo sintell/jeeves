@@ -1,0 +1,23 @@
+# Issue 32: Add secrets redaction for logs and artifacts
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Blocked by**: Issue 13, Issue 23
+- **Related issues**: Builds on artifact management from Issue 13 and manifest indexing from Issue 23. Applies to normalized event timelines in Issue 33.
+- **Problem**: Agent output, tool output, prompts, and logs can accidentally contain credentials or tokens. Jeeves currently writes raw and normalized data without an explicit redaction policy.
+- **What to build**: Add a conservative redaction layer for normalized logs and metadata while clearly documenting raw artifact behavior.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Redaction rules cover common secret patterns such as API keys, bearer tokens, private keys, password assignments, and credential-like environment variables.
+  - [ ] Normalized logs apply redaction before writing sensitive-looking values.
+  - [ ] Manifest fields that may contain command output or report text apply redaction where appropriate.
+  - [ ] Raw artifact policy is explicit: either raw outputs remain raw by design or a separate redacted copy is written, with README documentation.
+  - [ ] Redaction avoids obvious false positives for normal git commit hashes and issue numbers.
+  - [ ] Users can add custom redaction patterns through configuration or a documented extension point if practical.
+  - [ ] Tests cover redacted secrets, non-redacted commit hashes, multi-line private keys, and manifest/log redaction.
+  - [ ] README documents what is and is not redacted.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not guarantee complete secret detection. Do not mutate repository source files to remove secrets. Do not rewrite existing artifacts.

@@ -1,0 +1,23 @@
+# Issue 12: Extract loop and CLI entrypoint
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 5, Issue 6, Issue 7, Issue 11
+- **Related issues**: Completes the single-responsibility split started in Issue 5. Future harness hardening in Issue 13 through Issue 16 should build on this structure.
+- **Problem**: The top-level script still owns application orchestration, CLI parsing, temp directory lifecycle, and stage sequencing after lower-level modules are extracted.
+- **What to build**: Move CLI and loop orchestration into package modules, leaving `jeeves.py` as a compatibility shim.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `parse_args`, `validate_config`, and `main` move to `jeeves_core/cli.py`.
+  - [ ] `run_iteration` and the multi-iteration loop move to `jeeves_core/loop.py` or another focused orchestration module.
+  - [ ] Temp directory lifecycle moves to `jeeves_core/tempfiles.py` or remains in CLI only if clearly justified.
+  - [ ] Root `jeeves.py` contains only the shebang, import of `jeeves_core.cli.main`, and `SystemExit(main())` wrapper.
+  - [ ] Poetry exposes a `jeeves = "jeeves_core.cli:main"` console script when package mode is enabled.
+  - [ ] `./jeeves.py --help` and `poetry run jeeves --help` both work.
+  - [ ] The implementation stage still runs before the review stage for each selected issue.
+  - [ ] A loop-level test uses a fake backend to verify implementation/review sequencing without live OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change prompt wording, issue selection, or OpenCode commands in this issue except where required by imports.

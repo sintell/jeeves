@@ -1,0 +1,21 @@
+# Issue 6: Extract issue tracker module
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 2, Issue 5
+- **Related issues**: Uses the tests from Issue 2 as a safety net. Enables Issue 12 to orchestrate issues through a focused domain module.
+- **Problem**: Issue parsing, source selection, and file scanning are domain logic but currently sit beside terminal rendering, subprocess management, and CLI code.
+- **What to build**: Move issue-related data structures and functions into `jeeves_core/issues.py` with clear responsibilities.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `IssueSelection` moves to `jeeves_core/issues.py`.
+  - [ ] `extract_next_issue`, `extract_issue_by_title`, `issue_files`, `issue_source_description`, and `find_next_issue` move to `jeeves_core/issues.py`.
+  - [ ] The module exposes pure parsing helpers that can be tested without running the CLI.
+  - [ ] `jeeves.py` imports issue functions from the new module.
+  - [ ] No issue selection behavior changes unless tests and `Results` explicitly document a deliberate bug fix.
+  - [ ] Issue parser tests from Issue 2 pass unchanged or with only import-path updates.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change the issue Markdown schema. Do not add issue writing/updating automation in this issue.

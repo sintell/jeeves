@@ -1,0 +1,23 @@
+# Issue 34: Add machine-readable issue status updates
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 17, Issue 22, Issue 23
+- **Related issues**: Builds on parsed issue sections from Issue 17, state tracking from Issue 22, and manifests from Issue 23. Complements issue locking in Issue 30 and resumable runs in Issue 24.
+- **Problem**: Jeeves infers issue state from Markdown text only. That keeps the issue files human-friendly, but it makes it difficult to correlate selected issues with run state, manifests, locks, and resumed stages without fragile text matching.
+- **What to build**: Add machine-readable issue/run correlation metadata while preserving the human-authored Markdown issue format as the source of truth.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Each run can correlate an issue file and issue title with a stable manifest issue entry.
+  - [ ] Machine-readable status lives in the manifest or a sidecar file unless a hidden Markdown metadata block is explicitly justified.
+  - [ ] Human-facing issue Markdown remains understandable and does not require users to edit machine metadata manually.
+  - [ ] Status metadata records selected, in-progress, completed, failed, interrupted, and reviewed states when available.
+  - [ ] Metadata references issue locks when Issue 30 lock support is present.
+  - [ ] Resume logic can use metadata to validate that it is continuing the intended issue.
+  - [ ] Tests cover metadata creation, update, correlation after issue-file edits that do not change the title, and refusal when title/file identity no longer matches.
+  - [ ] README documents where machine-readable status lives and how it relates to Markdown issue status.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not replace Markdown issues with a database. Do not require authors to maintain generated metadata manually.

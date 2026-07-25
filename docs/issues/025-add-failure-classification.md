@@ -1,0 +1,23 @@
+# Issue 25: Add failure classification
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 14, Issue 22
+- **Related issues**: Builds on structured report parsing from Issue 14 and state tracking from Issue 22. Makes manifests in Issue 23 and resumability in Issue 24 more reliable.
+- **Problem**: Harness failures currently terminate through generic fatal messages. Users and future automation cannot reliably distinguish backend startup failure, backend run failure, missing report, invalid report, validation failure, interruption, or internal harness errors.
+- **What to build**: Introduce stable failure categories and use them consistently in errors, logs, manifests, and tests.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Failure categories include at least `backend_start_failed`, `backend_run_failed`, `missing_report`, `invalid_report`, `validation_failed`, `interrupted`, and `internal_error` or equivalent names.
+  - [ ] User-facing error messages still start with `jeeves:` and include concise context.
+  - [ ] Logs include the stable failure category, issue title when known, stage name when known, and relevant artifact paths.
+  - [ ] Run manifest records the failure category and message when Issue 23 manifest support is present.
+  - [ ] Missing final reports and invalid structured reports produce different categories.
+  - [ ] Backend process non-zero exit and backend startup failure produce different categories.
+  - [ ] Tests cover each failure category without running live OpenCode where possible.
+  - [ ] README or developer docs mention stable failure categories if they are user-visible.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add retry policy. Do not change final report prompt contracts except where needed for structured validation already covered by Issue 14.

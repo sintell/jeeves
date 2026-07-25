@@ -1,0 +1,22 @@
+# Issue 1: Introduce Poetry dev toolchain
+
+- **Type**: Tooling
+- **Status**: Open
+- **Blocked by**: None
+- **Related issues**: Enables Issue 2, Issue 3, Issue 4, and every later refactor issue by providing repeatable local quality gates.
+- **Problem**: The project is a single executable script with no package metadata, lockfile, or standard commands for tests, linting, and type checking. Refactoring the harness without repeatable tooling increases regression risk.
+- **What to build**: Add Poetry project metadata and configure `pytest`, `ruff`, and `mypy` as development tools while keeping runtime dependencies empty. Keep Poetry in non-package mode until the `jeeves_core` package is introduced in Issue 5.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `pyproject.toml` exists with Poetry metadata for the `jeeves` project.
+  - [ ] `pyproject.toml` uses `package-mode = false` or an equivalent documented choice until Issue 5 creates the package namespace.
+  - [ ] Runtime dependencies remain standard-library-only.
+  - [ ] Dev dependencies include `pytest`, `ruff`, and `mypy`.
+  - [ ] Ruff is configured for Python 3.10-compatible code and import sorting.
+  - [ ] Mypy is configured with a practical baseline for the current script and future tests.
+  - [ ] `poetry.lock` is generated and committed.
+  - [ ] `.gitignore` ignores Poetry/test/lint caches such as `.venv/`, `.pytest_cache/`, `.ruff_cache/`, and `.mypy_cache/`.
+  - [ ] README documents `poetry install`, `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+  - [ ] `poetry run python jeeves.py --help` succeeds.
+- **Non-goals**: Do not split `jeeves.py` into modules in this issue. Do not add runtime third-party dependencies.

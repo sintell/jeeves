@@ -1,0 +1,21 @@
+# Issue 9: Extract agent event module
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 3, Issue 7
+- **Related issues**: Prepares Issue 10 stream extraction and Issue 11 backend isolation. The tests from Issue 3 are the primary safety net.
+- **Problem**: OpenCode event parsing, report detection, live-message filtering, usage accounting, and debug descriptions are backend-specific concerns embedded in the runner path.
+- **What to build**: Move event-related OpenCode logic into `jeeves_core/agent/events.py`.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `jeeves_core/agent/__init__.py` exists.
+  - [ ] `OpenCodeEvent`, `parse_opencode_event`, `event_report`, `event_live_message`, `describe_opencode_output_line`, and thinking-text detection move to `jeeves_core/agent/events.py`.
+  - [ ] Usage accounting lives in a module with a clear dependency direction, either `jeeves_core/reports.py` or `jeeves_core/agent/events.py`.
+  - [ ] Event logging remains available through a function with the same behavior as current `log_opencode_event`.
+  - [ ] The runner imports event helpers from the new module.
+  - [ ] OpenCode event tests from Issue 3 pass with import-path updates only.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change the OpenCode JSON event contract. Do not introduce support for non-OpenCode providers in this issue.

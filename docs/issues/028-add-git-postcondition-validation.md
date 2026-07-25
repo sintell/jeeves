@@ -1,0 +1,24 @@
+# Issue 28: Add git postcondition validation
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 14, Issue 15, Issue 27
+- **Related issues**: Builds on preflight validation in Issue 15, structured reports in Issue 14, and harness-owned gates in Issue 27. Supports resumability in Issue 24 and isolated worktrees in Issue 29.
+- **Problem**: Implementation reports include branch and commit fields, but Jeeves does not independently verify that the reported commit exists, that HEAD is expected, or that issue-file updates happened as required.
+- **What to build**: Add postcondition validation after implementation and review stages using git and issue-file checks.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Implementation validation verifies the reported branch exists or matches the current branch according to the selected policy.
+  - [ ] Implementation validation verifies the reported commit exists in the repository.
+  - [ ] Implementation validation verifies HEAD matches the reported commit when the workflow requires the agent to commit task work.
+  - [ ] Implementation validation verifies the selected issue section was updated after implementation.
+  - [ ] Review validation verifies the reviewed commit exists and matches the implementation commit when appropriate.
+  - [ ] Validation failures include clear messages and stable failure categories.
+  - [ ] Validation results are logged and recorded in the run manifest when available.
+  - [ ] Tests use temporary git repositories and do not require live OpenCode.
+  - [ ] README documents postcondition assumptions and how to handle validation failures.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not rewrite git history. Do not auto-fix incorrect agent commits. Do not force-push or amend commits.

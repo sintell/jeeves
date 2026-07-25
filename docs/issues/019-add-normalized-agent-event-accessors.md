@@ -1,0 +1,22 @@
+# Issue 19: Add normalized agent event accessors
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 9
+- **Related issues**: Builds on event extraction from Issue 9 and prepares normalized timelines in Issue 33. Keeps backend isolation in Issue 11 simpler by making event-field access consistent.
+- **Problem**: Event handling repeatedly reaches into raw event dictionaries for `part.type`, `part.text`, tool metadata, and OpenAI phase metadata. The repeated access pattern is noisy and increases the risk that future event handling code interprets missing or malformed fields differently.
+- **What to build**: Add small event accessor helpers and use them throughout event reporting, live-message filtering, logging, and debug descriptions.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Helpers exist for `event_text(event)`, `event_part_type(event)`, `event_tool(event)`, `event_title(event)`, `event_openai_phase(event)`, and `is_text_event(event)` or equivalent names.
+  - [ ] Thinking/reasoning detection uses normalized accessors instead of manually traversing metadata in multiple places.
+  - [ ] Report extraction uses normalized event text access.
+  - [ ] Live-message extraction uses normalized event text and phase access.
+  - [ ] Debug descriptions use normalized accessors and remain at least as informative as before.
+  - [ ] Event logging behavior remains unchanged except for import paths and internal helper usage.
+  - [ ] Tests cover missing `part`, non-dict metadata, missing OpenAI metadata, text events, tool events, and thinking/reasoning events.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change the raw OpenCode JSON event schema. Do not implement provider-neutral event normalization beyond helpers needed by current code.

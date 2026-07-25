@@ -1,0 +1,22 @@
+# Issue 18: Model stage contracts
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 7
+- **Related issues**: Builds on prompt/report extraction in Issue 7. Reduces duplicated implementation/review flow before Issue 12 moves loop orchestration. Supports stage artifacts in Issue 13, structured reports in Issue 14, and the state machine in Issue 22.
+- **Problem**: Implementation and review are represented by ad hoc code paths in `run_iteration`. Each path manually wires prompt construction, report prefixes, artifact names, runner invocation, report formatting, and logging.
+- **What to build**: Introduce an explicit stage contract type, such as `StageSpec`, that describes how each harness stage is built and validated.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] A stage contract type exists with fields for `name`, `prompt_builder`, `expected_report_prefixes`, `artifact_slug`, and `requires_issue_reload` or equivalent responsibilities.
+  - [ ] Implementation and review stages are declared as data/configuration rather than duplicated inline logic.
+  - [ ] Stage execution uses the same shared path for runner invocation, report prefix validation, final report formatting, token logging, and elapsed-time logging.
+  - [ ] Review still reloads the issue section after implementation so review sees updated issue content.
+  - [ ] Implementation still runs before review for each selected issue.
+  - [ ] Stage names are suitable for later artifact names and run manifests.
+  - [ ] Tests use a fake runner/backend to verify stage ordering, expected prefixes, and issue reload behavior.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add new stages. Do not change prompt wording. Do not introduce resumability or state-machine persistence in this issue.

@@ -1,0 +1,24 @@
+# Issue 31: Add dry-run planning mode
+
+- **Type**: Harness UX
+- **Status**: Open
+- **Blocked by**: Issue 12, Issue 23
+- **Related issues**: Uses loop extraction from Issue 12 and manifest/artifact planning from Issue 23. Helps users inspect work before enabling isolated worktrees in Issue 29 or quality gates in Issue 27.
+- **Problem**: Users cannot preview what Jeeves will do without starting OpenCode. This makes it harder to verify issue selection, prompts, stage sequence, artifact paths, and backend command intent.
+- **What to build**: Add a `--dry-run` mode that plans a run but performs no agent execution or issue/code changes.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] CLI accepts `--dry-run`.
+  - [ ] Dry run selects and prints the issue file and issue title that would run first.
+  - [ ] Dry run prints planned stage names in execution order.
+  - [ ] Dry run prints prompt snapshot destinations and raw output artifact destinations when they can be determined.
+  - [ ] Dry run prints a backend command summary without starting OpenCode.
+  - [ ] Dry run does not modify issue files, source files, git state, logs, or manifests unless an explicit documented preview artifact option is enabled.
+  - [ ] Dry run exits successfully when the plan is valid and non-zero when normal preflight validation fails.
+  - [ ] Tests verify no backend calls occur and no files are modified beyond allowed preview artifacts.
+  - [ ] README documents dry-run usage.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not ask the LLM to produce an action plan. Do not simulate git commits or quality gate results.

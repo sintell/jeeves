@@ -1,0 +1,21 @@
+# Issue 15: Add harness preflight validation
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 12
+- **Related issues**: Strengthens CLI behavior after orchestration is isolated. Complements Issue 16 by failing early before child processes are started.
+- **Problem**: Validation checks readable issue/instruction sources and OpenCode availability, but the harness can still fail later for avoidable reasons such as non-git workspaces or ambiguous issue-source options.
+- **What to build**: Add focused preflight checks that catch unsupported run conditions before starting OpenCode.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Preflight verifies the current working directory is inside a git repository before any OpenCode server starts.
+  - [ ] Preflight verifies exactly one effective issue source is used and documents current precedence if both `--issues-file` and `--issues-dir` remain allowed.
+  - [ ] Preflight verifies the instruction file and selected issue source paths are reported with clear absolute or cwd-relative paths in errors.
+  - [ ] Preflight errors use consistent `jeeves:` stderr messages.
+  - [ ] Tests cover success and failure paths without requiring live OpenCode.
+  - [ ] README documents the git repository requirement near usage or requirements.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not alter issue parsing behavior. Do not start or validate OpenCode server health beyond the existing binary availability check.

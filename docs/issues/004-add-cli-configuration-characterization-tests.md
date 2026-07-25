@@ -1,0 +1,22 @@
+# Issue 4: Add CLI configuration characterization tests
+
+- **Type**: Test
+- **Status**: Open
+- **Blocked by**: Issue 1
+- **Related issues**: Protects Issue 5 and Issue 12 while the CLI and package entrypoint are moved. Complements Issue 2 and Issue 3 by covering user-facing configuration behavior.
+- **Problem**: `parse_args` supports several calling forms and validation rules, but there are no tests to prevent regressions during the package split.
+- **What to build**: Add pytest coverage for argument parsing and configuration defaults.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Tests cover the legacy positional form `ISSUES_FILE INSTRUCTION_FILE ITERATIONS`.
+  - [ ] Tests cover `--issues-file INSTRUCTION_FILE ITERATIONS`.
+  - [ ] Tests cover `--issues-dir INSTRUCTION_FILE ITERATIONS`.
+  - [ ] Tests cover `--model`, `--debug`, and `--keep-temp`.
+  - [ ] Tests cover invalid iteration values failing with an argparse error.
+  - [ ] Tests verify the default model remains unchanged unless a separate issue changes it.
+  - [ ] Tests do not require `opencode` to be installed because validation is not part of argument parsing.
+  - [ ] `poetry run pytest tests/test_cli.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes or the issue records any intentional baseline limitation in `Results`.
+- **Non-goals**: Do not move CLI code into a package in this issue. Do not change command-line compatibility.

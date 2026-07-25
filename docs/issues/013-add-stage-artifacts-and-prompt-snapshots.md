@@ -1,0 +1,22 @@
+# Issue 13: Add stage artifacts and prompt snapshots
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 11, Issue 12
+- **Related issues**: Builds on the stage/backend boundary from Issue 11 and Issue 12. Supports debugging structured reports in Issue 14.
+- **Problem**: Raw OpenCode output files currently use fixed names per temp directory, which makes multi-iteration artifact inspection ambiguous. Prompt text is not saved as a first-class artifact.
+- **What to build**: Create stable per-iteration, per-stage artifact paths for raw output and prompt snapshots.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Implementation and review raw outputs use distinct iteration/stage filenames such as `iteration-001-implement.output` and `iteration-001-review.output`.
+  - [ ] Implementation and review prompts are written to prompt snapshot files before invoking the backend.
+  - [ ] Artifact paths are logged in `jeeves.log`.
+  - [ ] `--keep-temp` preserves all per-stage artifacts for all iterations.
+  - [ ] Normal runs without `--keep-temp` still clean up temporary artifacts.
+  - [ ] Existing console output remains concise and does not dump prompt bodies.
+  - [ ] Tests verify artifact path generation without invoking OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change prompt content or final report parsing in this issue.

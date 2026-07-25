@@ -1,0 +1,23 @@
+# Issue 26: Add token and cost budgets
+
+- **Type**: Harness control
+- **Status**: Open
+- **Blocked by**: Issue 14, Issue 23
+- **Related issues**: Uses token usage from structured reports and event processing, plus the run manifest from Issue 23. Complements harness-owned quality gates in Issue 27 by adding another independent stop condition.
+- **Problem**: Jeeves logs token usage only after stages finish. Users cannot set a maximum run budget or prevent later stages from starting after a budget is already exceeded.
+- **What to build**: Add optional token and cost budget configuration with safe default behavior.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] CLI or configuration supports optional maximum tokens per stage and per run.
+  - [ ] Cost budget support is optional and only enabled when pricing information is explicitly configured.
+  - [ ] Default behavior remains unchanged when no budgets are configured.
+  - [ ] Accumulated usage is checked before starting each new stage and after each completed stage.
+  - [ ] Budget breaches stop future stages with a clear failure classification rather than silently continuing.
+  - [ ] Budget decisions are logged and recorded in the run manifest when available.
+  - [ ] Tests cover no-budget behavior, stage budget breach, run budget breach, and configured cost calculation.
+  - [ ] README documents budget options and limitations.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not interrupt a currently running backend process solely because of projected token usage. Do not fetch live pricing from external services.

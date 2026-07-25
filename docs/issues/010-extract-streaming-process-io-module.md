@@ -1,0 +1,21 @@
+# Issue 10: Extract streaming process IO module
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 3, Issue 8, Issue 9
+- **Related issues**: Separates low-level IO before Issue 11 isolates OpenCode-specific subprocess execution.
+- **Problem**: PTY output chunking, line buffering, raw stream file writes, and event handling are intertwined inside the OpenCode runner.
+- **What to build**: Move generic stream processing into `jeeves_core/agent/streaming.py` and test it without spawning OpenCode.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `stream_process_output` moves to `jeeves_core/agent/streaming.py` or an equivalent name that reflects generic FD-to-line streaming.
+  - [ ] Tests cover complete lines split across chunks.
+  - [ ] Tests cover a final pending line without a trailing newline.
+  - [ ] Tests cover raw output being written to the configured output file.
+  - [ ] `OpenCodeRunner` imports the streaming helper from the new module.
+  - [ ] Stream tests avoid launching OpenCode and use controlled file descriptors or an equivalent test seam.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not replace PTY execution with asyncio. Do not change subprocess command arguments in this issue.

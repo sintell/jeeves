@@ -1,0 +1,23 @@
+# Issue 30: Add issue locking
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Blocked by**: Issue 23
+- **Related issues**: Uses the run manifest from Issue 23 and complements isolated worktrees in Issue 29. Improves safety for concurrent Jeeves processes or multiple agents.
+- **Problem**: Multiple Jeeves processes can select the same first open issue and run concurrently. That can duplicate commits, race on issue-file updates, and make review results unreliable.
+- **What to build**: Add per-issue locking so only one Jeeves run owns a selected issue at a time.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Lock files or equivalent lock records include issue file, issue title, run id, process id, hostname, start time, and artifact path.
+  - [ ] Issue selection skips or refuses locked issues according to a documented policy.
+  - [ ] A second Jeeves process cannot acquire the same issue lock while the first lock is active.
+  - [ ] Completed runs release locks.
+  - [ ] Interrupted or failed runs leave enough lock metadata for resume or manual inspection.
+  - [ ] Stale lock detection is implemented conservatively and requires explicit user action before stealing a lock.
+  - [ ] Tests cover lock acquisition, lock refusal, release, and stale-lock reporting using temporary files.
+  - [ ] README documents lock behavior and manual recovery.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement distributed locking across network filesystems. Do not silently delete locks from failed runs.

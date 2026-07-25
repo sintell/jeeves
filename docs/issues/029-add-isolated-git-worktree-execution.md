@@ -1,0 +1,24 @@
+# Issue 29: Add isolated git worktree execution
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Blocked by**: Issue 15, Issue 28
+- **Related issues**: Builds on preflight validation from Issue 15 and git postcondition validation from Issue 28. Reduces collision risk alongside issue locking in Issue 30.
+- **Problem**: Jeeves currently runs the agent in the user's active worktree. Long autonomous runs can collide with user edits, other agents, or unrelated local changes.
+- **What to build**: Add an optional isolated git worktree execution mode for issue runs.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] CLI supports an explicit worktree mode such as `--worktree-dir PATH` or equivalent.
+  - [ ] Worktree mode creates or reuses a safe per-issue worktree path with a deterministic naming scheme.
+  - [ ] Worktree mode creates or selects an appropriate task branch without touching unrelated user changes in the original worktree.
+  - [ ] Agent backend `cwd` points to the isolated worktree while artifacts remain discoverable from the original invocation.
+  - [ ] Postcondition validation runs in the same worktree where the agent worked.
+  - [ ] Cleanup behavior is explicit: worktrees are kept by default unless a safe cleanup option is configured.
+  - [ ] Logs and manifests record original cwd, worktree cwd, branch, and issue file path handling.
+  - [ ] Tests use temporary git repositories and verify worktree creation without live OpenCode.
+  - [ ] README documents when to use worktree mode and its cleanup expectations.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not make worktree mode mandatory. Do not delete user worktrees automatically without an explicit safe option.

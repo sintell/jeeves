@@ -1,0 +1,21 @@
+# Issue 14: Add structured final report parsing
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 7, Issue 12
+- **Related issues**: Uses prompt contracts extracted in Issue 7. Complements Issue 13 by making saved artifacts easier to correlate with structured stage outcomes.
+- **Problem**: The harness only checks that final reports start with the expected prefix. It does not parse required fields such as branch, commit, quality gates, findings, or assumptions.
+- **What to build**: Parse implementation and review final reports into structured result objects while preserving the existing human-readable output.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Implementation reports are parsed into fields for issue title, branch, commit, quality gates, assumptions, and follow-up.
+  - [ ] Review reports are parsed into fields for issue title, reviewed commit, findings, and review notes.
+  - [ ] Missing required fields produce a clear harness error that names the missing field and stage.
+  - [ ] Parsed fields are logged in `jeeves.log`.
+  - [ ] Console output remains compatible with the current formatted report text.
+  - [ ] Tests cover valid implementation reports, valid review reports, missing fields, and unrelated text before/after report blocks if supported.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not ask the LLM for JSON output in this issue. Do not change the final report wording unless required to make existing contracts explicit.

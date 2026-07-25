@@ -1,0 +1,21 @@
+# Issue 16: Add graceful interrupt cleanup
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 11, Issue 12
+- **Related issues**: Uses the backend/server lifecycle boundary from Issue 11 and the loop ownership from Issue 12. Complements Issue 13 because preserved artifacts should remain useful after interrupted runs.
+- **Problem**: Long-running agent harnesses need predictable behavior when interrupted. The current code attempts cleanup in normal `finally` paths but does not define a clear cancellation contract for Ctrl-C or termination during implementation/review stages.
+- **What to build**: Add explicit interrupt handling that stops child processes, stops the OpenCode server, logs partial state, and exits with a clear status.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Keyboard interrupt during implementation or review terminates the active `opencode run` process.
+  - [ ] Keyboard interrupt stops the OpenCode web server before process exit.
+  - [ ] Partial stage artifacts remain available when `--keep-temp` is set.
+  - [ ] `jeeves.log` records that the run was interrupted and which issue/stage was active if known.
+  - [ ] The CLI exits non-zero on interruption with a clear `jeeves:` message.
+  - [ ] Tests cover cancellation behavior through a fake backend or controllable process seam rather than live OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement resumable runs in this issue. Do not change how completed issues are selected.

@@ -1,0 +1,21 @@
+# Issue 7: Extract prompt and report modules
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 3, Issue 5
+- **Related issues**: Prompt contracts are consumed by Issue 12 orchestration and strengthened by Issue 14 structured report parsing.
+- **Problem**: Implementation prompts, review prompts, report formatting, expected report prefixes, and token summaries are core harness contracts but are embedded in the monolithic script.
+- **What to build**: Move prompt construction and final report formatting into focused modules with tests.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `build_prompt` and `build_review_prompt` move to `jeeves_core/prompts.py`.
+  - [ ] Expected final report prefixes are represented as named constants or explicit stage configuration values.
+  - [ ] `UsageTotals` and `format_report` move to `jeeves_core/reports.py` unless Issue 9 moves usage accounting first for a better dependency direction.
+  - [ ] Tests assert that implementation prompts include the instruction file text, issue file path, issue section, and `Implemented issue` contract.
+  - [ ] Tests assert that review prompts include latest-commit review scope, review-note acceptance criteria format, issue file path, and `Reviewed issue` contract.
+  - [ ] `jeeves.py` imports prompt/report functions from the new modules.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not redesign prompt wording beyond import-safe extraction. Do not parse structured final reports in this issue.

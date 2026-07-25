@@ -1,0 +1,24 @@
+# Issue 24: Add resumable runs
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 16, Issue 23, Issue 25
+- **Related issues**: Uses interrupt cleanup from Issue 16, run manifests from Issue 23, and failure classification from Issue 25. Interacts with issue locking in Issue 30 and git postcondition validation in Issue 28.
+- **Problem**: Failed or interrupted runs require manual inspection and restart. Because the harness can modify issues, code, branches, commits, logs, and artifacts, a naive restart can duplicate work or review the wrong commit.
+- **What to build**: Add a safe resume mode that continues from the last validated incomplete stage recorded in a run manifest.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] CLI accepts `--resume MANIFEST_PATH` or an equivalent explicit resume argument.
+  - [ ] Resume validates that the current repository, issue file, issue title, and relevant git state match the manifest before continuing.
+  - [ ] Resume can continue when implementation never started.
+  - [ ] Resume can continue from implementation completed but review not completed.
+  - [ ] Resume can continue from interrupted review when validation confirms the reviewed commit is still appropriate.
+  - [ ] Resume refuses unsafe cases with a clear failure classification and no additional agent run.
+  - [ ] Resumed stages append or clearly version artifacts without overwriting useful prior artifacts.
+  - [ ] Tests cover safe resume and unsafe resume using fake backends and temporary files.
+  - [ ] README documents resume behavior and safety checks.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement automatic retries. Do not resume from arbitrary hand-edited manifests. Do not infer resume state from logs alone.

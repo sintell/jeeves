@@ -1,0 +1,23 @@
+# Issue 33: Add event timeline output
+
+- **Type**: Harness observability
+- **Status**: Open
+- **Blocked by**: Issue 9, Issue 19, Issue 23
+- **Related issues**: Builds on event extraction from Issue 9, normalized accessors from Issue 19, and manifest indexing from Issue 23. Benefits secret redaction from Issue 32.
+- **Problem**: `jeeves.log` is readable but not ideal for debugging long runs, tool sequences, stage timing, or automation. Raw OpenCode JSON is backend-specific and contains more detail than most harness diagnostics need.
+- **What to build**: Write a normalized JSONL event timeline for each run.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Timeline file path is recorded in the run manifest.
+  - [ ] Timeline events include timestamp, run id, iteration number when known, issue title when known, stage name when known, event type, and concise payload.
+  - [ ] Timeline includes stage start, stage finish, tool use, assistant text summaries, token usage, validation events, failure events, and artifact paths.
+  - [ ] Timeline uses normalized event accessors instead of raw dictionary traversal.
+  - [ ] Timeline output is JSONL and remains parseable when individual event payloads contain newlines.
+  - [ ] Secret redaction is applied when Issue 32 redaction support is present.
+  - [ ] Tests validate JSONL structure, required fields, event ordering, and redaction interaction when available.
+  - [ ] README documents timeline location and intended debugging use.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not replace raw OpenCode output files. Do not send telemetry to external services.
