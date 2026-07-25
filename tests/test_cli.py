@@ -430,6 +430,92 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert "/caveman-review" not in output
 
 
+def test_run_iteration_reloads_issue_section_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-18-stage-contracts",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "018-issue.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 18: Model stage contracts",
+            "",
+            "- **Status**: Open",
+            "- **Results**:",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = Config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    requests: list[AgentRequest] = []
+    updated_issue_text = "\n".join(
+        [
+            "# Issue 18: Model stage contracts",
+            "",
+            "- **Status**: Open",
+            "- **Results**: implementation updated issue file",
+        ]
+    )
+
+    class ReloadingBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                issue_file.write_text(updated_issue_text, encoding="utf-8")
+                report = "\n".join(
+                    [
+                        "Implemented issue: Model stage contracts",
+                        "Branch: issue-18-stage-contracts",
+                        "Commit: abc123",
+                        "Quality gates: poetry run pytest",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Model stage contracts",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            ReloadingBackend(),
+            1,
+            issue_file,
+            issue_text,
+        )
+
+    assert issue_text in requests[0].prompt
+    assert "- **Results**: implementation updated issue file" in requests[1].prompt
+    assert "- **Results**: implementation updated issue file" not in requests[0].prompt
+
+
 def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

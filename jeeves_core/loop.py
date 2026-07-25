@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest
 from jeeves_core.config import Config
@@ -21,8 +23,10 @@ from jeeves_core.prompts import (
     build_review_prompt,
 )
 from jeeves_core.reports import (
+    ImplementationReport,
     ReportParseError,
     ReportValidationError,
+    ReviewReport,
     format_report,
     parse_implementation_report,
     parse_review_report,
@@ -47,6 +51,94 @@ class InterruptedRunError(Exception):
         if not details:
             return "interrupted"
         return "interrupted " + " ".join(details)
+
+
+@dataclass(frozen=True)
+class StageSpec:
+    name: str
+    prompt_builder: Callable[[Config, Path, str], str]
+    expected_report_prefixes: tuple[str, ...]
+    artifact_slug: str
+    requires_issue_reload: bool
+    report_parser: Callable[[str], object]
+    report_validator: Callable[[object, str, str, str], None]
+    report_logger: Callable[[LogWriter, object], None]
+
+
+def _build_implementation_stage_prompt(
+    config: Config, issue_file: Path, issue_text: str
+) -> str:
+    return build_prompt(config.instruction_file, issue_file, issue_text)
+
+
+def _build_review_stage_prompt(
+    config: Config, issue_file: Path, issue_text: str
+) -> str:
+    del config
+    return build_review_prompt(issue_file, issue_text)
+
+
+def _validate_implementation_stage_report(
+    report: object, issue_title: str, branch: str, commit: str
+) -> None:
+    implementation_report = cast(ImplementationReport, report)
+    validate_implementation_report(
+        implementation_report,
+        issue_title=issue_title,
+        branch=branch,
+        commit=commit,
+    )
+
+
+def _validate_review_stage_report(
+    report: object, issue_title: str, branch: str, commit: str
+) -> None:
+    del branch
+    review_report = cast(ReviewReport, report)
+    validate_review_report(review_report, issue_title=issue_title, commit=commit)
+
+
+def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
+    implementation_report = cast(ImplementationReport, report)
+    log.line(f"Implementation issue title: {implementation_report.issue_title}")
+    log.line(f"Implementation branch: {implementation_report.branch}")
+    log.line(f"Implementation commit: {implementation_report.commit}")
+    log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
+    log.line(f"Implementation assumptions: {implementation_report.assumptions}")
+    log.line(f"Implementation follow-up: {implementation_report.follow_up}")
+
+
+def _log_review_stage_report(log: LogWriter, report: object) -> None:
+    review_report = cast(ReviewReport, report)
+    log.line(f"Review issue title: {review_report.issue_title}")
+    log.line(f"Review commit: {review_report.reviewed_commit}")
+    log.line(f"Review findings: {review_report.findings}")
+    log.line(f"Review notes: {review_report.review_notes}")
+
+
+def stage_specs() -> tuple[StageSpec, ...]:
+    return (
+        StageSpec(
+            name="implementation",
+            prompt_builder=_build_implementation_stage_prompt,
+            expected_report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
+            artifact_slug="implement",
+            requires_issue_reload=False,
+            report_parser=parse_implementation_report,
+            report_validator=_validate_implementation_stage_report,
+            report_logger=_log_implementation_stage_report,
+        ),
+        StageSpec(
+            name="review",
+            prompt_builder=_build_review_stage_prompt,
+            expected_report_prefixes=REVIEW_REPORT_PREFIXES,
+            artifact_slug="review",
+            requires_issue_reload=True,
+            report_parser=parse_review_report,
+            report_validator=_validate_review_stage_report,
+            report_logger=_log_review_stage_report,
+        ),
+    )
 
 
 @contextmanager
@@ -106,70 +198,65 @@ def issue_heading_title(issue_text: str) -> tuple[str, str]:
     return issue_heading, issue_heading.split(": ", 1)[1]
 
 
-def run_iteration(
+def load_stage_issue_text(spec: StageSpec, issue_file: Path, issue_heading: str) -> str:
+    issue_text = extract_issue_by_title(issue_file, issue_heading)
+    if issue_text is None:
+        die(f"completed issue section disappeared before {spec.name}: {issue_heading}")
+    return issue_text
+
+
+def run_stage(
+    *,
+    spec: StageSpec,
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
     backend: AgentBackend,
     iteration_number: int,
     issue_file: Path,
+    issue_heading: str,
+    issue_title: str,
     issue_text: str,
 ) -> None:
-    output_tmp = build_stage_artifact_path(
-        tmp_dir, iteration_number, "implement", "output"
-    )
     prompt_snapshot = build_stage_artifact_path(
-        tmp_dir, iteration_number, "implement", "prompt.md"
+        tmp_dir, iteration_number, spec.artifact_slug, "prompt.md"
     )
-    review_output_tmp = build_stage_artifact_path(
-        tmp_dir, iteration_number, "review", "output"
+    output_tmp = build_stage_artifact_path(
+        tmp_dir, iteration_number, spec.artifact_slug, "output"
     )
-    review_prompt_snapshot = build_stage_artifact_path(
-        tmp_dir, iteration_number, "review", "prompt.md"
-    )
-    issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    print(style(issue_heading, BOLD))
-
-    prompt = build_prompt(config.instruction_file, issue_file, issue_text)
+    prompt = spec.prompt_builder(config, issue_file, issue_text)
     prompt_snapshot.write_text(prompt, encoding="utf-8")
 
-    log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
-    log.line(f"Issue: {issue_heading}")
-    log.line(f"Issue file: {issue_file}")
-    log.line(f"Temp dir: {tmp_dir}")
-    log.line(f"Implementation prompt: {prompt_snapshot}")
-    log.line(f"Implementation output: {output_tmp}")
-    implementation_branch, implementation_commit = current_git_context()
+    stage_label = spec.name.capitalize()
+    log.line(f"=== {stage_label} {iteration_number}/{config.iterations} ===")
+    log.line(f"{stage_label} prompt: {prompt_snapshot}")
+    log.line(f"{stage_label} output: {output_tmp}")
+    branch, commit = current_git_context()
 
     with interrupt_guard(
         log,
         issue_heading=issue_heading,
-        stage="implementation",
+        stage=spec.name,
         output_file=output_tmp,
     ):
         result = backend.run(
             AgentRequest(
                 prompt=prompt,
-                report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
+                report_prefixes=spec.expected_report_prefixes,
                 output_file=output_tmp,
             )
         )
         if result.returncode != 0:
-            die(f"opencode run failed while handling: {issue_heading}")
+            die(f"opencode {spec.name} failed while handling: {issue_heading}")
         if result.report is None:
             die(
                 "opencode did not return a final report starting with "
-                f"'{IMPLEMENTATION_REPORT_PREFIXES[0]}' for: {issue_heading}"
+                f"'{spec.expected_report_prefixes[0]}' for: {issue_heading}"
             )
 
         try:
-            implementation_report = parse_implementation_report(result.report)
-            validate_implementation_report(
-                implementation_report,
-                issue_title=selected_issue_title,
-                branch=implementation_branch,
-                commit=implementation_commit,
-            )
+            parsed_report = spec.report_parser(result.report)
+            spec.report_validator(parsed_report, issue_title, branch, commit)
         except (ReportParseError, ReportValidationError) as exc:
             die(str(exc))
 
@@ -181,71 +268,45 @@ def run_iteration(
         )
         print(final_report, end="\n\n\n")
 
-        log.line(f"Token usage: {result.usage.summary()}")
-        log.line(f"Elapsed: {result.elapsed_seconds:.2f}s")
-        log.line(f"Implementation issue title: {implementation_report.issue_title}")
-        log.line(f"Implementation branch: {implementation_report.branch}")
-        log.line(f"Implementation commit: {implementation_report.commit}")
-        log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
-        log.line(f"Implementation assumptions: {implementation_report.assumptions}")
-        log.line(f"Implementation follow-up: {implementation_report.follow_up}")
+        log.line(f"{stage_label} token usage: {result.usage.summary()}")
+        log.line(f"{stage_label} elapsed: {result.elapsed_seconds:.2f}s")
+        spec.report_logger(log, parsed_report)
 
-    review_issue_text = extract_issue_by_title(issue_file, issue_heading)
-    if review_issue_text is None:
-        die(f"completed issue section disappeared before review: {issue_heading}")
 
-    review_prompt = build_review_prompt(issue_file, review_issue_text)
-    review_prompt_snapshot.write_text(review_prompt, encoding="utf-8")
-    log.line(f"=== Review {iteration_number}/{config.iterations} ===")
-    log.line(f"Review prompt: {review_prompt_snapshot}")
-    log.line(f"Review output: {review_output_tmp}")
-    _, review_commit = current_git_context()
+def run_iteration(
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    backend: AgentBackend,
+    iteration_number: int,
+    issue_file: Path,
+    issue_text: str,
+) -> None:
+    issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    print(style(issue_heading, BOLD))
 
-    with interrupt_guard(
-        log,
-        issue_heading=issue_heading,
-        stage="review",
-        output_file=review_output_tmp,
-    ):
-        review_result = backend.run(
-            AgentRequest(
-                prompt=review_prompt,
-                report_prefixes=REVIEW_REPORT_PREFIXES,
-                output_file=review_output_tmp,
-            )
+    log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
+    log.line(f"Issue: {issue_heading}")
+    log.line(f"Issue file: {issue_file}")
+    log.line(f"Temp dir: {tmp_dir}")
+
+    stage_issue_text = issue_text
+    for spec in stage_specs():
+        if spec.requires_issue_reload:
+            stage_issue_text = load_stage_issue_text(spec, issue_file, issue_heading)
+
+        run_stage(
+            spec=spec,
+            config=config,
+            log=log,
+            tmp_dir=tmp_dir,
+            backend=backend,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_heading=issue_heading,
+            issue_title=selected_issue_title,
+            issue_text=stage_issue_text,
         )
-        if review_result.returncode != 0:
-            die(f"opencode review failed while handling: {issue_heading}")
-        if review_result.report is None:
-            die(
-                "opencode did not return a final report starting with "
-                f"'{REVIEW_REPORT_PREFIXES[0]}' for: {issue_heading}"
-            )
-
-        try:
-            parsed_review_report = parse_review_report(review_result.report)
-            validate_review_report(
-                parsed_review_report,
-                issue_title=selected_issue_title,
-                commit=review_commit,
-            )
-        except (ReportParseError, ReportValidationError) as exc:
-            die(str(exc))
-
-        review_final_report = format_report(
-            review_result.report,
-            review_result.usage,
-            review_result.elapsed_seconds,
-            line_formatter=lambda line: style(line, MUTED),
-        )
-        print(review_final_report, end="\n\n\n")
-
-        log.line(f"Review token usage: {review_result.usage.summary()}")
-        log.line(f"Review elapsed: {review_result.elapsed_seconds:.2f}s")
-        log.line(f"Review issue title: {parsed_review_report.issue_title}")
-        log.line(f"Review commit: {parsed_review_report.reviewed_commit}")
-        log.line(f"Review findings: {parsed_review_report.findings}")
-        log.line(f"Review notes: {parsed_review_report.review_notes}")
 
 
 def run_loop(

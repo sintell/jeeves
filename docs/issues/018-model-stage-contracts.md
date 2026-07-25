@@ -6,17 +6,17 @@
 - **Related issues**: Builds on prompt/report extraction in Issue 7. Reduces duplicated implementation/review flow before Issue 12 moves loop orchestration. Supports stage artifacts in Issue 13, structured reports in Issue 14, and the state machine in Issue 22.
 - **Problem**: Implementation and review are represented by ad hoc code paths in `run_iteration`. Each path manually wires prompt construction, report prefixes, artifact names, runner invocation, report formatting, and logging.
 - **What to build**: Introduce an explicit stage contract type, such as `StageSpec`, that describes how each harness stage is built and validated.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add stage contract dataclass and shared stage execution path in `jeeves_core.loop`, model implementation/review as stage specs wired to existing prompt/report helpers, preserve implementation-then-review order with review issue reload, and cover ordering/prefix/reload behavior with fake-backend tests plus `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `StageSpec`-driven stage definitions and shared stage execution in `jeeves_core.loop`, kept implementation before review with review-time issue reload, and added fake-backend coverage for stage ordering, expected prefixes, and reload behavior. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] A stage contract type exists with fields for `name`, `prompt_builder`, `expected_report_prefixes`, `artifact_slug`, and `requires_issue_reload` or equivalent responsibilities.
-  - [ ] Implementation and review stages are declared as data/configuration rather than duplicated inline logic.
-  - [ ] Stage execution uses the same shared path for runner invocation, report prefix validation, final report formatting, token logging, and elapsed-time logging.
-  - [ ] Review still reloads the issue section after implementation so review sees updated issue content.
-  - [ ] Implementation still runs before review for each selected issue.
-  - [ ] Stage names are suitable for later artifact names and run manifests.
-  - [ ] Tests use a fake runner/backend to verify stage ordering, expected prefixes, and issue reload behavior.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] A stage contract type exists with fields for `name`, `prompt_builder`, `expected_report_prefixes`, `artifact_slug`, and `requires_issue_reload` or equivalent responsibilities.
+  - [x] Implementation and review stages are declared as data/configuration rather than duplicated inline logic.
+  - [x] Stage execution uses the same shared path for runner invocation, report prefix validation, final report formatting, token logging, and elapsed-time logging.
+  - [x] Review still reloads the issue section after implementation so review sees updated issue content.
+  - [x] Implementation still runs before review for each selected issue.
+  - [x] Stage names are suitable for later artifact names and run manifests.
+  - [x] Tests use a fake runner/backend to verify stage ordering, expected prefixes, and issue reload behavior.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add new stages. Do not change prompt wording. Do not introduce resumability or state-machine persistence in this issue.
