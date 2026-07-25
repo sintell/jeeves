@@ -28,6 +28,27 @@ class UsageTotals:
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
 
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> UsageTotals:
+        return cls(
+            input_tokens=int_value(data.get("input_tokens")),
+            output_tokens=int_value(data.get("output_tokens")),
+            reasoning_tokens=int_value(data.get("reasoning_tokens")),
+            total_tokens=int_value(data.get("total_tokens")),
+            cache_write_tokens=int_value(data.get("cache_write_tokens")),
+            cache_read_tokens=int_value(data.get("cache_read_tokens")),
+        )
+
+    def __add__(self, other: UsageTotals) -> UsageTotals:
+        return UsageTotals(
+            input_tokens=self.input_tokens + other.input_tokens,
+            output_tokens=self.output_tokens + other.output_tokens,
+            reasoning_tokens=self.reasoning_tokens + other.reasoning_tokens,
+            total_tokens=self.total_tokens + other.total_tokens,
+            cache_write_tokens=self.cache_write_tokens + other.cache_write_tokens,
+            cache_read_tokens=self.cache_read_tokens + other.cache_read_tokens,
+        )
+
     def add_event(self, tokens: dict[str, object]) -> None:
         cache = tokens.get("cache")
         cache_dict = cache if isinstance(cache, dict) else {}

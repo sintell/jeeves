@@ -6,8 +6,12 @@ import uuid
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
+
+if TYPE_CHECKING:
+    from jeeves_core.budgets import BudgetDecision
 
 
 def _utc_now() -> str:
@@ -37,6 +41,7 @@ class RunManifest:
             "completed_iterations": 0,
             "failure_category": None,
             "failure_message": None,
+            "budget_config": None,
             "selected_issues": [],
         }
         self._write()
@@ -164,11 +169,16 @@ class RunManifest:
                 "review_commit": None,
                 "failure_category": None,
                 "failure_message": None,
+                "budget_checks": [],
                 "stages": [],
             }
         )
         self._write()
         return len(issues) - 1
+
+    def record_budget_config(self, *, budgets: dict[str, int | float | None]) -> None:
+        self._data["budget_config"] = budgets
+        self._write()
 
     def record_issue_state(self, issue_index: int, state: str) -> None:
         issue_entry = self._issue_entry(issue_index)
@@ -187,6 +197,26 @@ class RunManifest:
         issue_entry = self._issue_entry(issue_index)
         issue_entry["failure_category"] = failure_category
         issue_entry["failure_message"] = failure_message
+        self._write()
+
+    def record_budget_check(self, issue_index: int, decision: BudgetDecision) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        budget_checks_value = issue_entry.setdefault("budget_checks", [])
+        if not isinstance(budget_checks_value, list):
+            raise TypeError("manifest issue budget_checks must be a list")
+        budget_checks = budget_checks_value
+        budget_checks.append(
+            {
+                "timing": decision.timing,
+                "stage_name": decision.stage_name,
+                "scope": decision.scope,
+                "metric": decision.metric,
+                "status": decision.status,
+                "observed": decision.observed,
+                "limit": decision.limit,
+                "message": decision.message,
+            }
+        )
         self._write()
 
     def record_stage_start(

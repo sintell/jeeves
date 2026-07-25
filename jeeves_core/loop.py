@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest
+from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
 from jeeves_core.config import Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.issues import (
@@ -29,6 +30,7 @@ from jeeves_core.reports import (
     ReportParseError,
     ReportValidationError,
     ReviewReport,
+    UsageTotals,
     format_report,
     parse_implementation_report,
     parse_review_report,
@@ -548,6 +550,55 @@ def log_failure(log: LogWriter, details: FailureDetails) -> None:
     log.line(details.log_message())
 
 
+def log_budget_decision(log: LogWriter, decision: BudgetDecision) -> None:
+    observed = (
+        f"{decision.observed:.6f}"
+        if isinstance(decision.observed, float)
+        else str(decision.observed)
+    )
+    limit = (
+        f"{decision.limit:.6f}"
+        if isinstance(decision.limit, float)
+        else str(decision.limit)
+    )
+    log.line(
+        "Budget check: "
+        f"timing={decision.timing} stage={decision.stage_name} "
+        f"scope={decision.scope} metric={decision.metric} "
+        f"status={decision.status} observed={observed} limit={limit}"
+    )
+
+
+def enforce_budget_checks(
+    *,
+    config: Config,
+    log: LogWriter,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_title: str,
+    stage_name: str,
+    timing: Literal["before_stage", "after_stage"],
+    stage_usage: UsageTotals | None = None,
+) -> None:
+    decisions = evaluate_budgets(
+        config.runtime.budgets,
+        timing=timing,
+        stage_name=stage_name,
+        run_usage=accumulated_usage(manifest),
+        stage_usage=stage_usage,
+    )
+    for decision in decisions:
+        log_budget_decision(log, decision)
+        manifest.record_budget_check(issue_index, decision)
+        if decision.status == "exceeded":
+            die(
+                decision.message,
+                classification="budget_exceeded",
+                issue_title=issue_title,
+                stage=stage_name,
+            )
+
+
 def run_stage(
     *,
     spec: StageSpec,
@@ -749,6 +800,16 @@ def run_stage(
             usage=result.usage,
             elapsed_seconds=result.elapsed_seconds,
         )
+        enforce_budget_checks(
+            config=config,
+            log=log,
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_title=issue_title,
+            stage_name=spec.name,
+            timing="after_stage",
+            stage_usage=result.usage,
+        )
 
 
 def run_iteration(
@@ -833,8 +894,17 @@ def run_selected_iteration(
 
     stage_issue_text = issue_text
     for spec in stage_specs()[start_stage_index:]:
-        state_machine.transition(running_stage_state(spec), stage_name=spec.name)
         try:
+            enforce_budget_checks(
+                config=config,
+                log=log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=selected_issue_title,
+                stage_name=spec.name,
+                timing="before_stage",
+            )
+            state_machine.transition(running_stage_state(spec), stage_name=spec.name)
             if spec.requires_issue_reload:
                 stage_issue_text = load_stage_issue_text(
                     spec, issue_file, issue_heading
@@ -866,7 +936,7 @@ def run_selected_iteration(
             raise InterruptedRunError(
                 issue_heading=issue_heading, stage=spec.name
             ) from exc
-        except InterruptedRunError as error:
+        except InterruptedRunError:
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
             record_issue_failure(
                 manifest,

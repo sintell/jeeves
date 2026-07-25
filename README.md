@@ -61,6 +61,16 @@ Options:
 - `--issues-dir DIR`: read issues from multiple readable files in a directory,
   in sorted filename order. Each selected issue is updated and reviewed in the
   file it came from.
+- `--max-stage-tokens N`: stop future stages when one completed stage spends
+  more than `N` total tokens.
+- `--max-run-tokens N`: stop future stages when accumulated completed-stage
+  token usage for run exceeds `N`.
+- `--token-price-per-million PRICE`: enable cost calculations using `total_tokens`
+  multiplied by `PRICE / 1_000_000`.
+- `--max-stage-cost AMOUNT`: stop future stages when one completed stage cost
+  exceeds `AMOUNT`. Requires `--token-price-per-million`.
+- `--max-run-cost AMOUNT`: stop future stages when accumulated completed-stage
+  cost exceeds `AMOUNT`. Requires `--token-price-per-million`.
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
@@ -129,6 +139,9 @@ For every iteration, Jeeves:
 9. Runs a review prompt against the latest commit on the same server.
 10. Requires a final review report beginning with `Reviewed issue`.
 11. Records token usage and elapsed time in `jeeves.log`.
+12. Checks configured token and optional cost budgets before each new stage and
+    after each completed stage, then stops with `budget_exceeded` if a limit is
+    already breached.
 
 If opencode exits with a non-zero status or does not produce the expected final
 report prefix, Jeeves stops with classified errors such as
@@ -172,6 +185,11 @@ outputs stay available for inspection. When preserved manifest ends in failure o
 interrupt, top-level `failure_category` and `failure_message` record stable
 classification for automation, and failed stage entries keep matching failure
 fields plus artifact paths in `jeeves.log`.
+
+Budget checks are retrospective only. Jeeves does not interrupt a running backend
+process based on projected usage; it evaluates actual accumulated usage after a
+stage finishes and before any later stage starts. Cost limits stay disabled
+unless explicit pricing is configured with `--token-price-per-million`.
 
 ## Development
 

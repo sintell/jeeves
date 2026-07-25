@@ -11,6 +11,7 @@ from pathlib import Path
 
 from jeeves_core.agent.opencode import OpenCodeBackend
 from jeeves_core.config import (
+    BudgetConfig,
     Config,
     IssueSourceConfig,
     OpenCodeConfig,
@@ -36,6 +37,17 @@ def positive_int(value: str) -> int:
 
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive number") from error
+
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number")
     return parsed
 
 
@@ -127,6 +139,13 @@ def _parse_config_args(
             debug=args.debug,
             keep_temp=args.keep_temp,
             resume_manifest=args.resume,
+            budgets=BudgetConfig(
+                max_stage_tokens=args.max_stage_tokens,
+                max_run_tokens=args.max_run_tokens,
+                max_stage_cost=args.max_stage_cost,
+                max_run_cost=args.max_run_cost,
+                token_price_per_million=args.token_price_per_million,
+            ),
         ),
         opencode=OpenCodeConfig(model=args.model),
     )
@@ -177,6 +196,11 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     parser.add_argument("--model", default="openai/gpt-5.4")
+    parser.add_argument("--max-stage-tokens", type=positive_int)
+    parser.add_argument("--max-run-tokens", type=positive_int)
+    parser.add_argument("--max-stage-cost", type=positive_float)
+    parser.add_argument("--max-run-cost", type=positive_float)
+    parser.add_argument("--token-price-per-million", type=positive_float)
     parser.add_argument(
         "--resume", type=Path, help="resume an interrupted run manifest"
     )
@@ -204,6 +228,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 debug=resumed.runtime.debug,
                 keep_temp=resumed.runtime.keep_temp,
                 resume_manifest=args.resume,
+                budgets=resumed.runtime.budgets,
             ),
             opencode=resumed.opencode,
         )
@@ -257,6 +282,15 @@ def validate_config(config: Config) -> None:
     if shutil.which("opencode") is None:
         die("opencode is not available on PATH")
 
+    budgets = config.runtime.budgets
+    if (
+        budgets.max_stage_cost is not None or budgets.max_run_cost is not None
+    ) and budgets.token_price_per_million is None:
+        die(
+            "cost budgets require --token-price-per-million pricing",
+            classification="invalid_config",
+        )
+
 
 def main(argv: list[str] | None = None) -> int:
     config = parse_args(argv)
@@ -282,6 +316,17 @@ def main(argv: list[str] | None = None) -> int:
                 cwd=Path.cwd(),
                 command_line_inputs=command_line_inputs,
                 repository_root=repository_root,
+            )
+            manifest.record_budget_config(
+                budgets={
+                    "max_stage_tokens": config.runtime.budgets.max_stage_tokens,
+                    "max_run_tokens": config.runtime.budgets.max_run_tokens,
+                    "max_stage_cost": config.runtime.budgets.max_stage_cost,
+                    "max_run_cost": config.runtime.budgets.max_run_cost,
+                    "token_price_per_million": (
+                        config.runtime.budgets.token_price_per_million
+                    ),
+                }
             )
             resume_plan = None
             if resume_manifest is not None:

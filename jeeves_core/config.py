@@ -6,6 +6,15 @@ from pathlib import Path
 
 
 @dataclass(frozen=True)
+class BudgetConfig:
+    max_stage_tokens: int | None = None
+    max_run_tokens: int | None = None
+    max_stage_cost: float | None = None
+    max_run_cost: float | None = None
+    token_price_per_million: float | None = None
+
+
+@dataclass(frozen=True)
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
@@ -38,6 +47,7 @@ class RuntimeConfig:
     debug: bool
     keep_temp: bool
     resume_manifest: Path | None = None
+    budgets: BudgetConfig = BudgetConfig()
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,11 @@ class Config:
         model: str | None = None,
         debug: bool = False,
         keep_temp: bool = False,
+        max_stage_tokens: int | None = None,
+        max_run_tokens: int | None = None,
+        max_stage_cost: float | None = None,
+        max_run_cost: float | None = None,
+        token_price_per_million: float | None = None,
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -78,6 +93,11 @@ class Config:
                 or model is not None
                 or debug
                 or keep_temp
+                or max_stage_tokens is not None
+                or max_run_tokens is not None
+                or max_stage_cost is not None
+                or max_run_cost is not None
+                or token_price_per_million is not None
             ):
                 raise TypeError(
                     "use either composed config objects or flat Config fields, not both"
@@ -97,6 +117,13 @@ class Config:
                 iterations=iterations,
                 debug=debug,
                 keep_temp=keep_temp,
+                budgets=BudgetConfig(
+                    max_stage_tokens=max_stage_tokens,
+                    max_run_tokens=max_run_tokens,
+                    max_stage_cost=max_stage_cost,
+                    max_run_cost=max_run_cost,
+                    token_price_per_million=token_price_per_million,
+                ),
             )
             opencode = OpenCodeConfig(model=model or "openai/gpt-5.4")
 
@@ -131,3 +158,7 @@ class Config:
     @property
     def keep_temp(self) -> bool:
         return self.runtime.keep_temp
+
+    @property
+    def budgets(self) -> BudgetConfig:
+        return self.runtime.budgets
