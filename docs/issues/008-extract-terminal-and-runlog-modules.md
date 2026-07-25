@@ -6,16 +6,16 @@
 - **Related issues**: Reduces UI/logging coupling before Issue 10 extracts stream processing and Issue 11 isolates the OpenCode backend.
 - **Problem**: ANSI styling, live-message rendering, and run logging are infrastructure concerns mixed with domain and subprocess code.
 - **What to build**: Move terminal rendering and log writing into focused modules without changing runtime output.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Move ANSI helpers and `LiveMessageRenderer` into `jeeves_core/terminal.py`, move `LogWriter` into `jeeves_core/runlog.py`, switch `jeeves.py` to imports only, add focused tests for renderer fallback and log writer behavior, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted ANSI helpers and `LiveMessageRenderer` into `jeeves_core/terminal.py`, moved `LogWriter` into `jeeves_core/runlog.py`, updated `jeeves.py` imports without changing stream or log handling, added focused renderer/log writer tests, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `color_enabled`, `style`, `strip_ansi`, and terminal color constants move to `jeeves_core/terminal.py`.
-  - [ ] `LiveMessageRenderer` moves to `jeeves_core/terminal.py`.
-  - [ ] `LogWriter` moves to `jeeves_core/runlog.py`.
-  - [ ] The renderer still uses `/dev/tty` when available and falls back to stdout behavior when not attached to a TTY.
-  - [ ] Existing debug output and log file behavior remain unchanged.
-  - [ ] Any tests that need terminal behavior use mocks or non-TTY-safe assertions.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `color_enabled`, `style`, `strip_ansi`, and terminal color constants move to `jeeves_core/terminal.py`.
+  - [x] `LiveMessageRenderer` moves to `jeeves_core/terminal.py`.
+  - [x] `LogWriter` moves to `jeeves_core/runlog.py`.
+  - [x] The renderer still uses `/dev/tty` when available and falls back to stdout behavior when not attached to a TTY.
+  - [x] Existing debug output and log file behavior remain unchanged.
+  - [x] Any tests that need terminal behavior use mocks or non-TTY-safe assertions.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not redesign the spinner, terminal UX, log format, or event parsing in this issue.
