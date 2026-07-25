@@ -17,7 +17,7 @@ from jeeves_core.agent.events import (
 )
 from jeeves_core.agent.streaming import stream_process_output
 from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.config import Config
+from jeeves_core.config import OpenCodeConfig, RuntimeConfig
 from jeeves_core.errors import die
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
@@ -127,12 +127,14 @@ class OpenCodeServer:
 class OpenCodeRunner:
     def __init__(
         self,
-        config: Config,
+        runtime_config: RuntimeConfig,
+        opencode_config: OpenCodeConfig,
         log: LogWriter,
         output_file: Path,
         server_url: str,
     ) -> None:
-        self._config = config
+        self._runtime_config = runtime_config
+        self._opencode_config = opencode_config
         self._log = log
         self._output_file = output_file
         self._server_url = server_url
@@ -159,7 +161,7 @@ class OpenCodeRunner:
         returncode = 1
 
         with LiveMessageRenderer() as live_renderer:
-            if self._config.debug:
+            if self._runtime_config.debug:
                 self._print_debug_header(live_renderer)
 
             try:
@@ -180,7 +182,7 @@ class OpenCodeRunner:
                         self._log,
                         usage,
                         live_renderer,
-                        self._config.debug,
+                        self._runtime_config.debug,
                         request.report_prefixes,
                     )
                     if line_report is not None:
@@ -219,7 +221,7 @@ class OpenCodeRunner:
             "--dir",
             str(Path.cwd()),
             "--model",
-            self._config.model,
+            self._opencode_config.model,
             "--format",
             "json",
             prompt,
@@ -238,8 +240,15 @@ class OpenCodeRunner:
 
 
 class OpenCodeBackend:
-    def __init__(self, config: Config, log: LogWriter, tmp_dir: Path) -> None:
-        self._config = config
+    def __init__(
+        self,
+        runtime_config: RuntimeConfig,
+        opencode_config: OpenCodeConfig,
+        log: LogWriter,
+        tmp_dir: Path,
+    ) -> None:
+        self._runtime_config = runtime_config
+        self._opencode_config = opencode_config
         self._log = log
         self._tmp_dir = tmp_dir
         self._server: OpenCodeServer | None = None
@@ -255,7 +264,8 @@ class OpenCodeBackend:
         server_url = self._ensure_server_url()
         print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
         runner = OpenCodeRunner(
-            self._config,
+            self._runtime_config,
+            self._opencode_config,
             self._log,
             request.output_file,
             server_url,

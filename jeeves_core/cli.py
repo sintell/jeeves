@@ -8,7 +8,12 @@ import sys
 from pathlib import Path
 
 from jeeves_core.agent.opencode import OpenCodeBackend
-from jeeves_core.config import Config
+from jeeves_core.config import (
+    Config,
+    IssueSourceConfig,
+    OpenCodeConfig,
+    RuntimeConfig,
+)
 from jeeves_core.errors import die
 from jeeves_core.loop import InterruptedRunError, run_loop
 from jeeves_core.runlog import LogWriter
@@ -98,13 +103,17 @@ def parse_args(argv: list[str] | None = None) -> Config:
         parser.error(f"argument ITERATIONS: {error}")
 
     return Config(
-        issues_file=issues_file,
-        issues_dir=issues_dir,
-        instruction_file=instruction_file,
-        iterations=iterations,
-        model=args.model,
-        debug=args.debug,
-        keep_temp=args.keep_temp,
+        issue_source=IssueSourceConfig(
+            issues_file=issues_file,
+            issues_dir=issues_dir,
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=iterations,
+            debug=args.debug,
+            keep_temp=args.keep_temp,
+        ),
+        opencode=OpenCodeConfig(model=args.model),
     )
 
 
@@ -115,29 +124,38 @@ def validate_config(config: Config) -> None:
             f"{format_path(Path.cwd())}"
         )
 
-    if config.issues_file is not None:
-        if not config.issues_file.is_file() or not os.access(
-            config.issues_file, os.R_OK
+    if config.issue_source.issues_file is not None:
+        if not config.issue_source.issues_file.is_file() or not os.access(
+            config.issue_source.issues_file, os.R_OK
         ):
-            die(f"issues file is not readable: {format_path(config.issues_file)}")
-    elif config.issues_dir is not None:
-        if not config.issues_dir.is_dir() or not os.access(
-            config.issues_dir, os.R_OK | os.X_OK
+            die(
+                "issues file is not readable: "
+                f"{format_path(config.issue_source.issues_file)}"
+            )
+    elif config.issue_source.issues_dir is not None:
+        if not config.issue_source.issues_dir.is_dir() or not os.access(
+            config.issue_source.issues_dir, os.R_OK | os.X_OK
         ):
-            die(f"issues dir is not readable: {format_path(config.issues_dir)}")
+            die(
+                "issues dir is not readable: "
+                f"{format_path(config.issue_source.issues_dir)}"
+            )
         try:
-            next(config.issues_dir.iterdir(), None)
+            next(config.issue_source.issues_dir.iterdir(), None)
         except OSError:
-            die(f"issues dir is not readable: {format_path(config.issues_dir)}")
+            die(
+                "issues dir is not readable: "
+                f"{format_path(config.issue_source.issues_dir)}"
+            )
     else:
         die("issues file or issues dir is required")
 
-    if not config.instruction_file.is_file() or not os.access(
-        config.instruction_file, os.R_OK
+    if not config.runtime.instruction_file.is_file() or not os.access(
+        config.runtime.instruction_file, os.R_OK
     ):
         die(
             "instruction file is not readable: "
-            f"{format_path(config.instruction_file)}"
+            f"{format_path(config.runtime.instruction_file)}"
         )
     if shutil.which("opencode") is None:
         die("opencode is not available on PATH")
@@ -150,9 +168,13 @@ def main(argv: list[str] | None = None) -> int:
     log_file = Path.cwd() / "jeeves.log"
 
     try:
-        with make_temp_dir(config.keep_temp) as tmp_dir, LogWriter(log_file) as log:
+        with make_temp_dir(config.runtime.keep_temp) as tmp_dir, LogWriter(
+            log_file
+        ) as log:
             try:
-                with OpenCodeBackend(config, log, tmp_dir) as backend:
+                with OpenCodeBackend(
+                    config.runtime, config.opencode, log, tmp_dir
+                ) as backend:
                     completed = run_loop(config, log, tmp_dir, backend)
             except InterruptedRunError as error:
                 log.line(error.message())

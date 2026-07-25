@@ -13,7 +13,12 @@ import pytest
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import parse_args, validate_config
-from jeeves_core.config import Config
+from jeeves_core.config import (
+    Config,
+    IssueSourceConfig,
+    OpenCodeConfig,
+    RuntimeConfig,
+)
 from jeeves_core.issues import IssueSelection
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -32,6 +37,31 @@ assert JEEVES_SPEC.loader is not None
 jeeves = importlib.util.module_from_spec(JEEVES_SPEC)
 sys.modules["jeeves"] = jeeves
 JEEVES_SPEC.loader.exec_module(jeeves)
+
+
+def make_config(
+    *,
+    issues_file: Path | None,
+    issues_dir: Path | None,
+    instruction_file: Path,
+    iterations: int,
+    model: str = "openai/gpt-5.4",
+    debug: bool = False,
+    keep_temp: bool = False,
+) -> Config:
+    return Config(
+        issue_source=IssueSourceConfig(
+            issues_file=issues_file,
+            issues_dir=issues_dir,
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=iterations,
+            debug=debug,
+            keep_temp=keep_temp,
+        ),
+        opencode=OpenCodeConfig(model=model),
+    )
 
 
 def test_help_output() -> None:
@@ -60,6 +90,17 @@ def test_parse_args_supports_legacy_positional_form(
     assert config.model == "openai/gpt-5.4"
     assert config.debug is False
     assert config.keep_temp is False
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=Path("docs/issues.md"),
+        issues_dir=None,
+    )
+    assert config.runtime == RuntimeConfig(
+        instruction_file=Path("instructions.md"),
+        iterations=3,
+        debug=False,
+        keep_temp=False,
+    )
+    assert config.opencode == OpenCodeConfig(model="openai/gpt-5.4")
 
 
 def test_parse_args_supports_issues_file_flag_form() -> None:
@@ -136,7 +177,7 @@ def test_validate_config_accepts_git_repo_with_readable_issue_file(
     instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -163,7 +204,7 @@ def test_validate_config_rejects_non_git_workspace_before_opencode_check(
     instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -194,7 +235,7 @@ def test_validate_config_reports_absolute_paths_for_unreadable_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     missing_issue_file = tmp_path / "missing-issues.md"
-    config = Config(
+    config = make_config(
         issues_file=missing_issue_file,
         issues_dir=None,
         instruction_file=tmp_path / "missing-instructions.md",
@@ -226,7 +267,7 @@ def test_validate_config_reports_instruction_path_with_relative_cwd_path(
         REPO_ROOT / "docs" / "issues" / "015-add-harness-preflight-validation.md"
     )
     instruction_file = REPO_ROOT / "missing-instructions.md"
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -258,7 +299,7 @@ def test_validate_config_rejects_non_traversable_issues_dir(
     issues_dir.mkdir()
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
         instruction_file=instruction_file,
@@ -347,7 +388,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     issue_file = tmp_path / "011-issue.md"
     issue_text = "# Issue 11: Isolate OpenCode backend\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -450,7 +491,7 @@ def test_run_iteration_reloads_issue_section_before_review(
         ]
     )
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -529,7 +570,7 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -579,7 +620,7 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -640,7 +681,7 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -709,7 +750,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     issue_file = tmp_path / "012-issue.md"
     issue_text = "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -787,12 +828,14 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     class FakeRunner:
         def __init__(
             self,
-            config: Config,
+            runtime_config: RuntimeConfig,
+            opencode_config: OpenCodeConfig,
             log: LogWriter,
             output_file: Path,
             server_url: str,
         ) -> None:
-            runner_calls.append((output_file, server_url, config.model))
+            del runtime_config, log
+            runner_calls.append((output_file, server_url, opencode_config.model))
 
         def run(self, request: AgentRequest) -> AgentResult:
             return AgentResult(
@@ -805,7 +848,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     monkeypatch.setattr(opencode_module, "OpenCodeServer", FakeServer)
     monkeypatch.setattr(opencode_module, "OpenCodeRunner", FakeRunner)
 
-    config = Config(
+    config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
         instruction_file=tmp_path / "instructions.md",
@@ -816,7 +859,9 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
-        with opencode_module.OpenCodeBackend(config, log, tmp_path) as backend:
+        with opencode_module.OpenCodeBackend(
+            config.runtime, config.opencode, log, tmp_path
+        ) as backend:
             backend.run(
                 AgentRequest(
                     prompt="first",
@@ -883,7 +928,7 @@ def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
-    config = Config(
+    config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
         instruction_file=tmp_path / "instructions.md",
@@ -895,7 +940,8 @@ def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
 
     with LogWriter(tmp_path / "jeeves.log") as log:
         runner = opencode_module.OpenCodeRunner(
-            config,
+            config.runtime,
+            config.opencode,
             log,
             tmp_path / "output.log",
             "http://127.0.0.1:4321",
@@ -921,7 +967,7 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
         "# Issue 16: Add graceful interrupt cleanup\n", encoding="utf-8"
     )
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -1000,7 +1046,7 @@ def test_run_iteration_fails_with_missing_required_report_field(
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -1098,7 +1144,7 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -1176,7 +1222,7 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -1238,7 +1284,7 @@ def test_run_iteration_validates_implementation_report_against_pre_run_git_conte
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
@@ -1303,7 +1349,7 @@ def test_run_iteration_validates_review_report_against_pre_run_git_context(
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    config = Config(
+    config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         instruction_file=instruction_file,

@@ -6,18 +6,18 @@
 - **Related issues**: Builds on shared config extraction in Issue 5. Reduces coupling before issue parsing in Issue 6, backend isolation in Issue 11, and CLI extraction in Issue 12 become harder to change.
 - **Problem**: The current `Config` dataclass mixes issue source configuration, instruction file path, iteration count, OpenCode model, debug behavior, and temp retention. Modules that only need one concern receive the whole configuration object.
 - **What to build**: Split configuration into focused dataclasses while preserving command-line compatibility and existing defaults.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Split `jeeves_core.config.Config` into focused issue-source, runtime, and OpenCode dataclasses composed by top-level `Config`; update CLI parsing/validation plus issue, loop, and OpenCode modules to accept narrower config objects where practical; adjust Issue 4 characterization tests and README only for explicit config structure impact; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split runtime configuration into `IssueSourceConfig`, `RuntimeConfig`, and `OpenCodeConfig` composed by top-level `Config`; moved issue source file-listing and description behavior into `IssueSourceConfig`; updated CLI parsing/validation, loop usage, and OpenCode backend wiring to consume focused config objects; updated CLI characterization tests for nested config assertions and constructor compatibility helper; confirmed README usage still matches unchanged CLI surface; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `IssueSourceConfig` or equivalent owns `issues_file`, `issues_dir`, and source-description behavior.
-  - [ ] `OpenCodeConfig` or equivalent owns model selection and OpenCode-specific settings.
-  - [ ] `RuntimeConfig` or equivalent owns iteration count, debug mode, temp retention, and instruction file path if no better owner exists.
-  - [ ] A top-level `Config` composes the focused config objects for CLI convenience.
-  - [ ] CLI argument compatibility remains unchanged for positional form, `--issues-file`, `--issues-dir`, `--model`, `--debug`, and `--keep-temp`.
-  - [ ] Modules receive the smallest config object they need instead of the full top-level config when practical.
-  - [ ] Tests from Issue 4 are updated only for import paths or explicit config structure assertions.
-  - [ ] README usage remains correct.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `IssueSourceConfig` or equivalent owns `issues_file`, `issues_dir`, and source-description behavior.
+  - [x] `OpenCodeConfig` or equivalent owns model selection and OpenCode-specific settings.
+  - [x] `RuntimeConfig` or equivalent owns iteration count, debug mode, temp retention, and instruction file path if no better owner exists.
+  - [x] A top-level `Config` composes the focused config objects for CLI convenience.
+  - [x] CLI argument compatibility remains unchanged for positional form, `--issues-file`, `--issues-dir`, `--model`, `--debug`, and `--keep-temp`.
+  - [x] Modules receive the smallest config object they need instead of the full top-level config when practical.
+  - [x] Tests from Issue 4 are updated only for import paths or explicit config structure assertions.
+  - [x] README usage remains correct.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change CLI flags or defaults. Do not add config files. Do not change OpenCode command construction in this issue.

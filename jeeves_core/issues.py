@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from jeeves_core.config import Config
+from jeeves_core.config import IssueSourceConfig
 
 TERMINAL_ISSUE_STATUSES = {
     "closed",
@@ -138,29 +137,15 @@ def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
     return None
 
 
-def issue_files(config: Config) -> list[Path]:
-    if config.issues_file is not None:
-        return [config.issues_file]
-
-    if config.issues_dir is None:
-        return []
-
-    return sorted(
-        path
-        for path in config.issues_dir.iterdir()
-        if path.is_file() and os.access(path, os.R_OK)
-    )
+def issue_files(config: IssueSourceConfig) -> list[Path]:
+    return config.issue_files()
 
 
-def issue_source_description(config: Config) -> str:
-    if config.issues_file is not None:
-        return str(config.issues_file)
-    if config.issues_dir is not None:
-        return str(config.issues_dir)
-    return "no issue source"
+def issue_source_description(config: IssueSourceConfig) -> str:
+    return config.description()
 
 
-def find_next_issue(config: Config) -> IssueSelection | None:
+def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     for issues_file in issue_files(config):
         issue_text = extract_next_issue(issues_file)
         if issue_text is not None:

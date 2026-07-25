@@ -68,7 +68,7 @@ class StageSpec:
 def _build_implementation_stage_prompt(
     config: Config, issue_file: Path, issue_text: str
 ) -> str:
-    return build_prompt(config.instruction_file, issue_file, issue_text)
+    return build_prompt(config.runtime.instruction_file, issue_file, issue_text)
 
 
 def _build_review_stage_prompt(
@@ -228,7 +228,7 @@ def run_stage(
     prompt_snapshot.write_text(prompt, encoding="utf-8")
 
     stage_label = spec.name.capitalize()
-    log.line(f"=== {stage_label} {iteration_number}/{config.iterations} ===")
+    log.line(f"=== {stage_label} {iteration_number}/{config.runtime.iterations} ===")
     log.line(f"{stage_label} prompt: {prompt_snapshot}")
     log.line(f"{stage_label} output: {output_tmp}")
     branch, commit = current_git_context()
@@ -285,7 +285,7 @@ def run_iteration(
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
     print(style(issue_heading, BOLD))
 
-    log.line(f"=== Iteration {iteration_number}/{config.iterations} ===")
+    log.line(f"=== Iteration {iteration_number}/{config.runtime.iterations} ===")
     log.line(f"Issue: {issue_heading}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Temp dir: {tmp_dir}")
@@ -317,12 +317,12 @@ def run_loop(
 ) -> int:
     completed = 0
 
-    while completed < config.iterations:
-        issue = find_next_issue(config)
+    while completed < config.runtime.iterations:
+        issue = find_next_issue(config.issue_source)
         if issue is None:
             print(
                 "jeeves: no incomplete issues found in "
-                f"{issue_source_description(config)}",
+                f"{issue_source_description(config.issue_source)}",
                 file=sys.stderr,
             )
             break
