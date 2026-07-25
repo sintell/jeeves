@@ -1,27 +1,13 @@
-from __future__ import annotations
-
-import importlib.util
-import sys
-from pathlib import Path
-
 import pytest
 
+from jeeves_core.agent.events import (
+    OpenCodeEvent,
+    describe_opencode_output_line,
+    event_live_message,
+    event_report,
+    parse_opencode_event,
+)
 from jeeves_core.reports import UsageTotals
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-JEEVES_SPEC = importlib.util.spec_from_file_location("jeeves", ROOT / "jeeves.py")
-assert JEEVES_SPEC is not None
-assert JEEVES_SPEC.loader is not None
-jeeves = importlib.util.module_from_spec(JEEVES_SPEC)
-sys.modules.setdefault("jeeves", jeeves)
-JEEVES_SPEC.loader.exec_module(jeeves)
-
-OpenCodeEvent = jeeves.OpenCodeEvent
-describe_opencode_output_line = jeeves.describe_opencode_output_line
-event_live_message = jeeves.event_live_message
-event_report = jeeves.event_report
-parse_opencode_event = jeeves.parse_opencode_event
 
 
 def test_parse_opencode_event_returns_event_for_valid_json() -> None:

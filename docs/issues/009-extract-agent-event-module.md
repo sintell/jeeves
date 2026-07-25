@@ -6,16 +6,16 @@
 - **Related issues**: Prepares Issue 10 stream extraction and Issue 11 backend isolation. The tests from Issue 3 are the primary safety net.
 - **Problem**: OpenCode event parsing, report detection, live-message filtering, usage accounting, and debug descriptions are backend-specific concerns embedded in the runner path.
 - **What to build**: Move event-related OpenCode logic into `jeeves_core/agent/events.py`.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Create `jeeves_core.agent` package and move OpenCode event parsing, report/live-message helpers, event logging, debug description, and thinking-text detection into `jeeves_core/agent/events.py`; keep usage accounting in `jeeves_core.reports` and update runner plus event tests to import new module directly; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `jeeves_core.agent` package with `events.py` for OpenCode event parsing, thinking-text detection, report/live-message extraction, event logging, and debug descriptions; kept usage accounting in `jeeves_core.reports`; updated `jeeves.py` and event characterization tests to import new module paths; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `jeeves_core/agent/__init__.py` exists.
-  - [ ] `OpenCodeEvent`, `parse_opencode_event`, `event_report`, `event_live_message`, `describe_opencode_output_line`, and thinking-text detection move to `jeeves_core/agent/events.py`.
-  - [ ] Usage accounting lives in a module with a clear dependency direction, either `jeeves_core/reports.py` or `jeeves_core/agent/events.py`.
-  - [ ] Event logging remains available through a function with the same behavior as current `log_opencode_event`.
-  - [ ] The runner imports event helpers from the new module.
-  - [ ] OpenCode event tests from Issue 3 pass with import-path updates only.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `jeeves_core/agent/__init__.py` exists.
+  - [x] `OpenCodeEvent`, `parse_opencode_event`, `event_report`, `event_live_message`, `describe_opencode_output_line`, and thinking-text detection move to `jeeves_core/agent/events.py`.
+  - [x] Usage accounting lives in a module with a clear dependency direction, either `jeeves_core/reports.py` or `jeeves_core/agent/events.py`.
+  - [x] Event logging remains available through a function with the same behavior as current `log_opencode_event`.
+  - [x] The runner imports event helpers from the new module.
+  - [x] OpenCode event tests from Issue 3 pass with import-path updates only.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change the OpenCode JSON event contract. Do not introduce support for non-OpenCode providers in this issue.
