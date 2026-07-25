@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -254,6 +255,18 @@ def build_stage_artifact_path(
     return tmp_dir / f"{name}.{suffix}"
 
 
+def build_quality_gate_artifact_path(
+    tmp_dir: Path,
+    iteration_number: int,
+    gate_index: int,
+    suffix: str,
+) -> Path:
+    return (
+        tmp_dir
+        / f"iteration-{iteration_number:03d}-quality-gate-{gate_index:02d}.{suffix}"
+    )
+
+
 def current_git_branch() -> str:
     result = subprocess.run(
         ["git", "branch", "--show-current"],
@@ -356,6 +369,21 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
         raise ResumeValidationError(
             "resume_repository_mismatch",
             "current repository root does not match manifest repository root",
+        )
+
+    recorded_quality_gates = manifest.data.get("quality_gate_config", [])
+    if not isinstance(recorded_quality_gates, list):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest quality gate config is invalid",
+        )
+    if (
+        tuple(str(item) for item in recorded_quality_gates)
+        != config.runtime.quality_gates
+    ):
+        raise ResumeValidationError(
+            "resume_config_mismatch",
+            "configured quality gates do not match manifest quality gate config",
         )
 
     issue_entry = manifest.selected_issues[-1]
@@ -589,6 +617,80 @@ def enforce_budget_checks(
                 classification="budget_exceeded",
                 issue_title=issue_title,
                 stage=stage_name,
+            )
+
+
+def run_quality_gates(
+    *,
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    iteration_number: int,
+    issue_title: str,
+    manifest: RunManifest,
+    issue_index: int,
+) -> None:
+    commands = config.runtime.quality_gates
+    if not commands:
+        return
+
+    log.line(f"Quality gates configured: {len(commands)}")
+    for gate_index, command in enumerate(commands, start=1):
+        stdout_path = build_quality_gate_artifact_path(
+            tmp_dir, iteration_number, gate_index, "stdout"
+        )
+        stderr_path = build_quality_gate_artifact_path(
+            tmp_dir, iteration_number, gate_index, "stderr"
+        )
+        log.line(
+            f"Quality gate {gate_index}/{len(commands)}: {command}"
+        )
+        started_at = time.perf_counter()
+        result = subprocess.run(
+            command,
+            shell=True,
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=Path.cwd(),
+        )
+        elapsed_seconds = time.perf_counter() - started_at
+        stdout_path.write_text(result.stdout, encoding="utf-8")
+        stderr_path.write_text(result.stderr, encoding="utf-8")
+        status = "completed" if result.returncode == 0 else "failed"
+        manifest.record_quality_gate_result(
+            issue_index,
+            command=command,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            exit_code=result.returncode,
+            elapsed_seconds=elapsed_seconds,
+            status=status,
+        )
+        log.line(
+            "Quality gate result: "
+            f"index={gate_index} exit_code={result.returncode} "
+            f"elapsed_seconds={elapsed_seconds:.2f} "
+            f"stdout={stdout_path} stderr={stderr_path}"
+        )
+        if result.returncode != 0:
+            message = (
+                f"quality gate failed: {command} (exit {result.returncode})"
+            )
+            details = failure_details(
+                classification="validation_failed",
+                message=message,
+                issue_title=issue_title,
+                stage="quality_gates",
+                artifact_paths=(stdout_path, stderr_path),
+            )
+            log_failure(log, details)
+            die(
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
             )
 
 
@@ -955,6 +1057,16 @@ def run_selected_iteration(
                 manifest=manifest,
                 issue_index=issue_index,
             )
+            if spec.name == "implementation":
+                run_quality_gates(
+                    config=config,
+                    log=log,
+                    tmp_dir=tmp_dir,
+                    iteration_number=iteration_number,
+                    issue_title=selected_issue_title,
+                    manifest=manifest,
+                    issue_index=issue_index,
+                )
         except KeyboardInterrupt as exc:
             log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)

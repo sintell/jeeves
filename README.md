@@ -71,6 +71,10 @@ Options:
   exceeds `AMOUNT`. Requires `--token-price-per-million`.
 - `--max-run-cost AMOUNT`: stop future stages when accumulated completed-stage
   cost exceeds `AMOUNT`. Requires `--token-price-per-million`.
+- `--quality-gate COMMAND`: run harness-owned shell command after implementation
+  succeeds and before review begins. Repeat flag for multiple gates.
+- `--quality-gates-file PATH`: read one harness-owned quality gate command per
+  non-empty line from file. Lines starting with `#` are ignored.
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.
@@ -79,6 +83,18 @@ Example with options:
 
 ```sh
 ./jeeves.py backlog.md instructions.md 3 --model openai/gpt-5.5 --keep-temp
+./jeeves.py --issues-dir docs/issues instructions.md 1 \
+  --quality-gate "poetry run pytest" \
+  --quality-gate "poetry run ruff check ." \
+  --quality-gate "poetry run mypy"
+```
+
+Example quality gate file:
+
+```text
+poetry run pytest
+poetry run ruff check .
+poetry run mypy
 ```
 
 ## Issue Format
@@ -135,11 +151,14 @@ For every iteration, Jeeves:
 5. Streams live assistant text to the terminal.
 6. Writes raw opencode output to a temporary file.
 7. Requires a final implementation report beginning with `Implemented issue`.
-8. Re-reads the completed issue section.
-9. Runs a review prompt against the latest commit on the same server.
-10. Requires a final review report beginning with `Reviewed issue`.
-11. Records token usage and elapsed time in `jeeves.log`.
-12. Checks configured token and optional cost budgets before each new stage and
+8. Optionally runs harness-owned quality gate commands before review; failed
+   gates stop run with `validation_failed` and store stdout/stderr artifacts.
+9. Re-reads the completed issue section.
+10. Runs a review prompt against the latest commit on the same server.
+11. Requires a final review report beginning with `Reviewed issue`.
+12. Records token usage, elapsed time, and harness-owned gate results in
+    `jeeves.log` and `run-manifest.json`.
+13. Checks configured token and optional cost budgets before each new stage and
     after each completed stage, then stops with `budget_exceeded` if a limit is
     already breached.
 
@@ -166,8 +185,8 @@ OpenCode web: http://192.168.50.166:4096
 Use `--keep-temp` if you want temp artifacts to remain available after Jeeves
 exits. Preserved artifact directories include `run-manifest.json`, which indexes
 run metadata plus per-issue and per-stage prompt snapshots, raw outputs, final
-reports, token usage, elapsed times, return codes, and commit hashes when
-reports provide them.
+reports, token usage, elapsed times, return codes, harness-owned quality gate
+stdout/stderr artifacts, and commit hashes when reports provide them.
 
 Resume preserved runs with:
 

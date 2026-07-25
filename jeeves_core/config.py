@@ -48,6 +48,7 @@ class RuntimeConfig:
     keep_temp: bool
     resume_manifest: Path | None = None
     budgets: BudgetConfig = BudgetConfig()
+    quality_gates: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class Config:
         max_stage_cost: float | None = None,
         max_run_cost: float | None = None,
         token_price_per_million: float | None = None,
+        quality_gates: tuple[str, ...] = (),
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -124,6 +126,7 @@ class Config:
                     max_run_cost=max_run_cost,
                     token_price_per_million=token_price_per_million,
                 ),
+                quality_gates=tuple(quality_gates),
             )
             opencode = OpenCodeConfig(model=model or "openai/gpt-5.4")
 
@@ -162,3 +165,7 @@ class Config:
     @property
     def budgets(self) -> BudgetConfig:
         return self.runtime.budgets
+
+    @property
+    def quality_gates(self) -> tuple[str, ...]:
+        return self.runtime.quality_gates

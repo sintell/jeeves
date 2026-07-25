@@ -56,6 +56,7 @@ def make_config(
     keep_temp: bool = False,
     resume_manifest: Path | None = None,
     budgets: BudgetConfig | None = None,
+    quality_gates: tuple[str, ...] = (),
 ) -> Config:
     return Config(
         issue_source=IssueSourceConfig(
@@ -69,6 +70,7 @@ def make_config(
             keep_temp=keep_temp,
             resume_manifest=resume_manifest,
             budgets=budgets or BudgetConfig(),
+            quality_gates=quality_gates,
         ),
         opencode=OpenCodeConfig(model=model),
     )
@@ -193,6 +195,7 @@ def test_parse_args_supports_legacy_positional_form(
         debug=False,
         keep_temp=False,
         budgets=BudgetConfig(),
+        quality_gates=(),
     )
     assert config.opencode == OpenCodeConfig(model="openai/gpt-5.4")
 
@@ -217,6 +220,7 @@ def test_public_config_supports_legacy_flat_constructor() -> None:
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
+        quality_gates=(),
     )
     assert config.opencode == OpenCodeConfig(model="test-model")
 
@@ -242,6 +246,7 @@ def test_public_config_supports_legacy_positional_constructor() -> None:
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
+        quality_gates=(),
     )
     assert config.opencode == OpenCodeConfig(model="test-model")
 
@@ -309,6 +314,50 @@ def test_parse_args_supports_budget_flags() -> None:
         max_stage_cost=0.25,
         max_run_cost=0.5,
         token_price_per_million=3.5,
+    )
+
+
+def test_parse_args_supports_quality_gate_flags() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--quality-gate",
+            "poetry run pytest",
+            "--quality-gate",
+            "poetry run ruff check .",
+            "instructions.md",
+            "1",
+        ]
+    )
+
+    assert config.runtime.quality_gates == (
+        "poetry run pytest",
+        "poetry run ruff check .",
+    )
+
+
+def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
+    quality_gates_file = tmp_path / "quality-gates.txt"
+    quality_gates_file.write_text(
+        "# comment\npoetry run pytest\n\npoetry run mypy\n",
+        encoding="utf-8",
+    )
+
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--quality-gates-file",
+            str(quality_gates_file),
+            "instructions.md",
+            "1",
+        ]
+    )
+
+    assert config.runtime.quality_gates == (
+        "poetry run pytest",
+        "poetry run mypy",
     )
 
 
@@ -767,6 +816,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert manifest["command_line_inputs"] == []
     assert manifest["completed_iterations"] == 0
     assert manifest["budget_config"] is None
+    assert manifest["quality_gate_config"] == []
     assert manifest["failure_category"] is None
     assert manifest["failure_message"] is None
     issue_entry = manifest["selected_issues"][0]
@@ -783,6 +833,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["failure_category"] is None
     assert issue_entry["failure_message"] is None
     assert issue_entry["budget_checks"] == []
+    assert issue_entry["quality_gates"] == []
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -976,6 +1027,256 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
 
     manifest = read_manifest(tmp_path)
     assert manifest["selected_issues"][0]["budget_checks"] == []
+    assert manifest["selected_issues"][0]["quality_gates"] == []
+
+
+def test_run_iteration_without_quality_gates_keeps_default_behavior(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+
+    def fail_if_gate_runs(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("quality gates should not run by default")
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fail_if_gate_runs)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "027-issue.md"
+    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add harness-owned quality gates",
+                    "Branch: issue-27-quality-gates",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add harness-owned quality gates",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(config, log, tmp_path, backend, 1, issue_file, issue_text)
+
+    manifest = read_manifest(tmp_path)
+    assert manifest["selected_issues"][0]["quality_gates"] == []
+
+
+def test_run_iteration_runs_multiple_quality_gates_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    gate_events: list[str] = []
+
+    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        gate_events.append(f"gate:{command}")
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+            stdout=f"stdout for {command}\n",
+            stderr=f"stderr for {command}\n",
+        )
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "027-issue.md"
+    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        quality_gates=("poetry run pytest", "poetry run mypy"),
+    )
+    events: list[str] = []
+
+    class TrackingBackend:
+        def __init__(self) -> None:
+            self._reports = [
+                "\n".join(
+                    [
+                        "Implemented issue: Add harness-owned quality gates",
+                        "Branch: issue-27-quality-gates",
+                        "Commit: abc123",
+                        "Quality gates: poetry run pytest",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                "\n".join(
+                    [
+                        "Reviewed issue: Add harness-owned quality gates",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                ),
+            ]
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            events.append(
+                "implementation"
+                if request.report_prefixes == ("Implemented issue",)
+                else "review"
+            )
+            return AgentResult(
+                returncode=0,
+                report=self._reports.pop(0),
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            TrackingBackend(),
+            1,
+            issue_file,
+            issue_text,
+        )
+
+    assert events == ["implementation", "review"]
+    assert gate_events == ["gate:poetry run pytest", "gate:poetry run mypy"]
+    manifest = read_manifest(tmp_path)
+    quality_gates = manifest["selected_issues"][0]["quality_gates"]
+    assert [entry["command"] for entry in quality_gates] == [
+        "poetry run pytest",
+        "poetry run mypy",
+    ]
+    assert all(entry["status"] == "completed" for entry in quality_gates)
+    assert (tmp_path / "iteration-001-quality-gate-01.stdout").read_text(
+        encoding="utf-8"
+    ) == "stdout for poetry run pytest\n"
+    assert (tmp_path / "iteration-001-quality-gate-02.stderr").read_text(
+        encoding="utf-8"
+    ) == "stderr for poetry run mypy\n"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Quality gate 1/2: poetry run pytest" in log_text
+    assert "Quality gate 2/2: poetry run mypy" in log_text
+    assert "from=implementation_done to=review_running" in log_text
+
+
+def test_run_iteration_stops_when_quality_gate_fails_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    gate_events: list[str] = []
+
+    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        gate_events.append(command)
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=1,
+            stdout="gate stdout\n",
+            stderr="gate stderr\n",
+        )
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "027-issue.md"
+    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        quality_gates=("poetry run pytest",),
+    )
+    events: list[str] = []
+
+    class TrackingBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            events.append(
+                "implementation"
+                if request.report_prefixes == ("Implemented issue",)
+                else "review"
+            )
+            return AgentResult(
+                returncode=0,
+                report="\n".join(
+                    [
+                        "Implemented issue: Add harness-owned quality gates",
+                        "Branch: issue-27-quality-gates",
+                        "Commit: abc123",
+                        "Quality gates: poetry run pytest",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                TrackingBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: validation_failed: quality gate failed: poetry run pytest "
+        "(exit 1)" in capsys.readouterr().err
+    )
+    assert events == ["implementation"]
+    assert gate_events == ["poetry run pytest"]
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "failed"
+    assert issue_entry["failure_category"] == "validation_failed"
+    assert len(issue_entry["quality_gates"]) == 1
+    quality_gate = issue_entry["quality_gates"][0]
+    assert quality_gate["command"] == "poetry run pytest"
+    assert quality_gate["stdout_path"] == "iteration-001-quality-gate-01.stdout"
+    assert quality_gate["stderr_path"] == "iteration-001-quality-gate-01.stderr"
+    assert quality_gate["exit_code"] == 1
+    assert quality_gate["elapsed_time_seconds"] >= 0
+    assert quality_gate["status"] == "failed"
+    assert issue_entry["stages"][0]["status"] == "completed"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "category=validation_failed" in log_text
+    assert "stage=quality_gates" in log_text
+    assert "review_running" not in log_text
 
 
 def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
@@ -1211,6 +1512,7 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     assert issue_entry["failure_category"] == "interrupted"
     assert issue_entry["failure_message"] == "interrupted during implementation"
     assert issue_entry["budget_checks"] == []
+    assert issue_entry["quality_gates"] == []
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
@@ -2730,6 +3032,7 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         "max_run_cost": None,
         "token_price_per_million": None,
     }
+    assert manifest["quality_gate_config"] == []
     assert manifest["failure_category"] is None
     assert manifest["failure_message"] is None
     assert manifest["selected_issues"] == []

@@ -6,18 +6,18 @@
 - **Related issues**: Builds on loop extraction from Issue 12 and structured implementation reports from Issue 14. Strengthens git postcondition validation in Issue 28 and run manifests in Issue 23.
 - **Problem**: The implementation prompt instructs the agent to run quality gates, but Jeeves does not independently run or verify any commands before review. A model can omit gates, misreport them, or run a different subset than expected.
 - **What to build**: Add optional harness-owned quality gate commands that run after implementation and before review.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add runtime quality-gate config from repeatable CLI flags and optional small command file, thread gate list through runtime config and manifest metadata, run gates after implementation report validation and before review with per-gate stdout/stderr artifacts plus timing/exit logging, stop run with `validation_failed` on gate errors, cover no-gate/success/failure/multi-gate flows in loop and CLI tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added harness-owned quality gate configuration through repeatable `--quality-gate` flags and `--quality-gates-file`, recorded configured gates plus per-gate stdout/stderr, exit code, elapsed time, and status in run manifests, ran gates between implementation and review with `validation_failed` stopping review on failures, updated README examples, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Users can configure quality gate commands through CLI arguments or a small config file without changing issue text.
-  - [ ] Default behavior remains unchanged when no harness-owned gates are configured.
-  - [ ] Gate commands run after implementation succeeds and before review starts.
-  - [ ] Gate stdout, stderr, exit code, and elapsed time are captured in artifacts or logs.
-  - [ ] Gate failure prevents review from running and records a validation failure.
-  - [ ] Gate results are recorded in the run manifest when available.
-  - [ ] Tests cover successful gates, failed gates, multiple gates, and no-gate default behavior.
-  - [ ] README documents configuration examples such as `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Users can configure quality gate commands through CLI arguments or a small config file without changing issue text.
+  - [x] Default behavior remains unchanged when no harness-owned gates are configured.
+  - [x] Gate commands run after implementation succeeds and before review starts.
+  - [x] Gate stdout, stderr, exit code, and elapsed time are captured in artifacts or logs.
+  - [x] Gate failure prevents review from running and records a validation failure.
+  - [x] Gate results are recorded in the run manifest when available.
+  - [x] Tests cover successful gates, failed gates, multiple gates, and no-gate default behavior.
+  - [x] README documents configuration examples such as `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not remove the prompt instruction that asks the agent to run gates. Do not auto-detect every repository's gate commands in this issue.

@@ -53,6 +53,7 @@ class RunManifest:
             "failure_category": None,
             "failure_message": None,
             "budget_config": None,
+            "quality_gate_config": [],
             "selected_issues": [],
         }
         self._write()
@@ -189,6 +190,7 @@ class RunManifest:
                 "failure_category": None,
                 "failure_message": None,
                 "budget_checks": [],
+                "quality_gates": [],
                 "stages": [],
             }
         )
@@ -197,6 +199,10 @@ class RunManifest:
 
     def record_budget_config(self, *, budgets: dict[str, int | float | None]) -> None:
         self._data["budget_config"] = budgets
+        self._write()
+
+    def record_quality_gate_config(self, *, commands: tuple[str, ...]) -> None:
+        self._data["quality_gate_config"] = list(commands)
         self._write()
 
     def record_issue_state(self, issue_index: int, state: str) -> None:
@@ -234,6 +240,33 @@ class RunManifest:
                 "observed": decision.observed,
                 "limit": decision.limit,
                 "message": decision.message,
+            }
+        )
+        self._write()
+
+    def record_quality_gate_result(
+        self,
+        issue_index: int,
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        exit_code: int,
+        elapsed_seconds: float,
+        status: str,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        quality_gates_value = issue_entry.setdefault("quality_gates", [])
+        if not isinstance(quality_gates_value, list):
+            raise TypeError("manifest issue quality_gates must be a list")
+        quality_gates_value.append(
+            {
+                "command": command,
+                "stdout_path": self._relative_path(stdout_path),
+                "stderr_path": self._relative_path(stderr_path),
+                "exit_code": exit_code,
+                "elapsed_time_seconds": elapsed_seconds,
+                "status": status,
             }
         )
         self._write()

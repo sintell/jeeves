@@ -100,6 +100,23 @@ def _resolve_path_arg(value: str, *, base_dir: Path | None) -> Path:
     return (base_dir / path).resolve()
 
 
+def load_quality_gate_commands(path: Path) -> tuple[str, ...]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise argparse.ArgumentError(
+            None,
+            f"cannot read quality gates file {format_path(path)} "
+            f"({error.strerror or error})",
+        ) from error
+
+    return tuple(
+        line.strip()
+        for line in lines
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+
+
 def _parse_config_args(
     args: argparse.Namespace, *, base_dir: Path | None = None
 ) -> Config:
@@ -139,6 +156,15 @@ def _parse_config_args(
     except argparse.ArgumentTypeError as error:
         raise argparse.ArgumentError(None, f"argument ITERATIONS: {error}") from error
 
+    quality_gates_file = args.quality_gates_file
+    if quality_gates_file is not None and base_dir is not None:
+        quality_gates_file = _resolve_path_arg(
+            str(quality_gates_file), base_dir=base_dir
+        )
+    quality_gates = list(args.quality_gate or [])
+    if quality_gates_file is not None:
+        quality_gates.extend(load_quality_gate_commands(quality_gates_file))
+
     return Config(
         issue_source=IssueSourceConfig(
             issues_file=issues_file,
@@ -157,6 +183,7 @@ def _parse_config_args(
                 max_run_cost=args.max_run_cost,
                 token_price_per_million=args.token_price_per_million,
             ),
+            quality_gates=tuple(quality_gates),
         ),
         opencode=OpenCodeConfig(model=args.model),
     )
@@ -213,6 +240,17 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--max-run-cost", type=positive_float)
     parser.add_argument("--token-price-per-million", type=positive_float)
     parser.add_argument(
+        "--quality-gate",
+        action="append",
+        default=[],
+        help="shell command to run after implementation and before review; repeatable",
+    )
+    parser.add_argument(
+        "--quality-gates-file",
+        type=Path,
+        help="read one quality gate command per non-empty line",
+    )
+    parser.add_argument(
         "--resume", type=Path, help="resume an interrupted run manifest"
     )
     args = parser.parse_args(argv)
@@ -240,6 +278,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 keep_temp=resumed.runtime.keep_temp,
                 resume_manifest=args.resume,
                 budgets=resumed.runtime.budgets,
+                quality_gates=resumed.runtime.quality_gates,
             ),
             opencode=resumed.opencode,
         )
@@ -333,17 +372,21 @@ def main(argv: list[str] | None = None) -> int:
                 command_line_inputs=command_line_inputs,
                 repository_root=repository_root,
             )
-            manifest.record_budget_config(
-                budgets={
-                    "max_stage_tokens": config.runtime.budgets.max_stage_tokens,
-                    "max_run_tokens": config.runtime.budgets.max_run_tokens,
-                    "max_stage_cost": config.runtime.budgets.max_stage_cost,
-                    "max_run_cost": config.runtime.budgets.max_run_cost,
-                    "token_price_per_million": (
-                        config.runtime.budgets.token_price_per_million
-                    ),
-                }
-            )
+            if resume_manifest is None:
+                manifest.record_budget_config(
+                    budgets={
+                        "max_stage_tokens": config.runtime.budgets.max_stage_tokens,
+                        "max_run_tokens": config.runtime.budgets.max_run_tokens,
+                        "max_stage_cost": config.runtime.budgets.max_stage_cost,
+                        "max_run_cost": config.runtime.budgets.max_run_cost,
+                        "token_price_per_million": (
+                            config.runtime.budgets.token_price_per_million
+                        ),
+                    }
+                )
+                manifest.record_quality_gate_config(
+                    commands=config.runtime.quality_gates,
+                )
             resume_plan = None
             if resume_manifest is not None:
                 try:
