@@ -165,5 +165,5 @@ poetry run mypy
 poetry run python jeeves.py --help
 ```
 
-The project keeps runtime dependencies standard-library-only and currently uses
-Poetry in non-package mode until the `jeeves_core` package exists.
+The project keeps runtime dependencies standard-library-only while Poetry manages
+development tooling and packages the shared `jeeves_core` module.

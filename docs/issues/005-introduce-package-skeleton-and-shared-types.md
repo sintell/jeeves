@@ -6,8 +6,8 @@
 - **Related issues**: Prepares Issue 6 through Issue 12 by creating a stable package namespace. Issue 12 will finish the CLI shim once the main loop has been extracted.
 - **Problem**: All code lives in `jeeves.py`, so later extractions need a package namespace and shared types before individual responsibilities can move cleanly.
 - **What to build**: Create the `jeeves_core` package and move only the lowest-risk shared configuration and error primitives into it.
-- **Action plan**: Add `jeeves_core` package with `config.py` and `errors.py`, move `Config` and `die` into those modules, rewire `jeeves.py` imports without changing CLI behavior, enable Poetry package mode with explicit `jeeves_core` packaging, then run `pytest`, `python jeeves.py --help`, `ruff check .`, and `mypy`.
-- **Results**: Added `jeeves_core` package with shared `Config` and `die` primitives, rewired `jeeves.py` to import them without CLI behavior changes, enabled Poetry package mode with explicit `jeeves_core` packaging, and updated test loaders to import package modules. Passed `poetry run pytest`, `poetry run python jeeves.py --help`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Remove stale non-package-mode wording from `README.md`, sync contributor docs with current `jeeves_core` package setup, then rerun `python jeeves.py --help`, `ruff check .`, `mypy`, and `pytest` as regression gates for review-note closure.
+- **Results**: Added `jeeves_core` package with shared `Config` and `die` primitives, rewired `jeeves.py` to import them without CLI behavior changes, enabled Poetry package mode with explicit `jeeves_core` packaging, and updated test loaders to import package modules. Passed `poetry run pytest`, `poetry run python jeeves.py --help`, `poetry run ruff check .`, and `poetry run mypy`. Review follow-up removed stale `README.md` wording about non-package mode and reran the same regression gates to confirm docs now match the package-enabled setup.
 - **Acceptance criteria**:
   - [x] `jeeves_core/__init__.py` exists.
   - [x] Shared configuration dataclasses move to `jeeves_core/config.py` without behavior changes.
@@ -18,4 +18,5 @@
   - [x] `poetry run python jeeves.py --help` succeeds.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Update `README.md` to remove the stale claim that Jeeves still uses Poetry in non-package mode, so contributor docs match the new package-enabled setup.
 - **Non-goals**: Do not move issue parsing, prompt building, OpenCode integration, or the main loop in this issue.
