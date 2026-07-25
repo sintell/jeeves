@@ -6,8 +6,8 @@
 - **Related issues**: Strengthens CLI behavior after orchestration is isolated. Complements Issue 16 by failing early before child processes are started.
 - **Problem**: Validation checks readable issue/instruction sources and OpenCode availability, but the harness can still fail later for avoidable reasons such as non-git workspaces or ambiguous issue-source options.
 - **What to build**: Add focused preflight checks that catch unsupported run conditions before starting OpenCode.
-- **Action plan**: Tighten CLI preflight before backend startup by validating git workspace state, single issue-source selection, and readable path reporting in `jeeves_core.cli`; keep issue parsing unchanged; cover success and failure cases in `tests/test_cli.py`; update README requirements/usage text; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added CLI preflight checks for git-repository workspace state and single issue-source selection before backend startup, normalized path formatting in validation errors, covered success and failure paths in `tests/test_cli.py` without starting OpenCode, and updated README usage text for git and issue-source requirements. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Tighten `--issues-dir` preflight in `jeeves_core.cli` to require readable and traversable issue directories before backend startup, prove later enumeration cannot fail from missing search permission, cover review-note failure path in `tests/test_cli.py`, and rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `--issues-dir` preflight validation that requires both readable and traversable directories and probes directory listing before backend startup, so issue enumeration cannot fail later on permission-denied directories. Covered review-note failure path in `tests/test_cli.py` without starting OpenCode. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Preflight verifies the current working directory is inside a git repository before any OpenCode server starts.
   - [x] Preflight verifies exactly one effective issue source is used and documents current precedence if both `--issues-file` and `--issues-dir` remain allowed.
@@ -18,4 +18,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Tighten `--issues-dir` preflight to verify the directory is traversable/listable, not just `R_OK`, so issue enumeration cannot fail later on directories without search/execute permission.
 - **Non-goals**: Do not alter issue parsing behavior. Do not start or validate OpenCode server health beyond the existing binary availability check.

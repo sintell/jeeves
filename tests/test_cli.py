@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -240,6 +241,53 @@ def test_validate_config_reports_instruction_path_with_relative_cwd_path(
     assert excinfo.value.code == 1
     assert (
         "jeeves: instruction file is not readable: missing-instructions.md"
+        in capsys.readouterr().err
+    )
+
+
+def test_validate_config_rejects_non_traversable_issues_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    original_access = os.access
+
+    def fake_access(path: os.PathLike[str] | str, mode: int) -> bool:
+        if Path(path) == issues_dir and mode == os.R_OK | os.X_OK:
+            return True
+        return original_access(path, mode)
+
+    def fake_iterdir(self: Path):
+        if self == issues_dir:
+            raise PermissionError("permission denied")
+        return original_iterdir(self)
+
+    original_iterdir = Path.iterdir
+    monkeypatch.setattr("jeeves_core.cli.os.access", fake_access)
+    monkeypatch.setattr(Path, "iterdir", fake_iterdir)
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        f"jeeves: issues dir is not readable: {issues_dir.resolve()}"
         in capsys.readouterr().err
     )
 

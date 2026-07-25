@@ -121,7 +121,13 @@ def validate_config(config: Config) -> None:
         ):
             die(f"issues file is not readable: {format_path(config.issues_file)}")
     elif config.issues_dir is not None:
-        if not config.issues_dir.is_dir() or not os.access(config.issues_dir, os.R_OK):
+        if not config.issues_dir.is_dir() or not os.access(
+            config.issues_dir, os.R_OK | os.X_OK
+        ):
+            die(f"issues dir is not readable: {format_path(config.issues_dir)}")
+        try:
+            next(config.issues_dir.iterdir(), None)
+        except OSError:
             die(f"issues dir is not readable: {format_path(config.issues_dir)}")
     else:
         die("issues file or issues dir is required")
