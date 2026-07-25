@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
@@ -37,7 +38,17 @@ class RunManifest:
         self._write()
 
     def _write(self) -> None:
-        self.path.write_text(json.dumps(self._data, indent=2) + "\n", encoding="utf-8")
+        tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
+        payload = json.dumps(self._data, indent=2) + "\n"
+        try:
+            with tmp_path.open("w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            tmp_path.replace(self.path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     def _relative_path(self, path: Path) -> str:
         resolved = path.resolve()

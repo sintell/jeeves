@@ -210,8 +210,8 @@ def interrupt_guard(
     try:
         yield
     except KeyboardInterrupt as exc:
-        log.line(
-            f"Interrupted: stage={stage} issue={issue_heading} output={output_file}"
+        log_stage_interrupt(
+            log, issue_heading=issue_heading, stage=stage, output_file=output_file
         )
         raise InterruptedRunError(issue_heading=issue_heading, stage=stage) from exc
 
@@ -269,6 +269,33 @@ def running_stage_state(spec: StageSpec) -> StageState:
 
 def completed_stage_state(spec: StageSpec) -> StageState:
     return cast(StageState, f"{spec.name}_done")
+
+
+def log_stage_interrupt(
+    log: LogWriter, *, issue_heading: str, stage: str, output_file: Path | None = None
+) -> None:
+    message = f"Interrupted: stage={stage} issue={issue_heading}"
+    if output_file is not None:
+        message += f" output={output_file}"
+    log.line(message)
+
+
+def record_interrupted_stage_if_started(
+    manifest: RunManifest, issue_index: int, stage_name: str
+) -> None:
+    try:
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name=stage_name,
+            status="interrupted",
+            returncode=None,
+            final_report_text=None,
+            parsed_report=None,
+            usage=None,
+            elapsed_seconds=None,
+        )
+    except KeyError:
+        return
 
 
 def run_stage(
@@ -443,17 +470,15 @@ def run_iteration(
                 manifest=manifest,
                 issue_index=issue_index,
             )
+        except KeyboardInterrupt as exc:
+            log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
+            record_interrupted_stage_if_started(manifest, issue_index, spec.name)
+            state_machine.transition("interrupted", stage_name=spec.name)
+            raise InterruptedRunError(
+                issue_heading=issue_heading, stage=spec.name
+            ) from exc
         except InterruptedRunError:
-            manifest.record_stage_finish(
-                issue_index,
-                stage_name=spec.name,
-                status="interrupted",
-                returncode=None,
-                final_report_text=None,
-                parsed_report=None,
-                usage=None,
-                elapsed_seconds=None,
-            )
+            record_interrupted_stage_if_started(manifest, issue_index, spec.name)
             state_machine.transition("interrupted", stage_name=spec.name)
             raise
         except SystemExit:

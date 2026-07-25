@@ -30,6 +30,7 @@ from jeeves_core.loop import (
     run_loop,
 )
 from jeeves_core.reports import UsageTotals
+from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,31 @@ def make_config(
 
 def read_manifest(tmp_path: Path) -> dict[str, Any]:
     return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
+
+
+def test_run_manifest_keeps_previous_json_when_atomic_replace_is_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
+    original_manifest = read_manifest(tmp_path)
+    path_type = type(tmp_path)
+    original_replace = path_type.replace
+    temp_paths: list[Path] = []
+
+    def interrupting_replace(path: Path, target: Path) -> Path:
+        if target == tmp_path / "run-manifest.json":
+            temp_paths.append(path)
+            raise KeyboardInterrupt
+        return original_replace(path, target)
+
+    monkeypatch.setattr(path_type, "replace", interrupting_replace)
+
+    with pytest.raises(KeyboardInterrupt):
+        manifest.record_completed_iterations(1)
+
+    assert read_manifest(tmp_path) == original_manifest
+    assert temp_paths
+    assert all(not path.exists() for path in temp_paths)
 
 
 def test_help_output() -> None:
@@ -885,6 +911,129 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Interrupted: stage=review" in log_text
     assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+
+def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-23-run-manifest-review-fix",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "023-issue.md"
+    issue_text = "# Issue 23: Add run manifest\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add run manifest",
+                    "Branch: issue-23-run-manifest-review-fix",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.load_stage_issue_text",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.stage == "review"
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["current_state"] == "interrupted"
+    assert issue_entry["final_state"] == "interrupted"
+    assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
+        "implementation"
+    ]
+    assert issue_entry["stages"][0]["status"] == "completed"
+
+
+def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-23-run-manifest-review-fix",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_context",
+        lambda: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "023-issue.md"
+    issue_text = "# Issue 23: Add run manifest\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=True,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                FakeBackend(requests=[], reports=[]),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.stage == "implementation"
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["current_state"] == "interrupted"
+    assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["stages"] == [
+        {
+            "stage_name": "implementation",
+            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+            "raw_output_path": "iteration-001-implement.output",
+            "final_report_text": None,
+            "parsed_report": None,
+            "token_usage": None,
+            "elapsed_time_seconds": None,
+            "backend_return_code": None,
+            "status": "interrupted",
+        }
+    ]
 
 
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
