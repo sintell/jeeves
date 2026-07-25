@@ -4423,6 +4423,87 @@ def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head
     assert issue_entry["implementation_commit"] == implementation_commit
 
 
+def test_run_iteration_allows_detached_head_implementation_branch_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    implementation_commit = "def456def456def456def456def456def456def4"
+    state = {
+        "branch": "issue-46-commit-validation",
+        "commit": "abc123abc123abc123abc123abc123abc123abcd",
+    }
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: state["branch"])
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: state["commit"])
+    monkeypatch.setattr(
+        "jeeves_core.loop.resolve_repository_commit",
+        lambda _root, commit: {
+            state["commit"]: state["commit"],
+            implementation_commit: implementation_commit,
+        }.get(commit),
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "046-issue.md"
+    issue_text = (
+        "# Issue 46: Fix implementation commit report validation\n"
+        "- **Status**: Open\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    def update_state() -> None:
+        if state["commit"] == "abc123abc123abc123abc123abc123abc123abcd":
+            state["commit"] = implementation_commit
+            state["branch"] = ""
+
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Fix implementation commit report validation",
+                    "Branch: issue-46-commit-validation",
+                    f"Commit: {implementation_commit}",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Fix implementation commit report validation",
+                    f"Commit: {implementation_commit}",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=update_state,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+        )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["implementation_commit"] == implementation_commit
+
+
 def test_run_iteration_fails_when_review_backend_changes_head_before_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

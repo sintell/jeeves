@@ -254,7 +254,8 @@ def validate_implementation_report(
         report.issue_title,
         issue_title,
     )
-    _validate_field("implementation", "Branch", report.branch, branch)
+    if branch.strip():
+        _validate_field("implementation", "Branch", report.branch, branch)
     _validate_commit_field("implementation", report.commit, commit, resolve_commit)
 
 

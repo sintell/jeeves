@@ -201,6 +201,22 @@ def test_validate_implementation_report_accepts_unambiguous_short_commit() -> No
     )
 
 
+def test_validate_implementation_report_skips_branch_match_for_detached_head() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Example",
+        branch="",
+        commit="abc123",
+    )
+
+
 @pytest.mark.parametrize(
     ("report", "expected_error"),
     [
