@@ -1,0 +1,24 @@
+# Issue 40: Add TUI session state store
+
+- **Type**: Harness UI state
+- **Status**: Open
+- **Blocked by**: Issue 37, Issue 38, Issue 39
+- **Related issues**: Consumes planning snapshots from Issue 37, loop observer events from Issue 38, and backend progress/usage events from Issue 39. Supplies stable state to the Textual layout in Issue 41 and detail/progress views in Issue 42 and Issue 43.
+- **Problem**: Textual widgets should render from a small UI state model, not directly from manifests, OpenCode JSON, or scattered callback payloads.
+- **What to build**: Add a TUI session state store that reduces observer events into task cards, selected task details, logs, reports, usage totals, and timing metadata.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] State store can be updated by observer events without importing Textual.
+  - [ ] Planned tasks initialize with `todo` status and preserve issue order from the planning snapshot.
+  - [ ] Selected/running issue events update task status to `in_progress`, `completed`, `failed`, or `interrupted` as appropriate.
+  - [ ] Stage events are stored per task with stage name, status, artifact paths, elapsed seconds, and token usage when available.
+  - [ ] Completed task state stores implementation and review final report text separately when both exist.
+  - [ ] Progress log state stores bounded recent live messages for the current task to avoid unbounded memory growth.
+  - [ ] Run-level usage totals are derived from completed and live stage usage without double counting step-finish events.
+  - [ ] Current-task usage totals reset when a new issue begins and remain available after the task completes.
+  - [ ] Tests cover event reduction for planned, running, completed, failed, interrupted, and resumed-stage scenarios.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not render Textual widgets or run the harness inside the TUI in this issue.

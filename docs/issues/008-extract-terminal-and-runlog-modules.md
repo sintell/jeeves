@@ -7,7 +7,7 @@
 - **Problem**: ANSI styling, live-message rendering, and run logging are infrastructure concerns mixed with domain and subprocess code.
 - **What to build**: Move terminal rendering and log writing into focused modules without changing runtime output.
 - **Action plan**: Move ANSI helpers and `LiveMessageRenderer` into `jeeves_core/terminal.py`, move `LogWriter` into `jeeves_core/runlog.py`, switch `jeeves.py` to imports only, add focused tests for renderer fallback and log writer behavior, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Extracted ANSI helpers and `LiveMessageRenderer` into `jeeves_core/terminal.py`, moved `LogWriter` into `jeeves_core/runlog.py`, updated `jeeves.py` imports without changing stream or log handling, added focused renderer/log writer tests, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted ANSI helpers and `LiveMessageRenderer` into `jeeves_core/terminal.py`, moved `LogWriter` into `jeeves_core/runlog.py`, updated `jeeves.py` imports without changing stream or log handling, added focused renderer/log writer tests, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] `color_enabled`, `style`, `strip_ansi`, and terminal color constants move to `jeeves_core/terminal.py`.
   - [x] `LiveMessageRenderer` moves to `jeeves_core/terminal.py`.

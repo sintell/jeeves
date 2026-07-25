@@ -1,0 +1,23 @@
+# Issue 37: Add session task planning snapshot
+
+- **Type**: Harness planning
+- **Status**: Open
+- **Blocked by**: Issue 17
+- **Related issues**: Builds on parsed Markdown issue sections from Issue 17. Complements dry-run planning in Issue 31 but must not implement dry-run execution semantics. Feeds task-card state in Issue 40 and Issue 42.
+- **Problem**: The desired TUI left column needs a list of all tasks planned for the current session, but the current loop calls `find_next_issue` one iteration at a time after previous agents may have edited issue files.
+- **What to build**: Add a read-only planning snapshot helper that previews the next actionable issues for the requested iteration count before backend work starts.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] A planning helper returns up to `RuntimeConfig.iterations` planned issue entries from the configured issue source.
+  - [ ] Each planned entry includes issue file path, heading, display title, original order, status text when present, and acceptance criteria summary counts.
+  - [ ] Terminal-status filtering matches current `find_next_issue` behavior, including actionable `[Review note]` criteria on terminal issues.
+  - [ ] The helper is read-only and does not modify issue files, manifests, locks, or git state.
+  - [ ] The helper does not change `run_loop` selection behavior; live execution still validates/selects the next issue at execution time.
+  - [ ] If fewer actionable issues exist than requested iterations, the snapshot returns only the available issues without error.
+  - [ ] Tests cover single-file and directory issue sources, terminal status filtering, review-note selection, and iteration-count limiting.
+  - [ ] README documents that the TUI planned list is a pre-run snapshot and may be reconciled if issue files change during execution.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add TUI rendering, issue locking, dry-run mode, or manifest schema changes in this issue.

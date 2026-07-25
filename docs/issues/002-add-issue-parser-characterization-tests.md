@@ -7,7 +7,7 @@
 - **Problem**: Issue selection currently contains important domain behavior, including terminal-status skipping and review-note follow-up handling, but it has no automated tests.
 - **What to build**: Add pytest coverage for the current issue parsing and selection behavior without changing production behavior.
 - **Action plan**: Extend `tests/test_issues.py` terminal-status characterization coverage to include `Cancelled`, keep `extract_next_issue` and `extract_issue_by_title` behavior unchanged, then run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Extended `tests/test_issues.py` terminal-status characterization coverage to include `Cancelled` in the `extract_next_issue` skip matrix while preserving existing temporary-file coverage for first-open selection, terminal review-note follow-up selection, and exact-title extraction. Passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extended `tests/test_issues.py` terminal-status characterization coverage to include `Cancelled` in the `extract_next_issue` skip matrix while preserving existing temporary-file coverage for first-open selection, terminal review-note follow-up selection, and exact-title extraction. Passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] Tests cover selecting the first issue with unchecked acceptance criteria.
   - [x] Tests cover skipping terminal statuses such as `Closed`, `Superseded`, `Rejected`, `Won't do`, `Wont do`, and `Done`.

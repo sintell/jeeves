@@ -1,0 +1,23 @@
+# Issue 43: Show current task progress log
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 39, Issue 40, Issue 41, Issue 42
+- **Related issues**: Consumes backend progress events from Issue 39, state-store log data from Issue 40, and detail selection behavior from Issue 42. Complements event timeline output from Issue 33 but remains a live human-facing view.
+- **Problem**: During a running task, the right pane should show current agent progress instead of only static issue details or final reports.
+- **What to build**: Add a live progress-log view for the active task that updates from observer events while the backend runs.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] When the selected task is the currently running task, the right pane can show live progress log content.
+  - [ ] Live log includes assistant text updates, tool-use summaries, step boundaries, backend URL, and concise debug/raw diagnostics when debug mode is active.
+  - [ ] Reasoning/thinking text remains filtered out exactly as in existing live terminal output.
+  - [ ] User can switch between live progress and task detail/report view for the current task.
+  - [ ] Progress log auto-scrolls while the current task is selected and user has not manually scrolled away.
+  - [ ] Progress log preserves enough recent context to understand the current stage but uses the state-store bound to prevent unbounded growth.
+  - [ ] Completed tasks default to detail/report view while still allowing recent progress context if retained.
+  - [ ] Tests cover live event rendering, filtering, auto-scroll behavior, and switching between progress and detail views.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not replace `jeeves.log`, raw output artifacts, or JSONL timeline output.

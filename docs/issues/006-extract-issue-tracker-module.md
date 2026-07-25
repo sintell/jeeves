@@ -7,7 +7,7 @@
 - **Problem**: Issue parsing, source selection, and file scanning are domain logic but currently sit beside terminal rendering, subprocess management, and CLI code.
 - **What to build**: Move issue-related data structures and functions into `jeeves_core/issues.py` with clear responsibilities.
 - **Action plan**: Move issue selection data/functions from `jeeves.py` into a new pure `jeeves_core/issues.py` module, keep CLI behavior unchanged by reusing the same parsing rules and `Config` integration, update tests/imports to target the new module, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Extracted `IssueSelection` and issue selection/parsing helpers into `jeeves_core/issues.py`, moved issue parser tests to import the new pure module directly, and kept `jeeves.py` behavior unchanged aside from importing the new domain helpers. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extracted `IssueSelection` and issue selection/parsing helpers into `jeeves_core/issues.py`, moved issue parser tests to import the new pure module directly, and kept `jeeves.py` behavior unchanged aside from importing the new domain helpers. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] `IssueSelection` moves to `jeeves_core/issues.py`.
   - [x] `extract_next_issue`, `extract_issue_by_title`, `issue_files`, `issue_source_description`, and `find_next_issue` move to `jeeves_core/issues.py`.

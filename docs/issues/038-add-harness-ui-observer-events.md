@@ -1,0 +1,23 @@
+# Issue 38: Add harness UI observer events
+
+- **Type**: Harness UI foundation
+- **Status**: Open
+- **Blocked by**: Issue 22, Issue 23, Issue 35
+- **Related issues**: Builds on stage state transitions from Issue 22, manifest records from Issue 23, and display-mode selection from Issue 35. Provides the structured seam needed by Issue 39, Issue 40, Issue 43, Issue 44, and Issue 45. Overlaps conceptually with timeline output in Issue 33 but remains in-process and UI-oriented.
+- **Problem**: The loop and backend currently communicate progress through prints, logs, and manifest writes. A TUI should not scrape terminal output or repeatedly parse `run-manifest.json` to understand current state.
+- **What to build**: Add a lightweight in-process observer protocol for harness lifecycle and stage events, plus a no-op implementation for plain mode.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] A typed observer protocol or dataclass event sink exists in `jeeves_core` and can be passed through CLI, loop, and backend layers.
+  - [ ] A no-op observer is the default and preserves current plain-mode behavior.
+  - [ ] Loop emits events for session start, planned task snapshot availability, issue selected, issue state change, stage start, stage finish, budget check, failure, interruption, and session finish.
+  - [ ] Events include run id when available, iteration number when known, issue file, issue title, stage name when known, status, timestamps, and relevant artifact paths.
+  - [ ] Observer emission never replaces manifest writes or `jeeves.log`; it is an additional in-process signal.
+  - [ ] Observer callbacks are isolated so an observer error is classified as an internal harness error with useful context.
+  - [ ] Tests cover event ordering for a successful implementation/review iteration.
+  - [ ] Tests cover failure and interruption event emission without requiring OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not render a UI, introduce Textual widgets, or write JSONL timeline files in this issue.

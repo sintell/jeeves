@@ -7,7 +7,7 @@
 - **Problem**: `parse_args` supports several calling forms and validation rules, but there are no tests to prevent regressions during the package split.
 - **What to build**: Add pytest coverage for argument parsing and configuration defaults.
 - **Action plan**: Extend `tests/test_cli.py` with direct `parse_args` characterization coverage for positional and flag-based CLI forms, parser errors, default model, and debug/temp flags; keep tests isolated from `opencode` validation by exercising parsing only; run `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added direct `parse_args` characterization tests in `tests/test_cli.py` for legacy positional and flag-driven invocation forms, optional model/debug/temp flags, and invalid iteration errors. Tests load `jeeves.py` directly so parsing coverage stays independent from `opencode` installation or runtime validation. Quality gates passed: `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added direct `parse_args` characterization tests in `tests/test_cli.py` for legacy positional and flag-driven invocation forms, optional model/debug/temp flags, and invalid iteration errors. Tests load `jeeves.py` directly so parsing coverage stays independent from `opencode` installation or runtime validation. Quality gates passed: `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] Tests cover the legacy positional form `ISSUES_FILE INSTRUCTION_FILE ITERATIONS`.
   - [x] Tests cover `--issues-file INSTRUCTION_FILE ITERATIONS`.

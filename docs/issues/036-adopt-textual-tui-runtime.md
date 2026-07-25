@@ -1,0 +1,23 @@
+# Issue 36: Adopt Textual TUI runtime
+
+- **Type**: Harness UI foundation
+- **Status**: Open
+- **Blocked by**: Issue 35
+- **Related issues**: Depends on display-mode configuration from Issue 35. Enables layout work in Issue 41 and final runtime integration in Issue 45. Updates the runtime-dependency expectation originally documented in Issue 1.
+- **Problem**: Jeeves has no TUI framework dependency. A two-column, selectable, dynamically updating interface would be expensive and brittle with the current hand-written terminal renderer.
+- **What to build**: Add Textual as the chosen Python TUI library and introduce a minimal importable TUI module that can be tested without running the harness.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `textual` is added as a runtime Poetry dependency, not a dev-only dependency.
+  - [ ] `poetry.lock` is regenerated and committed with the Textual dependency graph.
+  - [ ] A new `jeeves_core.tui` module exists and imports cleanly on supported Python versions.
+  - [ ] The module exposes a minimal Textual app class or factory that can render an empty harness screen in isolation.
+  - [ ] Importing plain-mode modules does not require constructing or running a Textual app.
+  - [ ] Noninteractive plain output remains available when Textual is installed.
+  - [ ] README requirements are updated to remove the obsolete standard-library-only runtime claim.
+  - [ ] Tests cover importability and the minimal app/factory without starting OpenCode.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement task cards, live logs, footer metrics, or harness execution inside Textual in this issue.

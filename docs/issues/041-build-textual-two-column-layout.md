@@ -1,0 +1,23 @@
+# Issue 41: Build Textual two-column layout
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 36, Issue 40
+- **Related issues**: Uses the Textual runtime from Issue 36 and state store from Issue 40. Provides the layout container for selectable task cards in Issue 42, live progress in Issue 43, and footer metrics in Issue 44.
+- **Problem**: The requested interface needs a stable two-column screen with a footer before interactive task selection and live updates can be layered in safely.
+- **What to build**: Create the Textual app layout with a narrow task column, wide detail/progress column, and footer region.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Textual app renders a left column for task cards, a right column for detail/progress content, and a footer.
+  - [ ] Left column is visibly narrower than the right column on standard desktop terminal sizes.
+  - [ ] Layout remains usable on small terminals by allowing scroll or stacked fallback rather than truncating all content.
+  - [ ] Empty state renders clearly when there are no planned tasks.
+  - [ ] Running-state placeholder renders clearly before the first task starts.
+  - [ ] Footer region exists but may show placeholder values until Issue 44.
+  - [ ] TUI styles avoid clashing with plain-mode ANSI output and are contained in the TUI module/CSS.
+  - [ ] Textual snapshot or DOM-level tests validate the major regions and empty-state rendering.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement selectable cards, live backend updates, or harness execution in this issue.

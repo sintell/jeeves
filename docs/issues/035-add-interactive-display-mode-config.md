@@ -1,0 +1,23 @@
+# Issue 35: Add interactive display mode config
+
+- **Type**: Harness UI foundation
+- **Status**: Open
+- **Blocked by**: Issue 20
+- **Related issues**: Builds on decomposed runtime configuration from Issue 20. Prepares the CLI for Textual adoption in Issue 36 and final harness integration in Issue 45. Must preserve current plain terminal behavior from Issue 8.
+- **Problem**: Jeeves currently writes directly to stdout/stderr and has no explicit display-mode configuration. Adding a TUI without a stable mode switch would make tests, CI, logs, and noninteractive runs fragile.
+- **What to build**: Add runtime display-mode configuration and CLI flags that choose between plain output and interactive TUI output.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Runtime config records display mode as `auto`, `plain`, or `tui` without changing existing issue source, budget, resume, or OpenCode settings.
+  - [ ] CLI accepts `--tui` to force interactive mode and `--no-tui` to force current plain output mode.
+  - [ ] `auto` mode resolves to plain output when stdout is not a TTY.
+  - [ ] `auto` mode can later resolve to TUI when stdout is a TTY without changing command-line compatibility.
+  - [ ] `--tui` and `--no-tui` are mutually exclusive and produce a clear argparse error if both are supplied.
+  - [ ] Existing tests that instantiate `RuntimeConfig` or `Config` continue to pass with the default display mode.
+  - [ ] CLI tests cover flag parsing, mutual exclusion, and non-TTY auto fallback behavior.
+  - [ ] README usage documents display-mode flags without claiming the TUI is fully implemented until Issue 45 lands.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add Textual, render screens, or change backend execution in this issue.

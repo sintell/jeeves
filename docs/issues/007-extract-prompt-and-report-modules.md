@@ -7,7 +7,7 @@
 - **Problem**: Implementation prompts, review prompts, report formatting, expected report prefixes, and token summaries are core harness contracts but are embedded in the monolithic script.
 - **What to build**: Move prompt construction and final report formatting into focused modules with tests.
 - **Action plan**: Extract prompt builders into `jeeves_core/prompts.py`, move report prefix constants plus `UsageTotals` and `format_report` into `jeeves_core/reports.py`, update `jeeves.py` imports and runner defaults, add prompt/report contract tests around instruction text and final-report prefixes, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Extracted prompt builders and report helpers into `jeeves_core.prompts` and `jeeves_core.reports`, introduced named implementation/review report prefix constants, rewired `jeeves.py` to import new modules, and added prompt/report contract tests alongside existing usage-accounting coverage. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Results**: Extracted prompt builders and report helpers into `jeeves_core.prompts` and `jeeves_core.reports`, introduced named implementation/review report prefix constants, rewired `jeeves.py` to import new modules, and added prompt/report contract tests alongside existing usage-accounting coverage. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] `build_prompt` and `build_review_prompt` move to `jeeves_core/prompts.py`.
   - [x] Expected final report prefixes are represented as named constants or explicit stage configuration values.

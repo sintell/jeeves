@@ -1,0 +1,25 @@
+# Issue 44: Add dynamic TUI footer metrics
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 26, Issue 39, Issue 40, Issue 41
+- **Related issues**: Uses token accounting from Issue 26, backend usage events from Issue 39, state-store totals from Issue 40, and footer layout from Issue 41. Budget decisions from Issue 26 should remain authoritative for stopping runs.
+- **Problem**: The requested footer must update while a task is running and show total runtime, total tokens, current task runtime, and current task tokens.
+- **What to build**: Add dynamic footer metrics driven by Textual timers and live token usage events.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Footer shows total running time since harness execution started.
+  - [ ] Footer shows current task running time while an issue is selected/running.
+  - [ ] Footer resets current task runtime when a new issue starts.
+  - [ ] Footer keeps the final current-task runtime visible after that task completes until another task starts.
+  - [ ] Footer shows total token spend across completed stages plus the latest live running-stage usage.
+  - [ ] Footer shows current task token spend from implementation and review stages without double counting incremental events.
+  - [ ] Token display includes at least total tokens and can expose input/output/reasoning/cache details in a compact secondary form or tooltip/detail area.
+  - [ ] Footer updates at least once per second while the TUI is active, even if no backend token events arrive.
+  - [ ] Footer handles unknown token usage as `0` or `unknown` consistently until the first usage event arrives.
+  - [ ] Tests cover timer formatting, task resets, token aggregation, and incremental update behavior.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not alter budget enforcement semantics or interrupt running backends based on projected token usage.

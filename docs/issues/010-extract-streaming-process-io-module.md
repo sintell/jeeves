@@ -7,7 +7,7 @@
 - **Problem**: PTY output chunking, line buffering, raw stream file writes, and event handling are intertwined inside the OpenCode runner.
 - **What to build**: Move generic stream processing into `jeeves_core/agent/streaming.py` and test it without spawning OpenCode.
 - **Action plan**: Extract `stream_process_output` into `jeeves_core/agent/streaming.py`, switch `OpenCodeRunner` to import it, add FD-based tests that write controlled chunks through a pipe to verify line buffering and raw output logging, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Moved `stream_process_output` into `jeeves_core/agent/streaming.py`, updated `OpenCodeRunner` to import the shared helper, and added pipe-driven stream tests that cover chunk-split lines, a final unterminated line, and raw output file writes without launching OpenCode. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Moved `stream_process_output` into `jeeves_core/agent/streaming.py`, updated `OpenCodeRunner` to import the shared helper, and added pipe-driven stream tests that cover chunk-split lines, a final unterminated line, and raw output file writes without launching OpenCode. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] `stream_process_output` moves to `jeeves_core/agent/streaming.py` or an equivalent name that reflects generic FD-to-line streaming.
   - [x] Tests cover complete lines split across chunks.
