@@ -365,6 +365,56 @@ def test_validate_config_rejects_cost_budget_without_pricing(
     )
 
 
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--max-stage-cost", "nan"),
+        ("--max-run-cost", "inf"),
+        ("--token-price-per-million", "nan"),
+    ],
+)
+def test_parse_args_rejects_non_finite_budget_floats(
+    flag: str, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args([flag, value, "docs/issues.md", "instructions.md", "1"])
+
+    assert excinfo.value.code == 2
+    assert "must be a positive number" in capsys.readouterr().err
+
+
+def test_validate_config_rejects_non_finite_budget_floats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        budgets=BudgetConfig(token_price_per_million=float("nan")),
+    )
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        "token price per million must be a finite positive number"
+        in capsys.readouterr().err
+    )
+
+
 def test_parse_args_rejects_both_issue_source_flags(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1238,6 +1288,135 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Interrupted: stage=implementation" in log_text
     assert "issue=# Issue 16: Add graceful interrupt cleanup" in log_text
+
+    manifest = read_manifest(tmp_path)
+    stage_entry = manifest["selected_issues"][0]["stages"][0]
+    assert stage_entry["status"] == "interrupted"
+    assert stage_entry["token_usage"] == {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 3,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 0,
+    }
+    assert stage_entry["backend_return_code"] == 0
+    assert stage_entry["elapsed_time_seconds"] == 0.25
+    assert stage_entry["final_report_text"] is not None
+
+
+def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "026-issue.md"
+    issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        budgets=BudgetConfig(max_run_tokens=2),
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add token and cost budgets",
+                    "Branch: issue-26-budgets",
+                    "Commit: def456",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.parse_implementation_report",
+        lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--max-run-tokens",
+            "2",
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+            )
+
+    resumed_manifest = RunManifest.load(tmp_path / "run-manifest.json")
+    resumed_config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+        budgets=BudgetConfig(max_run_tokens=2),
+    )
+    requests: list[AgentRequest] = []
+    review_backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add token and cost budgets",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "resume.log") as log:
+        with pytest.raises(SystemExit) as excinfo:
+            run_loop(
+                resumed_config,
+                log,
+                tmp_path,
+                review_backend,
+                resumed_manifest,
+                loop_module.validate_resume_plan(resumed_config, resumed_manifest),
+            )
+
+    assert excinfo.value.code == 1
+    assert "jeeves: budget_exceeded:" in capsys.readouterr().err
+    assert requests == []
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["budget_checks"][-1]["timing"] == "before_stage"
+    assert issue_entry["budget_checks"][-1]["stage_name"] == "implementation"
 
 
 def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(

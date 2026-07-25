@@ -499,16 +499,9 @@ def record_interrupted_stage_if_started(
     manifest: RunManifest, issue_index: int, stage_name: str
 ) -> None:
     try:
-        manifest.record_stage_finish(
+        manifest.record_stage_interrupted(
             issue_index,
             stage_name=stage_name,
-            status="interrupted",
-            returncode=None,
-            final_report_text=None,
-            parsed_report=None,
-            usage=None,
-            elapsed_seconds=None,
-            failure_category="interrupted",
             failure_message=f"interrupted during {stage_name}",
         )
     except KeyError:
@@ -682,6 +675,14 @@ def run_stage(
                 failure_message=details.message,
             )
             raise JeevesExit(details) from error
+        manifest.record_stage_backend_result(
+            issue_index,
+            stage_name=spec.name,
+            returncode=result.returncode,
+            final_report_text=result.report,
+            usage=result.usage,
+            elapsed_seconds=result.elapsed_seconds,
+        )
         if result.returncode != 0:
             details = failure_details(
                 classification="backend_run_failed",

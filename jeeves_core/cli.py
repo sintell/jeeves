@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -46,9 +47,19 @@ def positive_float(value: str) -> float:
     except ValueError as error:
         raise argparse.ArgumentTypeError("must be a positive number") from error
 
-    if parsed <= 0:
+    if not math.isfinite(parsed) or parsed <= 0:
         raise argparse.ArgumentTypeError("must be a positive number")
     return parsed
+
+
+def validate_budget_float(name: str, value: float | None) -> None:
+    if value is None:
+        return
+    if not math.isfinite(value) or value <= 0:
+        die(
+            f"{name} must be a finite positive number",
+            classification="invalid_config",
+        )
 
 
 def format_path(path: Path) -> str:
@@ -283,6 +294,11 @@ def validate_config(config: Config) -> None:
         die("opencode is not available on PATH")
 
     budgets = config.runtime.budgets
+    validate_budget_float("max stage cost", budgets.max_stage_cost)
+    validate_budget_float("max run cost", budgets.max_run_cost)
+    validate_budget_float(
+        "token price per million", budgets.token_price_per_million
+    )
     if (
         budgets.max_stage_cost is not None or budgets.max_run_cost is not None
     ) and budgets.token_price_per_million is None:

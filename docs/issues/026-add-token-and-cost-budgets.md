@@ -1,13 +1,13 @@
 # Issue 26: Add token and cost budgets
 
 - **Type**: Harness control
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 14, Issue 23
 - **Related issues**: Uses token usage from structured reports and event processing, plus the run manifest from Issue 23. Complements harness-owned quality gates in Issue 27 by adding another independent stop condition.
 - **Problem**: Jeeves logs token usage only after stages finish. Users cannot set a maximum run budget or prevent later stages from starting after a budget is already exceeded.
 - **What to build**: Add optional token and cost budget configuration with safe default behavior.
-- **Action plan**: Add optional CLI/runtime budget settings for per-stage and per-run token limits plus explicit per-million-token pricing for optional cost limits; enforce accumulated budget checks before each stage and after each stage finish inside loop with clear `budget_exceeded` failures, log and persist budget decisions in run manifest, then cover no-budget and breach paths in tests and document flags and limitations in README.
-- **Results**: Added optional CLI/runtime token and cost budget settings, budget evaluation before each stage and after each completed stage, `budget_exceeded` failure handling, run-manifest budget config and per-issue budget decision records, README budget documentation, and tests for no-budget runs, stage budget breaches, run budget breaches, resumed pre-stage checks, and configured cost calculation. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Action plan**: Patch review-note gaps by persisting backend token usage as soon as stage run returns, preserving that snapshot if later interrupt marks stage interrupted, rejecting non-finite budget and pricing floats in CLI and config validation, then rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added manifest snapshot persistence for backend return data before report parsing/logging, preserved interrupted-stage usage so resumed budget checks cannot undercount completed backend work, rejected non-finite budget/pricing floats in CLI parsing and config validation, and extended tests for interrupted resume budget enforcement plus `nan`/`inf` rejection. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] CLI or configuration supports optional maximum tokens per stage and per run.
   - [x] Cost budget support is optional and only enabled when pricing information is explicitly configured.
@@ -20,4 +20,6 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Preserve and persist completed backend token usage when an interrupt happens after `backend.run()` returns but before stage finish is recorded, so resumed runs cannot undercount accumulated usage and bypass run budgets.
+  - [x] [Review note] Reject non-finite budget and pricing values such as `nan` and `inf` in CLI/config validation so cost budgets cannot silently become ineffective.
 - **Non-goals**: Do not interrupt a currently running backend process solely because of projected token usage. Do not fetch live pricing from external services.

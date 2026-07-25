@@ -281,6 +281,40 @@ class RunManifest:
 
         self._write()
 
+    def record_stage_backend_result(
+        self,
+        issue_index: int,
+        *,
+        stage_name: str,
+        returncode: int | None,
+        final_report_text: str | None,
+        usage: UsageTotals | None,
+        elapsed_seconds: float | None,
+    ) -> None:
+        stage_entry = self._stage_entry(issue_index, stage_name)
+        stage_entry["backend_return_code"] = returncode
+        stage_entry["final_report_text"] = final_report_text
+        stage_entry["token_usage"] = None if usage is None else asdict(usage)
+        stage_entry["elapsed_time_seconds"] = elapsed_seconds
+        self._write()
+
+    def record_stage_interrupted(
+        self,
+        issue_index: int,
+        *,
+        stage_name: str,
+        failure_message: str,
+    ) -> None:
+        stage_entry = self._stage_entry(issue_index, stage_name)
+        stage_entry["status"] = "interrupted"
+        stage_entry["failure_category"] = "interrupted"
+        stage_entry["failure_message"] = failure_message
+
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["failure_category"] = "interrupted"
+        issue_entry["failure_message"] = failure_message
+        self._write()
+
     def record_completed_iterations(self, completed: int) -> None:
         self._data["completed_iterations"] = completed
         self._write()
