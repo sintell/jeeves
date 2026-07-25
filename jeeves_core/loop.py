@@ -740,7 +740,6 @@ def run_resumed_quality_gates_before_review(
         )
     except KeyboardInterrupt as exc:
         log_stage_interrupt(log, issue_heading=issue_heading, stage="implementation")
-        record_interrupted_stage_if_started(manifest, issue_index, "implementation")
         record_issue_failure(
             manifest,
             issue_index,
@@ -752,7 +751,6 @@ def run_resumed_quality_gates_before_review(
             issue_heading=issue_heading, stage="implementation"
         ) from exc
     except InterruptedRunError:
-        record_interrupted_stage_if_started(manifest, issue_index, "implementation")
         record_issue_failure(
             manifest,
             issue_index,
