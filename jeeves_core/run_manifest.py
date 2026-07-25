@@ -46,9 +46,17 @@ class RunManifest:
                 handle.flush()
                 os.fsync(handle.fileno())
             tmp_path.replace(self.path)
+            self._fsync_parent_directory()
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
+
+    def _fsync_parent_directory(self) -> None:
+        directory_fd = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
 
     def _relative_path(self, path: Path) -> str:
         resolved = path.resolve()

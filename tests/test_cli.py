@@ -97,6 +97,47 @@ def test_run_manifest_keeps_previous_json_when_atomic_replace_is_interrupted(
     assert all(not path.exists() for path in temp_paths)
 
 
+def test_run_manifest_fsyncs_parent_directory_after_atomic_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
+    calls: list[tuple[str, int | str]] = []
+    real_open = os.open
+    real_fsync = os.fsync
+    real_close = os.close
+
+    def tracking_open(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+    ) -> int:
+        fd = real_open(path, flags)
+        path_string = os.fspath(path)
+        if isinstance(path_string, str) and Path(path_string) == tmp_path:
+            calls.append(("open", fd))
+        return fd
+
+    def tracking_fsync(fd: int) -> None:
+        calls.append(("fsync", fd))
+        real_fsync(fd)
+
+    def tracking_close(fd: int) -> None:
+        calls.append(("close", fd))
+        real_close(fd)
+
+    monkeypatch.setattr(os, "open", tracking_open)
+    monkeypatch.setattr(os, "fsync", tracking_fsync)
+    monkeypatch.setattr(os, "close", tracking_close)
+
+    manifest.record_completed_iterations(1)
+
+    directory_open_index = next(
+        index for index, call in enumerate(calls) if call[0] == "open"
+    )
+    directory_fd = calls[directory_open_index][1]
+    assert ("fsync", directory_fd) in calls[directory_open_index + 1 :]
+    assert ("close", directory_fd) in calls[directory_open_index + 1 :]
+
+
 def test_help_output() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "jeeves.py"), "--help"],
