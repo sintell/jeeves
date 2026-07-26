@@ -703,6 +703,72 @@ def test_current_task_gets_current_highlight_when_execution_advances() -> None:
     asyncio.run(run())
 
 
+def test_completed_task_cards_get_muted_class_without_affecting_other_states() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "Done", source_order=0, status="completed"),
+            make_task(42, "Current", source_order=1, status="in_progress"),
+            make_task(43, "Failed", source_order=2, status="failed"),
+            make_task(44, "Interrupted", source_order=3, status="interrupted"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 1
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            completed_card = app.query_one("#task-card-0", Static)
+            current_card = app.query_one("#task-card-1", Static)
+            failed_card = app.query_one("#task-card-2", Static)
+            interrupted_card = app.query_one("#task-card-3", Static)
+
+            assert completed_card.has_class("is-completed")
+            assert completed_card.has_class("is-selected")
+            assert not completed_card.has_class("is-current")
+
+            assert current_card.has_class("is-current")
+            assert not current_card.has_class("is-completed")
+
+            assert not failed_card.has_class("is-completed")
+            assert not interrupted_card.has_class("is-completed")
+
+    asyncio.run(run())
+
+
+def test_completed_task_cards_keep_completed_class_in_compact_layout() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "Done", source_order=0, status="completed"),
+            make_task(42, "Current", source_order=1, status="in_progress"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 1
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 20)):
+            columns = app.query_one("#harness-columns", Horizontal)
+            completed_card = app.query_one("#task-card-0", Static)
+            current_card = app.query_one("#task-card-1", Static)
+
+            assert columns.has_class("compact")
+            assert completed_card.has_class("is-completed")
+            assert completed_card.has_class("is-selected")
+            assert current_card.has_class("is-current")
+
+    asyncio.run(run())
+
+
+def test_completed_task_card_css_keeps_selected_and_current_priority() -> None:
+    assert ".task-card.is-completed" in JeevesHarnessApp.CSS
+    assert "color: $text-muted;" in JeevesHarnessApp.CSS
+    assert "background: $surface-darken-1;" in JeevesHarnessApp.CSS
+    assert ".task-card.is-selected" in JeevesHarnessApp.CSS
+    assert ".task-card.is-current" in JeevesHarnessApp.CSS
+
+
 def test_keyboard_navigation_changes_selected_task_detail() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()

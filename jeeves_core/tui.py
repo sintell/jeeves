@@ -248,6 +248,12 @@ class JeevesHarnessApp(App[None]):
         width: 100%;
     }
 
+    .task-card.is-completed {
+        color: $text-muted;
+        background: $surface-darken-1;
+        border-left: solid $panel-lighten-1;
+    }
+
     .task-card:hover {
         background: $surface-lighten-1;
     }
@@ -257,11 +263,13 @@ class JeevesHarnessApp(App[None]):
     }
 
     .task-card.is-selected {
+        color: $text;
         background: $accent 18%;
         border-left: heavy $accent;
     }
 
     .task-card.is-current {
+        color: $text;
         border-left: heavy $success;
     }
 
@@ -498,6 +506,8 @@ class JeevesHarnessApp(App[None]):
         widgets: list[Widget] = []
         for index, task in enumerate(state.tasks):
             classes = "task-card"
+            if task.status == "completed":
+                classes += " is-completed"
             if index == state.selected_task_index:
                 classes += " is-selected"
             if index == state.current_task_index:

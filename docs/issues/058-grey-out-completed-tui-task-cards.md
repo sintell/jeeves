@@ -1,0 +1,22 @@
+# Issue 58: Grey out completed TUI task cards
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 40, Issue 41, Issue 42, Issue 45
+- **Related issues**: Builds on TUI state from Issue 40, the two-column layout from Issue 41, selectable task cards from Issue 42, and runtime integration from Issue 45. Should remain compatible with task-label fixes from Issue 54 and acceptance-count fixes from Issues 55 through 57.
+- **Problem**: Completed task cards currently look as visually prominent as todo or in-progress cards unless selected. In a live run this makes it hard to scan the left column and distinguish finished work from the active task.
+- **What to build**: Add completed-task styling so completed cards are visually muted while selected/current states remain readable and accessible.
+- **Action plan**: Add `is-completed` only for `completed` task cards in `jeeves_core/tui.py`, mute completed card colors without weakening selected or current highlights, verify failed and interrupted cards stay unchanged in normal and compact layouts, and run `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `is-completed` task-card class and muted completed-card CSS in `jeeves_core/tui.py`, kept selected/current states visually stronger, added regression coverage for completed/current/failed/interrupted cards in normal and compact layouts, and passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Completed task cards receive an `is-completed` class.
+  - [x] Completed cards render with muted text or background so they are visibly greyed out in the task list.
+  - [x] Selected completed cards remain readable and keep a clear selected state.
+  - [x] Current in-progress cards remain visually stronger than completed cards.
+  - [x] Failed and interrupted cards do not inherit completed-card styling.
+  - [x] The completed styling works in normal and compact layouts.
+  - [x] Tests cover completed, selected completed, current in-progress, failed, and interrupted card classes.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change task ordering, task numbering, or acceptance counts. Do not add new interactive controls.
