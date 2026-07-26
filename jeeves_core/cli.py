@@ -534,6 +534,8 @@ def run_with_tui(
     refresh_stop = threading.Event()
     worker_thread: threading.Thread | None = None
     refresh_thread: threading.Thread | None = None
+    cleanup_lock = threading.Lock()
+    cancellation_requested = False
 
     def start_worker(app: Any) -> None:
         nonlocal refresh_thread, worker_thread
@@ -588,20 +590,34 @@ def run_with_tui(
         worker_started.set()
         worker_thread.start()
 
-    def wait_for_cancelled_worker() -> None:
-        refresh_stop.set()
-        cancellation_handle.cancel()
-        if worker_started.is_set():
-            worker_done.wait()
+    def cleanup_after_tui_exit() -> None:
+        nonlocal cancellation_requested
+        with cleanup_lock:
+            refresh_stop.set()
+            if (
+                worker_started.is_set()
+                and not worker_done.is_set()
+                and not cancellation_requested
+            ):
+                cancellation_requested = True
+                cancellation_handle.cancel()
+            if worker_started.is_set():
+                worker_done.wait()
 
     app_factory = _load_build_harness_app()
     app = app_factory(
         state_store,
         on_mount_callback=start_worker,
-        on_quit_requested=wait_for_cancelled_worker,
+        on_quit_requested=cleanup_after_tui_exit,
     )
-    app.run()
-    refresh_stop.set()
+    app_error: BaseException | None = None
+    try:
+        app.run()
+    except BaseException as error:
+        app_error = error
+    finally:
+        cleanup_after_tui_exit()
+
     if refresh_thread is not None:
         refresh_thread.join()
     if worker_thread is not None:
@@ -618,6 +634,8 @@ def run_with_tui(
                 artifact_paths=details.artifact_paths,
             )
         raise worker_result.error
+    if app_error is not None:
+        raise app_error
     return worker_result.exit_code or 0
 
 

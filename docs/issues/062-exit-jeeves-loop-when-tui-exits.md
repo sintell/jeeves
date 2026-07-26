@@ -1,0 +1,23 @@
+# Issue 62: Exit Jeeves loop when TUI exits
+
+- **Type**: Harness TUI runtime
+- **Status**: Done
+- **Blocked by**: Issue 16, Issue 21, Issue 35, Issue 36, Issue 45, Issue 50
+- **Related issues**: Builds on graceful interrupt cleanup from Issue 16, runner lifecycle cleanup from Issue 21, display-mode routing from Issue 35, Textual runtime adoption from Issue 36, and the background TUI worker integration from Issue 45. Complements Issue 50: Issue 50 keeps the TUI open after the worker finishes until explicit `Ctrl+Q`; this issue ensures that if the TUI app exits by any path, the background Jeeves loop is cancelled, joined, and cannot continue running without a UI.
+- **Problem**: In TUI mode, `jeeves_core.cli.run_with_tui()` starts the harness loop in a background worker and then blocks on `app.run()`. Explicit `Ctrl+Q` calls the app's `on_quit_requested` callback, which cancels and waits for the worker. Other TUI exit paths can make `app.run()` return without that callback, leaving the background Jeeves loop alive or causing `run_with_tui()` to hang while joining a worker that was never asked to stop.
+- **What to build**: Treat every TUI app exit as a request to stop the whole Jeeves run loop, not just the Textual UI.
+- **Action plan**: Refactor `run_with_tui()` to use one idempotent cleanup helper shared by `on_quit_requested` and post-`app.run()` teardown, cancelling through `BackendCancellationHandle.cancel()` only when `worker_done` is not already set, then waiting on `worker_done` before final thread joins and existing exit/error propagation. Cover app exit without quit callback, explicit `Ctrl+Q` double-cleanup safety, already-finished worker success, and post-exit `JeevesExit`/`InterruptedRunError`/unexpected exception propagation in `tests/test_cli.py`, then run `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added shared idempotent TUI teardown in `run_with_tui()` that runs on normal app exit and app exceptions, requests backend cancellation once when worker still active, waits for `worker_done`, then preserves worker error and exit-code propagation after thread joins. Extended `tests/test_cli.py` for app exit without quit callback, `Ctrl+Q` double-cleanup safety, already-completed worker exit, unexpected worker error propagation after app exit, and final `JeevesExit` reporting after app exit. Passed `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] If `app.run()` returns while the background worker is still running, `run_with_tui()` requests cancellation through `BackendCancellationHandle`.
+  - [x] If `app.run()` returns while the background worker is still running, `run_with_tui()` waits for the worker to finish before returning or raising.
+  - [x] Explicit `Ctrl+Q` still cancels the active worker and waits for cleanup as implemented by Issue 50.
+  - [x] Calling the cleanup path after explicit `Ctrl+Q` is safe and does not double-report failures or deadlock.
+  - [x] If the worker already completed before the TUI exits, `run_with_tui()` does not convert a successful completed run into an interrupted run.
+  - [x] Worker `JeevesExit`, `InterruptedRunError`, and unexpected exceptions are still surfaced after the TUI exits.
+  - [x] Plain `--no-tui` mode is unchanged.
+  - [x] Tests cover app exit without invoking `on_quit_requested`, explicit `Ctrl+Q` regression behavior, already-completed worker exit, and final failure propagation after TUI exit.
+  - [x] `poetry run pytest tests/test_cli.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change which key exits the TUI. Do not make the TUI auto-exit when the worker completes; Issue 50 intentionally keeps final screens visible. Do not change backend cancellation internals or plain-mode interrupt behavior.
