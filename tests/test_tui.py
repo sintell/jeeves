@@ -36,6 +36,18 @@ def render_text(widget: Static) -> str:
     return str(widget.render())
 
 
+def keybinding_help_entries(app: JeevesHarnessApp) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for row in app.screen.query(".keybinding-help-entry"):
+        assert isinstance(row, Horizontal)
+        key = render_text(row.query_one(".keybinding-help-key", Static)).strip()
+        description = render_text(
+            row.query_one(".keybinding-help-description", Static)
+        ).strip()
+        entries[key] = description
+    return entries
+
+
 def make_task(
     issue_number: int,
     title: str,
@@ -1495,6 +1507,129 @@ def test_r_key_toggles_commit_report_and_returns_to_prior_view() -> None:
             current_response = app.query_one("#detail-current-response", Static)
             assert "View: live progress" in render_text(detail_summary)
             assert "Current response" in render_text(current_response)
+
+    asyncio.run(run())
+
+
+def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        tasks = [
+            make_task(
+                61,
+                "Show TUI keybinding help",
+                source_order=0,
+                status="in_progress",
+                current_stage_name="implementation",
+            ),
+            make_task(
+                60,
+                "Add TUI current-task return keybinding",
+                source_order=1,
+                status="todo",
+            ),
+        ]
+        for index in range(40):
+            tasks[0].progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = tasks
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 1
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+
+            await pilot.press("end")
+            await pilot.pause()
+            scroll_y_before_help = detail_column.scroll_y
+            view_before_help = app._effective_detail_view(tasks[0])
+
+            await pilot.press("?")
+            await pilot.pause()
+
+            assert len(app.screen_stack) == 2
+            assert render_text(
+                app.screen.query_one("#keybinding-help-title", Static)
+            ) == ("Keyboard Help")
+            assert store.state.selected_task_index == 0
+            assert store.state.current_task_index == 1
+            assert app._effective_detail_view(tasks[0]) == view_before_help
+            assert detail_column.scroll_y == scroll_y_before_help
+
+            entries = keybinding_help_entries(app)
+            assert entries["up"] == "Previous task"
+            assert entries["down"] == "Next task"
+            assert entries["tab"] == "Toggle progress/detail"
+            assert entries["r"] == "Toggle commit report"
+            assert entries["c"] == "Current task"
+            assert entries["ctrl+q"] == "Quit"
+            assert entries["pageup"] == "Main pane up"
+            assert entries["pagedown"] == "Main pane down"
+            assert entries["home"] == "Main pane top"
+            assert entries["end"] == "Main pane bottom"
+
+            await pilot.press("?")
+            await pilot.pause()
+
+            assert len(app.screen_stack) == 1
+            assert store.state.selected_task_index == 0
+            assert store.state.current_task_index == 1
+            assert app._effective_detail_view(tasks[0]) == view_before_help
+            assert detail_column.scroll_y == scroll_y_before_help
+
+    asyncio.run(run())
+
+
+def test_keybinding_help_escape_closes_and_duplicate_open_requests_do_not_stack(
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                61,
+                "Show TUI keybinding help",
+                source_order=0,
+                status="in_progress",
+                current_stage_name="implementation",
+            )
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 20)) as pilot:
+            await pilot.press("?")
+            await pilot.pause()
+
+            dialog = app.screen.query_one("#keybinding-help-dialog")
+            assert len(app.screen_stack) == 2
+            assert dialog.region.width < app.size.width
+            assert keybinding_help_entries(app)["?"] == "Help"
+
+            app.action_show_keybinding_help()
+            await pilot.pause()
+
+            assert len(app.screen_stack) == 1
+
+            await pilot.press("?")
+            await pilot.pause()
+
+            assert len(app.screen_stack) == 2
+
+            await pilot.press("escape")
+            await pilot.pause()
+
+            assert len(app.screen_stack) == 1
 
     asyncio.run(run())
 

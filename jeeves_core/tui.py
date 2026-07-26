@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, cast
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -11,6 +11,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.events import Resize
+from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
@@ -34,6 +35,7 @@ STATUS_LABELS = {
 DETAIL_VIEW = "detail"
 PROGRESS_VIEW = "progress"
 REPORT_VIEW = "report"
+HELP_VIEW_TITLE = "Keyboard Help"
 
 
 def _status_label(status: str) -> str:
@@ -155,6 +157,98 @@ def _format_usage_summary(usage: UsageTotals) -> str:
     )
 
 
+def _binding_key_label(binding: Binding) -> str:
+    key = binding.key_display or binding.key
+    return "?" if key == "question_mark" else key
+
+
+class KeybindingHelpScreen(ModalScreen[None]):
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "close", show=False),
+    ]
+
+    CSS = """
+    KeybindingHelpScreen {
+        align: center middle;
+        background: $background 60%;
+    }
+
+    #keybinding-help-dialog {
+        width: 90%;
+        max-width: 72;
+        height: auto;
+        max-height: 90%;
+        padding: 1 2;
+        border: round $accent;
+        background: $surface;
+    }
+
+    #keybinding-help-title {
+        margin-bottom: 1;
+        text-style: bold;
+        color: $accent;
+    }
+
+    #keybinding-help-subtitle {
+        margin-bottom: 1;
+        color: $text-muted;
+    }
+
+    #keybinding-help-list {
+        height: auto;
+        max-height: 1fr;
+    }
+
+    .keybinding-help-entry {
+        width: 100%;
+        height: auto;
+        margin-bottom: 1;
+    }
+
+    .keybinding-help-key {
+        width: 18;
+        min-width: 12;
+        margin-right: 1;
+        color: $warning;
+        text-style: bold;
+    }
+
+    .keybinding-help-description {
+        width: 1fr;
+        color: $text;
+    }
+    """
+
+    def __init__(self, entries: tuple[tuple[str, str], ...]) -> None:
+        super().__init__()
+        self._entries = entries
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="keybinding-help-dialog"):
+            yield Static(HELP_VIEW_TITLE, id="keybinding-help-title")
+            yield Static(
+                "Press Escape or ? to close.",
+                id="keybinding-help-subtitle",
+            )
+            with VerticalScroll(id="keybinding-help-list"):
+                for index, (key, description) in enumerate(self._entries, start=1):
+                    with Horizontal(
+                        classes="keybinding-help-entry",
+                        id=f"keybinding-help-entry-{index}",
+                    ):
+                        yield Static(key, classes="keybinding-help-key")
+                        yield Static(description, classes="keybinding-help-description")
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key in {"?", "question_mark"}:
+            event.stop()
+            self.dismiss()
+
+
 class TaskCard(Static):
     can_focus = True
 
@@ -197,6 +291,7 @@ class JeevesHarnessApp(App[None]):
             "Toggle progress/detail",
             priority=True,
         ),
+        Binding("?", "show_keybinding_help", "Help", priority=True),
         Binding("r", "toggle_report_view", "Toggle commit report", priority=True),
     ]
 
@@ -443,6 +538,12 @@ class JeevesHarnessApp(App[None]):
         self._detail_view_overrides[task_key] = REPORT_VIEW
         self._queue_state_refresh()
 
+    def action_show_keybinding_help(self) -> None:
+        if isinstance(self.screen, KeybindingHelpScreen):
+            self.pop_screen()
+            return
+        self.push_screen(KeybindingHelpScreen(self._keybinding_help_entries()))
+
     def action_request_quit(self) -> None:
         if self._on_quit_requested is not None:
             self._on_quit_requested()
@@ -570,6 +671,37 @@ class JeevesHarnessApp(App[None]):
 
     def _detail_column(self) -> VerticalScroll:
         return self.query_one("#detail-column", VerticalScroll)
+
+    def _keybinding_help_entries(self) -> tuple[tuple[str, str], ...]:
+        bindings = tuple(cast(Binding, binding) for binding in self.BINDINGS)
+        ordered_keys = {
+            binding.key: index for index, binding in enumerate(bindings)
+        }
+        active_bindings = self.active_bindings
+        entries: list[tuple[str, str]] = []
+        seen_keys: set[str] = set()
+
+        for binding in bindings:
+            if not binding.show or not binding.description:
+                continue
+            entries.append((_binding_key_label(binding), binding.description))
+            seen_keys.add(binding.key)
+
+        for key, active_binding in sorted(
+            active_bindings.items(),
+            key=lambda item: (ordered_keys.get(item[0], len(ordered_keys)), item[0]),
+        ):
+            binding = active_binding.binding
+            if (
+                key in seen_keys
+                or not active_binding.enabled
+                or not binding.show
+                or not binding.description
+            ):
+                continue
+            entries.append((_binding_key_label(binding), binding.description))
+
+        return tuple(entries)
 
     def _schedule_detail_scroll_restore(
         self,

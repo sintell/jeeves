@@ -1,0 +1,26 @@
+# Issue 61: Show TUI keybinding help
+
+- **Type**: Harness TUI interaction
+- **Status**: Done
+- **Blocked by**: Issue 41, Issue 42, Issue 43, Issue 45, Issue 50, Issue 51, Issue 60
+- **Related issues**: Builds on the Textual layout from Issue 41, task selection controls from Issue 42, progress/detail view toggling from Issue 43, runtime TUI integration from Issue 45, explicit quit handling from Issue 50, commit report toggling from Issue 51, and the current-task return shortcut from Issue 60. Should remain compatible with main-pane scrolling keybindings from Issue 49 if they are implemented first, selected-card visibility from Issue 59, and future task-card styling from Issue 58.
+- **Problem**: The TUI has several keyboard controls, but users must know them ahead of time. As more bindings are added, such as `r` for commit reports and `c` for returning to the current task, discoverability gets worse and the footer does not have enough space to document every shortcut.
+- **What to build**: Add a `?` keybinding that opens an in-TUI keyboard help view listing all available keybindings and their actions.
+- **Action plan**: Add `?` app binding and modal help screen in `jeeves_core/tui.py`, build help rows from active app bindings so optional scroll/current-task shortcuts appear automatically when present, keep modal close-only behavior on `escape` and `?` to preserve selected task/view/scroll state, and verify with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `?` help toggle in `JeevesHarnessApp`, modal keyboard-help screen with dynamic binding rows sourced from app bindings plus active extras, `escape` and `?` close behavior without duplicate stacking, compact-layout coverage, and TUI tests for open/render/close/state preservation. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Pressing `?` opens a keyboard help view without changing the selected task, current task, detail/progress/report view, or scroll positions.
+  - [x] The help view lists `up` and `down` task navigation.
+  - [x] The help view lists `tab` detail/progress toggling.
+  - [x] The help view lists `r` commit report toggling.
+  - [x] The help view lists `c` return-to-current-task behavior after Issue 60 is implemented.
+  - [x] The help view lists `ctrl+q` explicit quit behavior.
+  - [x] The help view includes any main-pane scrolling bindings from Issue 49 when those bindings are present.
+  - [x] Pressing `escape` closes the help view and returns to the previous TUI state.
+  - [x] Pressing `?` while the help view is open closes the help view or keeps it open without stacking duplicate help views.
+  - [x] The help view remains readable in both normal and compact layouts.
+  - [x] Tests cover opening the help view, displayed bindings, closing the help view, and no duplicate overlay stacking.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change the behavior of existing keybindings. Do not add mouse-only help controls. Do not redesign the footer or use it as the full shortcut reference. Do not implement Issue 49 or Issue 60 behavior in this issue; only reflect those bindings when they exist.
