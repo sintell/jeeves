@@ -450,6 +450,7 @@ class JeevesHarnessApp(App[None]):
         height: 1fr;
         min-height: 0;
         background: transparent;
+        scrollbar-size: 0 0;
     }
 
     #detail-column {

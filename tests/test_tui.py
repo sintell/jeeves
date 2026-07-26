@@ -184,6 +184,51 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
     asyncio.run(run())
 
 
+def test_task_column_hides_scrollbars_and_keeps_scroll_behavior_in_compact_layout(
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(6100 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 10)) as pilot:
+            await pilot.pause()
+            columns = app.query_one("#harness-columns", Horizontal)
+            task_column = app.query_one("#task-column", VerticalScroll)
+
+            assert columns.has_class("compact")
+            assert task_column.styles.scrollbar_size_vertical == 0
+            assert task_column.styles.scrollbar_size_horizontal == 0
+            assert task_column.max_scroll_y > 0
+
+            starting_scroll = task_column.scroll_y
+            task_column.scroll_down(animate=False)
+            await pilot.pause()
+
+            assert task_column.scroll_y > starting_scroll
+
+            for _ in range(12):
+                await pilot.press("down")
+            await pilot.pause()
+
+            selected_card = app.query_one("#task-card-12", TaskCard)
+            viewport_top = task_column.scroll_y
+            viewport_bottom = (
+                viewport_top + task_column.scrollable_content_region.height
+            )
+
+            assert store.state.selected_task_index == 12
+            assert selected_card.virtual_region_with_margin.y < viewport_bottom
+            assert selected_card.virtual_region_with_margin.bottom > viewport_top
+
+    asyncio.run(run())
+
+
 def test_build_harness_app_renders_waiting_empty_state() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -1860,9 +1905,7 @@ def test_c_key_repins_current_task_without_task_list_remount(monkeypatch) -> Non
     asyncio.run(run())
 
 
-def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout(
-    monkeypatch,
-) -> None:
+def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
@@ -1877,32 +1920,26 @@ def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout(
 
         app = build_harness_app(store)
 
-        original_scroll_to_widget = VerticalScroll.scroll_to_widget
-        scroll_calls: list[
-            tuple[str | None, bool | None, bool | None, bool | None]
-        ] = []
-
-        def spy_scroll_to_widget(self, widget, *args, **kwargs):
-            scroll_calls.append(
-                (
-                    widget.id,
-                    kwargs.get("animate"),
-                    kwargs.get("immediate"),
-                    kwargs.get("top"),
-                )
-            )
-            return original_scroll_to_widget(self, widget, *args, **kwargs)
-
-        monkeypatch.setattr(VerticalScroll, "scroll_to_widget", spy_scroll_to_widget)
-
         async with app.run_test(size=(70, 12)) as pilot:
             columns = app.query_one("#harness-columns", Horizontal)
             completed_count = app.query_one("#task-completed-count", Static)
+            task_column = app.query_one("#task-column", VerticalScroll)
             await pilot.pause()
+
+            app._auto_follow_task_list()
+            await pilot.pause()
+
+            current_card = app.query_one("#task-card-10", TaskCard)
+            viewport_top = task_column.scroll_y
+            viewport_bottom = (
+                viewport_top + task_column.scrollable_content_region.height
+            )
 
             assert columns.has_class("compact")
             assert render_text(completed_count) == "10 completed"
-            assert ("task-card-10", False, True, True) in scroll_calls
+            assert task_column.max_scroll_y > 0
+            assert current_card.virtual_region_with_margin.y < viewport_bottom
+            assert current_card.virtual_region_with_margin.bottom > viewport_top
 
     asyncio.run(run())
 

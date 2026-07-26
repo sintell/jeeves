@@ -1,0 +1,24 @@
+# Issue 75: Hide TUI issue-list scrollbar
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Related issues**: Refines the planned task list from Issue 41 and Issue 42, with current-task visibility behavior from Issue 59, Issue 63, Issue 64, and Issue 65.
+- **Problem**: The left issue list column is scrollable and currently shows Textual's visible scrollbar when enough task cards exist. That scrollbar adds visual noise beside the compact task cards, especially now that the column already has completed and below-fold count indicators.
+- **What to build**: Hide the visible scrollbar from the left issue/planned-task list column while preserving all existing scrolling behavior and list state indicators.
+- **Action plan**: Add `scrollbar-size: 0 0` to `#task-column` in `jeeves_core/tui.py`, reusing existing `TaskColumn` scroll container so task-list keyboard navigation, manual scrolling, current-task pinning, selected-card visibility, completed count, and below-fold count behavior stay intact. Extend `tests/test_tui.py` with a compact-layout regression that checks hidden scrollbar sizes plus retained task-list scroll range and off-screen selection visibility, then run `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Results**: Hid both `#task-column` scrollbars with `scrollbar-size: 0 0` while keeping `TaskColumn` as the task-list scroll owner. Added compact-layout TUI coverage that proves hidden scrollbar styling, retained scroll range, manual scrolling, and off-screen keyboard selection visibility, and kept existing compact/current-pin, completed-count, and below-fold regressions green. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] The left issue/planned-task list column does not render a visible vertical scrollbar.
+  - [x] The left issue/planned-task list column does not render a visible horizontal scrollbar.
+  - [x] The task list remains scrollable when there are more tasks than visible rows.
+  - [x] Keyboard navigation still moves selection through off-screen tasks and keeps the selected task visible.
+  - [x] Mouse wheel or trackpad scrolling still works for the task list.
+  - [x] Current-task auto-follow and pinned-current behavior remain unchanged.
+  - [x] Completed count above the list remains unchanged.
+  - [x] Below-fold count below the list remains unchanged and remains the visual cue for hidden tasks.
+  - [x] Compact layout still keeps the issue list usable without a visible scrollbar.
+  - [x] Tests cover hidden scrollbar styling and retained scroll range for `#task-column`.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/tui.py tests/test_tui.py` passes.
+- **Non-goals**: Do not remove task-list scrolling, replace the scrollbar with a custom indicator, redesign task cards, change column width, or alter the completed/below-fold count semantics.
