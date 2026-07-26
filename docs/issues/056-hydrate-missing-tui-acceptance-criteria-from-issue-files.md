@@ -1,0 +1,22 @@
+# Issue 56: Hydrate missing TUI acceptance criteria from issue files
+
+- **Type**: Harness TUI state
+- **Status**: Open
+- **Blocked by**: Issue 17, Issue 24, Issue 40, Issue 45, Issue 48
+- **Related issues**: Builds on issue section parsing from Issue 17, resumable manifests from Issue 24, TUI state from Issue 40, runtime hydration from Issue 45, and acceptance criteria rendering from Issue 48. Complements Issue 55 by fixing missing counts in persisted state even when task identity is already correct.
+- **Problem**: Older or incomplete run manifests can omit `acceptance_criteria_items`. Hydrating those manifests currently leaves completed or in-progress tasks at `Acceptance 0/0` even when the issue file still contains checked acceptance criteria. This makes completed tasks look like they had no criteria and hides the detail checklist.
+- **What to build**: During TUI manifest hydration, reload acceptance criteria from the issue file when the manifest lacks acceptance items for a selected task.
+- **Action plan**: Add manifest-hydration fallback that only reloads empty `acceptance_criteria_items`, resolve issue files in deterministic `execution_issue_file` then `original_issue_file` then `issue_file` order for normal and worktree manifests, reuse heading/title section lookup with safe unreadable-file fallback, and cover completed, in-progress, worktree, missing-file, non-empty-preservation, detail-render, pytest, ruff, and mypy gates.
+- **Results**: Added manifest hydration fallback in `TuiSessionStateStore` that reloads empty acceptance criteria from issue files in deterministic execution/original/issue path order, preserves non-empty manifest criteria, and safely skips missing or unreadable files. Added state and TUI tests for completed and in-progress hydration, worktree fallback order, missing-file fallback, non-empty manifest preservation, and hydrated detail rendering. Passed `poetry run pytest tests/test_tui.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] A completed task hydrated from an older manifest without `acceptance_criteria_items` shows acceptance counts from the current issue file instead of `0/0`.
+  - [x] An in-progress task hydrated from an older manifest without `acceptance_criteria_items` shows acceptance counts from the current issue file instead of `0/0`.
+  - [x] Hydration uses manifest path fields in a deterministic order and works for normal and worktree manifests.
+  - [x] If the issue file is missing, unreadable, or the section cannot be found, hydration does not crash and preserves the existing empty fallback.
+  - [x] Hydration does not overwrite non-empty manifest acceptance criteria with stale file contents.
+  - [x] The detail view renders reloaded checked and unchecked criteria for hydrated tasks.
+  - [x] Tests cover completed-task hydration, in-progress-task hydration, worktree path resolution, missing-file fallback, and non-empty manifest preservation.
+  - [x] `poetry run pytest tests/test_tui.py tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not make acceptance criteria editable from the TUI. Do not modify manifest files during hydration. Do not solve live original/execution path aliasing; that is Issue 55.

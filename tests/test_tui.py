@@ -26,6 +26,11 @@ from jeeves_core.tui_state import (
     TuiTaskState,
 )
 
+HYDRATE_ISSUE_TITLE = "Hydrate missing TUI acceptance criteria from issue files"
+HYDRATE_ISSUE_HEADING = (
+    "# Issue 56: Hydrate missing TUI acceptance criteria from issue files"
+)
+
 
 def render_text(widget: Static) -> str:
     return str(widget.render())
@@ -332,6 +337,59 @@ def test_detail_view_renders_acceptance_criteria_block() -> None:
                 "Acceptance criteria\n"
                 "[x] Planned task snapshots include acceptance items\n"
                 "[ ] The TUI details view renders a dedicated block"
+            )
+
+    asyncio.run(run())
+
+
+def test_detail_view_renders_hydrated_acceptance_criteria_from_issue_file(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "056.md"
+    issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Reload checked acceptance item\n"
+        "  - [ ] Reload unchecked acceptance item\n",
+        encoding="utf-8",
+    )
+
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.hydrate_from_manifest(
+            manifest_data={
+                "run_id": "run-123",
+                "status": "running",
+                "selected_issues": [
+                    {
+                        "issue_file": str(issue_file),
+                        "issue_title": HYDRATE_ISSUE_TITLE,
+                        "issue_heading": HYDRATE_ISSUE_HEADING,
+                        "iteration_number": 1,
+                        "current_state": "review_done",
+                        "status_history": [
+                            {"recorded_at": "2026-07-26T12:00:01+00:00"},
+                            {"recorded_at": "2026-07-26T12:00:10+00:00"},
+                        ],
+                        "stages": [],
+                    }
+                ],
+            },
+            artifact_dir=tmp_path / "artifacts",
+        )
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            acceptance_block = app.query_one(
+                "#detail-acceptance-criteria", Static
+            )
+
+            assert render_text(acceptance_block) == (
+                "Acceptance criteria\n"
+                "[x] Reload checked acceptance item\n"
+                "[ ] Reload unchecked acceptance item"
             )
 
     asyncio.run(run())

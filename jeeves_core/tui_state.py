@@ -66,6 +66,22 @@ def _resolve_manifest_path(artifact_dir: Path, value: object) -> Path | None:
     return artifact_dir / path
 
 
+def _manifest_issue_file_candidates(
+    artifact_dir: Path, issue_entry: dict[str, Any]
+) -> tuple[Path, ...]:
+    issue_files: tuple[Path, ...] = ()
+    for field_name in (
+        "execution_issue_file",
+        "original_issue_file",
+        "issue_file",
+    ):
+        issue_file = _resolve_manifest_path(artifact_dir, issue_entry.get(field_name))
+        if issue_file is None:
+            continue
+        issue_files = _merge_paths(issue_files, (issue_file,))
+    return issue_files
+
+
 def _usage_from_mapping(value: object) -> UsageTotals | None:
     if not isinstance(value, dict):
         return None
@@ -485,6 +501,9 @@ class TuiSessionStateStore:
             for source_order, issue_entry in enumerate(selected_issues, start=1):
                 if not isinstance(issue_entry, dict):
                     continue
+                manifest_issue_file_candidates = _manifest_issue_file_candidates(
+                    artifact_dir, issue_entry
+                )
                 issue_file_aliases = tuple(
                     path
                     for path in (
@@ -561,6 +580,15 @@ class TuiSessionStateStore:
                     ),
                     last_updated_at=terminal_recorded_at,
                 )
+                if (
+                    not task.acceptance_criteria_items
+                    and task.status in {"in_progress", "completed"}
+                ):
+                    self._refresh_task_acceptance_from_issue_file(
+                        task,
+                        issue_files=manifest_issue_file_candidates,
+                        overwrite_empty_only=True,
+                    )
                 stages = issue_entry.get("stages")
                 if isinstance(stages, list):
                     for stage_entry in stages:
@@ -895,19 +923,31 @@ class TuiSessionStateStore:
         task.stages.append(stage)
         return stage
 
-    def _refresh_task_acceptance_from_issue_file(self, task: TuiTaskState) -> None:
-        try:
-            section = None
-            if task.issue_heading is not None:
-                section = find_issue_section_by_heading(
-                    task.issue_file, task.issue_heading
-                )
-            if section is None:
-                section = find_issue_section_by_display_title(
-                    task.issue_file, task.issue_title
-                )
-        except OSError:
+    def _refresh_task_acceptance_from_issue_file(
+        self,
+        task: TuiTaskState,
+        *,
+        issue_files: tuple[Path, ...] | None = None,
+        overwrite_empty_only: bool = False,
+    ) -> None:
+        if overwrite_empty_only and task.acceptance_criteria_items:
             return
+
+        section = None
+        for issue_file in issue_files or self._task_issue_files(task):
+            try:
+                if task.issue_heading is not None:
+                    section = find_issue_section_by_heading(
+                        issue_file, task.issue_heading
+                    )
+                if section is None:
+                    section = find_issue_section_by_display_title(
+                        issue_file, task.issue_title
+                    )
+            except OSError:
+                continue
+            if section is not None:
+                break
         if section is None:
             return
         task.issue_heading = section.title

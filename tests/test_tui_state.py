@@ -8,6 +8,11 @@ from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
 
+HYDRATE_ISSUE_TITLE = "Hydrate missing TUI acceptance criteria from issue files"
+HYDRATE_ISSUE_HEADING = (
+    "# Issue 56: Hydrate missing TUI acceptance criteria from issue files"
+)
+
 
 def make_event(event_type: str, **overrides: object) -> HarnessEvent:
     values: dict[str, Any] = {
@@ -450,7 +455,159 @@ def test_planned_refresh_merges_active_worktree_task_without_dropping_live_state
     assert task.acceptance_total == 2
 
 
-def test_hydrate_from_older_manifest_without_acceptance_items_keeps_defaults() -> None:
+def test_hydrate_completed_task_from_older_manifest_reloads_acceptance_items(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "045.md"
+    issue_file.write_text(
+        "# Issue 45: Integrate TUI with harness runtime\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Resume completed acceptance counts\n"
+        "  - [ ] Render hydrated checklist\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Integrate TUI with harness runtime",
+                    "issue_heading": "# Issue 45: Integrate TUI with harness runtime",
+                    "iteration_number": 1,
+                    "current_state": "review_done",
+                    "status_history": [
+                        {"recorded_at": "2026-07-26T12:00:01+00:00"},
+                        {"recorded_at": "2026-07-26T12:00:10+00:00"},
+                    ],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.status == "completed"
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Resume completed acceptance counts", checked=True
+        ),
+        AcceptanceCriterionItem(text="Render hydrated checklist", checked=False),
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+
+def test_hydrate_in_progress_task_from_older_manifest_reloads_acceptance_items(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "056.md"
+    issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Completed task counts load\n"
+        "  - [ ] In-progress task counts load\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": HYDRATE_ISSUE_TITLE,
+                    "issue_heading": HYDRATE_ISSUE_HEADING,
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.status == "in_progress"
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Completed task counts load", checked=True),
+        AcceptanceCriterionItem(text="In-progress task counts load", checked=False),
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+
+def test_hydrate_worktree_manifest_uses_original_issue_file_when_execution_missing(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    original_issue_file = tmp_path / "source" / "056.md"
+    original_issue_file.parent.mkdir(parents=True)
+    original_issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Prefer original issue file when worktree file is gone\n"
+        "  - [ ] Keep deterministic fallback order\n",
+        encoding="utf-8",
+    )
+    fallback_issue_file = tmp_path / "fallback" / "056.md"
+    fallback_issue_file.parent.mkdir(parents=True)
+    fallback_issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Wrong fallback file\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": "../fallback/056.md",
+                    "original_issue_file": "../source/056.md",
+                    "execution_issue_file": "worktree/docs/issues/056.md",
+                    "issue_title": HYDRATE_ISSUE_TITLE,
+                    "issue_heading": HYDRATE_ISSUE_HEADING,
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=artifact_dir,
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Prefer original issue file when worktree file is gone",
+            checked=True,
+        ),
+        AcceptanceCriterionItem(
+            text="Keep deterministic fallback order", checked=False
+        ),
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+
+def test_hydrate_from_older_manifest_without_issue_file_keeps_defaults() -> None:
     store = TuiSessionStateStore()
 
     store.hydrate_from_manifest(
@@ -459,8 +616,9 @@ def test_hydrate_from_older_manifest_without_acceptance_items_keeps_defaults() -
             "status": "running",
             "selected_issues": [
                 {
-                    "issue_file": "/tmp/issues/045.md",
+                    "issue_file": "/tmp/issues/missing-045.md",
                     "issue_title": "Integrate TUI with harness runtime",
+                    "issue_heading": "# Issue 45: Integrate TUI with harness runtime",
                     "iteration_number": 1,
                     "current_state": "selected",
                     "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
@@ -475,6 +633,55 @@ def test_hydrate_from_older_manifest_without_acceptance_items_keeps_defaults() -
     assert task.acceptance_criteria_items == ()
     assert task.acceptance_completed == 0
     assert task.acceptance_total == 0
+
+
+def test_hydrate_from_manifest_preserves_non_empty_acceptance_items(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "056.md"
+    issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] New file content should not replace manifest data\n"
+        "  - [ ] Wrong fallback overwrite\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": HYDRATE_ISSUE_TITLE,
+                    "issue_heading": HYDRATE_ISSUE_HEADING,
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "acceptance_criteria_items": [
+                        {
+                            "text": "Manifest acceptance item stays authoritative",
+                            "checked": False,
+                        }
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Manifest acceptance item stays authoritative", checked=False
+        ),
+    )
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 1
 
 
 def test_completed_stage_refreshes_acceptance_items_from_issue_file(
