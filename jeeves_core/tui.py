@@ -180,6 +180,7 @@ class JeevesHarnessApp(App[None]):
     BINDINGS = [
         Binding("up", "select_previous_task", "Previous task"),
         Binding("down", "select_next_task", "Next task"),
+        Binding("c", "select_current_task", "Current task"),
         Binding("pageup", "scroll_detail_page_up", "Main pane up", priority=True),
         Binding(
             "pagedown",
@@ -384,6 +385,9 @@ class JeevesHarnessApp(App[None]):
 
     def action_select_previous_task(self) -> None:
         self.state_store.select_previous_task()
+
+    def action_select_current_task(self) -> None:
+        self.state_store.select_current_task()
 
     def action_scroll_detail_page_up(self) -> None:
         self._detail_column().scroll_page_up(animate=False)

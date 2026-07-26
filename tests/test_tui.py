@@ -994,6 +994,93 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
     asyncio.run(run())
 
 
+def test_c_key_returns_selection_to_current_task_and_progress_view() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                41,
+                "Current task",
+                source_order=0,
+                status="in_progress",
+                current_stage_name="implementation",
+                current_llm_response_text="Current response",
+            ),
+            make_task(
+                42,
+                "Other task",
+                source_order=1,
+                acceptance_completed=2,
+                acceptance_total=5,
+            ),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.press("down")
+            await pilot.pause()
+
+            assert (
+                render_text(app.query_one("#detail-task-title", Static))
+                == "Other task"
+            )
+            assert store._selection_follows_current is False
+
+            await pilot.press("c")
+            await pilot.pause()
+
+            detail_title = app.query_one("#detail-task-title", Static)
+            detail_summary = app.query_one("#detail-summary", Static)
+            current_response = app.query_one("#detail-current-response", Static)
+
+            assert render_text(detail_title) == "Current task"
+            assert "View: live progress" in render_text(detail_summary)
+            assert "Current response" in render_text(current_response)
+            assert app.query_one("#task-card-0", Static).has_class("is-selected")
+            assert store.state.selected_task_index == 0
+            assert store._selection_follows_current is True
+
+    asyncio.run(run())
+
+
+def test_c_key_is_noop_without_valid_current_task() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "First task", source_order=0),
+            make_task(42, "Second task", source_order=1),
+        ]
+        store.state.selected_task_index = 1
+        store.state.current_task_index = None
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.press("c")
+            await pilot.pause()
+
+            assert (
+                render_text(app.query_one("#detail-task-title", Static))
+                == "Second task"
+            )
+            assert store.state.selected_task_index == 1
+
+            store.state.current_task_index = 5
+            await pilot.press("c")
+            await pilot.pause()
+
+            assert (
+                render_text(app.query_one("#detail-task-title", Static))
+                == "Second task"
+            )
+            assert store.state.selected_task_index == 1
+
+    asyncio.run(run())
+
+
 def test_task_list_stays_scrollable_and_scrolls_selected_card_into_view(
     monkeypatch,
 ) -> None:

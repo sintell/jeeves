@@ -1,0 +1,23 @@
+# Issue 60: Add TUI current-task return keybinding
+
+- **Type**: Harness TUI interaction
+- **Status**: Open
+- **Blocked by**: Issue 40, Issue 42, Issue 45, Issue 59
+- **Related issues**: Builds on manual task selection from Issue 42 and runtime current-task tracking from Issue 45. Depends on Issue 59 so returning to the current task also makes the current task card visible in long left-column task lists. Should preserve view-toggle behavior from Issue 43, main-pane scrolling from Issue 49, explicit quit handling from Issue 50, visible task labels from Issue 54, and task identity fixes from Issues 55 through 57.
+- **Problem**: After a user browses away from the in-progress issue with arrow keys or mouse selection, there is no direct keyboard shortcut to return to the current running issue. The user must manually navigate back through the task list, which is slow and error-prone when many issues are planned.
+- **What to build**: Add a keyboard binding that selects the current in-progress task and re-enables selection-follow-current behavior.
+- **Action plan**: Add `TuiSessionStateStore.select_current_task()` to restore selection to valid `current_task_index` and re-enable `_selection_follows_current` without redundant notifications, wire `Binding("c", "select_current_task", "Current task")` plus `action_select_current_task()` in `JeevesHarnessApp`, cover store no-op/reselect cases and Textual `c` key path, then run `poetry run pytest tests/test_tui.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `select_current_task()` in `TuiSessionStateStore` to reselect valid current task and restore selection-follow-current without extra notifications, wired `c` binding through `JeevesHarnessApp`, and added store plus Textual keybinding tests covering reselect, no-op, detail/progress refresh, and unchanged navigation/quit behavior. Passed `poetry run pytest tests/test_tui.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Pressing `c` selects the current task when `current_task_index` points to a valid task.
+  - [x] Pressing `c` re-enables selection-follow-current after the user previously selected another task manually.
+  - [x] Pressing `c` updates the detail/progress pane to the current task.
+  - [x] Pressing `c` is a no-op when there is no current task.
+  - [x] Pressing `c` is a no-op when `current_task_index` is out of range.
+  - [x] Pressing `c` while already selected on the current task keeps selection-follow-current enabled and does not cause unnecessary state churn.
+  - [x] The existing `up`, `down`, `tab`, and `ctrl+q` bindings continue to work unchanged.
+  - [x] Tests cover the state-store helper and the Textual keybinding path.
+  - [x] `poetry run pytest tests/test_tui.py tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not implement left-column scrolling in this issue; that belongs to Issue 59. Do not change how current tasks are detected from backend events. Do not change task status labels, card styling, detail/progress view selection, or quit behavior.

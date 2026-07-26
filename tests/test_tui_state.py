@@ -189,6 +189,139 @@ def test_selection_noop_keeps_auto_follow_enabled() -> None:
     assert store.state.selected_task_index == 1
 
 
+def test_select_current_task_reselects_current_and_restores_auto_follow() -> None:
+    store = TuiSessionStateStore()
+    first_issue = Path("/tmp/issues/040.md")
+    second_issue = Path("/tmp/issues/041.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=first_issue,
+                    issue_title="First issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=second_issue,
+                    issue_title="Second issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=first_issue,
+            issue_title="First issue",
+            status="selected",
+        )
+    )
+
+    changed_notifications: list[None] = []
+    store.add_listener(lambda: changed_notifications.append(None))
+
+    assert store.select_task_by_index(1) is True
+    assert store.state.selected_task_index == 1
+    assert store._selection_follows_current is False
+
+    changed_notifications.clear()
+    assert store.select_current_task() is True
+    assert store.state.selected_task_index == 0
+    assert store._selection_follows_current is True
+    assert changed_notifications == [None]
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=second_issue,
+            issue_title="Second issue",
+            status="selected",
+        )
+    )
+
+    assert store.state.current_task_index == 1
+    assert store.state.selected_task_index == 1
+
+
+def test_select_current_task_is_noop_without_valid_current_task() -> None:
+    store = TuiSessionStateStore()
+    first_issue = Path("/tmp/issues/040.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=first_issue,
+                    issue_title="First issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.state.selected_task_index = 0
+
+    changed_notifications: list[None] = []
+    store.add_listener(lambda: changed_notifications.append(None))
+
+    assert store.select_current_task() is False
+    assert store.state.selected_task_index == 0
+
+    store.state.current_task_index = 5
+    assert store.select_current_task() is False
+    assert store.state.selected_task_index == 0
+    assert changed_notifications == []
+
+
+def test_select_current_task_is_noop_when_already_selected_and_following() -> None:
+    store = TuiSessionStateStore()
+    first_issue = Path("/tmp/issues/040.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=first_issue,
+                    issue_title="First issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=first_issue,
+            issue_title="First issue",
+            status="selected",
+        )
+    )
+
+    changed_notifications: list[None] = []
+    store.add_listener(lambda: changed_notifications.append(None))
+
+    assert store.select_current_task() is False
+    assert store.state.selected_task_index == 0
+    assert store._selection_follows_current is True
+    assert changed_notifications == []
+
+
 def test_planned_refresh_insertion_before_current_preserves_current_identity() -> None:
     store = TuiSessionStateStore()
     current_issue = Path("/tmp/issues/041.md")

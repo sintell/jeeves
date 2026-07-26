@@ -345,6 +345,22 @@ class TuiSessionStateStore:
         current_index = self.state.selected_task_index or 0
         return self.select_task_by_index(max(current_index - 1, 0))
 
+    def select_current_task(self) -> bool:
+        current_index = self.state.current_task_index
+        if current_index is None or not 0 <= current_index < len(self.state.tasks):
+            return False
+
+        changed = False
+        if self.state.selected_task_index != current_index:
+            self.state.selected_task_index = current_index
+            changed = True
+        if not self._selection_follows_current:
+            self._selection_follows_current = True
+            changed = True
+        if changed:
+            self.notify_changed()
+        return changed
+
     def on_event(self, event: HarnessEvent) -> None:
         state_changed = False
 
