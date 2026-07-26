@@ -1,0 +1,22 @@
+# Issue 68: Add lock inventory and stale classification
+
+- **Type**: Harness safety
+- **Status**: Done
+- **Related issues**: Extends Issue 30, which introduced `.jeeves-locks/` and conservative stale-lock reporting. Uses manifest metadata from Issue 23, resume safety from Issue 24, and stable issue identity from Issue 34. Enables Issue 69 and Issue 70 by making startup code inspect locks without acquiring, deleting, or stealing them.
+- **Problem**: Jeeves can currently detect that a specific lock is stale only when issue selection or explicit `--resume` collides with that lock. Startup has no safe inventory of all existing locks, so stale interrupted runs can sit unnoticed until they happen to block selection.
+- **What to build**: Add a read-only lock inventory API to `jeeves_core/issue_locks.py` that enumerates `.jeeves-locks/*.lock.json`, reads each record, attaches the existing conservative `stale_reason`, and exposes enough metadata for startup code to distinguish active locks, stale locks with a manifest candidate, and stale locks that require manual action.
+- **Action plan**: Add a read-only inspected-lock dataclass plus deterministic `.lock.json` listing in `jeeves_core/issue_locks.py`, build inventory entries by reusing `read()` and `stale_reason()` while surfacing `artifact_path` as a `Path` when recorded, treat invalid or unreadable files as stale/manual-action inventory records without mutating locks, and verify with `poetry run pytest tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/issue_locks.py tests/test_issue_locks.py`.
+- **Results**: Added deterministic read-only lock inventory APIs in `jeeves_core/issue_locks.py` with an inspected-lock dataclass, surfaced parsed records plus manifest artifact paths and stale reasons without mutating lock files, covered active/stale/invalid/missing-directory cases in `tests/test_issue_locks.py`, and passed `poetry run pytest tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/issue_locks.py tests/test_issue_locks.py`.
+- **Acceptance criteria**:
+  - [x] `IssueLockManager` can list existing lock files in deterministic path order.
+  - [x] Each inspected lock includes the lock path, parsed record when available, stale reason, and recorded manifest artifact path when available.
+  - [x] Active same-host locks with running PIDs are classified as not stale.
+  - [x] Same-host locks whose recorded process is gone are classified as stale without removing the file.
+  - [x] Invalid or unreadable lock files are returned as stale/manual-action records, not silently ignored.
+  - [x] Missing lock directory returns an empty inventory.
+  - [x] No inventory path acquires, releases, deletes, rewrites, or steals a lock.
+  - [x] Tests cover active, stale, invalid, and missing-directory inventory cases.
+  - [x] `poetry run pytest tests/test_issue_locks.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/issue_locks.py tests/test_issue_locks.py` passes.
+- **Non-goals**: Do not start any recovery flow in this issue. Do not decide whether a manifest is resumable beyond exposing the recorded manifest path and stale metadata. Do not automatically delete stale locks.

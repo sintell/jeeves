@@ -126,6 +126,93 @@ def test_issue_lock_reports_stale_metadata_without_stealing(tmp_path: Path) -> N
     assert lock_path.exists()
 
 
+def test_issue_lock_inventory_lists_paths_deterministically(tmp_path: Path) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    manager.lock_dir.mkdir(parents=True, exist_ok=True)
+    second = manager.lock_dir / "b-second.lock.json"
+    first = manager.lock_dir / "a-first.lock.json"
+    second.write_text("{}\n", encoding="utf-8")
+    first.write_text("{}\n", encoding="utf-8")
+
+    assert manager.list_lock_paths() == (first, second)
+
+
+def test_issue_lock_inventory_reports_active_and_stale_same_host_records(
+    tmp_path: Path,
+) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    active_issue = write_issue(tmp_path / "030-active.md", "# Issue 30: Active lock\n")
+    stale_issue = write_issue(tmp_path / "031-stale.md", "# Issue 31: Stale lock\n")
+    owner = IssueLockOwner.for_run(
+        run_id="run-active",
+        artifact_path=tmp_path / "active-manifest.json",
+    )
+    active_lease = manager.acquire(
+        issue_file=active_issue,
+        issue_title="Active lock",
+        owner=owner,
+    )
+    stale_lock_path = manager.lock_path_for_issue(stale_issue, "Stale lock")
+    stale_lock_path.write_text(
+        json.dumps(
+            {
+                "issue_id": issue_identity_key(stale_issue, "Stale lock"),
+                "issue_file": str(stale_issue.resolve()),
+                "issue_title": "Stale lock",
+                "run_id": "run-stale",
+                "process_id": 999999,
+                "hostname": socket.gethostname(),
+                "started_at": "2026-07-26T00:00:00+00:00",
+                "artifact_path": str((tmp_path / "stale-manifest.json").resolve()),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    inventory = manager.inventory()
+
+    assert [entry.lock_path for entry in inventory] == [
+        active_lease.lock_path,
+        stale_lock_path,
+    ]
+    assert inventory[0].record == active_lease.record
+    assert inventory[0].stale_reason is None
+    assert inventory[0].artifact_path == owner.artifact_path
+    assert inventory[1].record is not None
+    assert inventory[1].record.run_id == "run-stale"
+    assert inventory[1].artifact_path == (tmp_path / "stale-manifest.json").resolve()
+    assert inventory[1].stale_reason is not None
+    assert "recorded process is not running on this host" in inventory[1].stale_reason
+    assert stale_lock_path.exists()
+
+
+def test_issue_lock_inventory_marks_invalid_lock_for_manual_action(
+    tmp_path: Path,
+) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    manager.lock_dir.mkdir(parents=True, exist_ok=True)
+    invalid_lock = manager.lock_dir / "invalid.lock.json"
+    invalid_lock.write_text("{not-json}\n", encoding="utf-8")
+
+    inventory = manager.inventory()
+
+    assert len(inventory) == 1
+    assert inventory[0].lock_path == invalid_lock
+    assert inventory[0].record is None
+    assert inventory[0].artifact_path is None
+    assert inventory[0].stale_reason == "lock file is unreadable or invalid"
+
+
+def test_issue_lock_inventory_returns_empty_when_lock_directory_missing(
+    tmp_path: Path,
+) -> None:
+    manager = IssueLockManager(tmp_path / "missing-locks")
+
+    assert manager.list_lock_paths() == ()
+    assert manager.inventory() == ()
+
+
 def test_find_next_issue_with_lock_skips_locked_issue(tmp_path: Path) -> None:
     issues_file = write_issue(
         tmp_path / "issues.md",

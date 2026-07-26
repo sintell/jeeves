@@ -81,6 +81,14 @@ class IssueLockLease:
 
 
 @dataclass(frozen=True)
+class InspectedIssueLock:
+    lock_path: Path
+    record: IssueLockRecord | None
+    stale_reason: str | None
+    artifact_path: Path | None
+
+
+@dataclass(frozen=True)
 class ActionableIssueLocksError(Exception):
     conflicts: tuple[IssueLockConflict, ...]
 
@@ -183,6 +191,30 @@ class IssueLockManager:
             hostname=hostname,
             started_at=started_at,
             artifact_path=artifact_path,
+        )
+
+    def list_lock_paths(self) -> tuple[Path, ...]:
+        if not self._lock_dir.exists():
+            return ()
+        return tuple(
+            sorted(
+                path for path in self._lock_dir.glob("*.lock.json") if path.is_file()
+            )
+        )
+
+    def inspect_lock(self, lock_path: Path) -> InspectedIssueLock:
+        record = self.read(lock_path)
+        artifact_path = Path(record.artifact_path) if record is not None else None
+        return InspectedIssueLock(
+            lock_path=lock_path,
+            record=record,
+            stale_reason=self.stale_reason(record),
+            artifact_path=artifact_path,
+        )
+
+    def inventory(self) -> tuple[InspectedIssueLock, ...]:
+        return tuple(
+            self.inspect_lock(lock_path) for lock_path in self.list_lock_paths()
         )
 
     def inspect_conflict(
