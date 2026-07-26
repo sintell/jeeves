@@ -9,7 +9,7 @@ from textual.widgets import Static
 
 from jeeves_core.terminal import LiveMessageRenderer
 from jeeves_core.tui import JeevesHarnessApp, build_harness_app
-from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
+from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
 
 
 def test_tui_module_imports_cleanly() -> None:
@@ -163,6 +163,61 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
             assert str(footer.renderable) == (
                 "Status: running | Tasks: 1 | Usage metrics pending"
             )
+
+    asyncio.run(run())
+
+
+def test_log_only_store_updates_do_not_remount_task_or_detail_regions() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "running"
+        store.state.tasks = [
+            TuiTaskState(
+                issue_file=Path("/tmp/issues/041.md"),
+                issue_title="Build Textual two-column layout",
+                source_order=0,
+                acceptance_completed=3,
+                acceptance_total=5,
+                status="in_progress",
+                current_stage_name="building",
+            ),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.pause()
+
+            task_card = next(
+                widget for widget in app.query(Static) if widget.has_class("task-card")
+            )
+            detail_placeholder = app.query_one("#detail-placeholder", Static)
+            footer = app.query_one("#harness-footer", Static)
+
+            store.state.tasks[0].progress_log.append(
+                TuiLogEntry(
+                    timestamp="2026-07-26T00:00:00Z",
+                    event_type="backend_text",
+                    message="step output",
+                    stage_name="building",
+                )
+            )
+            store.state.tasks[0].usage_totals.total_tokens = 99
+            store.state.current_task_usage_totals.total_tokens = 99
+            store.notify_changed()
+            await pilot.pause()
+
+            refreshed_task_card = next(
+                widget for widget in app.query(Static) if widget.has_class("task-card")
+            )
+            refreshed_detail_placeholder = app.query_one("#detail-placeholder", Static)
+            refreshed_footer = app.query_one("#harness-footer", Static)
+
+            assert refreshed_task_card is task_card
+            assert refreshed_detail_placeholder is detail_placeholder
+            assert refreshed_footer is footer
 
     asyncio.run(run())
 
