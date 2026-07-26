@@ -625,8 +625,25 @@ class TuiSessionStateStore:
                 stage_name=task.current_stage_name,
             )
         )
-        if len(task.progress_log) > self.max_live_messages:
-            task.progress_log = task.progress_log[-self.max_live_messages :]
+        self._trim_progress_log(task)
+
+    def _trim_progress_log(self, task: TuiTaskState) -> None:
+        visible_entry_indexes = [
+            index
+            for index, entry in enumerate(task.progress_log)
+            if entry.event_type
+            not in {"backend_step_started", "backend_step_finished"}
+        ]
+        overflow = len(visible_entry_indexes) - self.max_live_messages
+        if overflow <= 0:
+            return
+
+        indexes_to_remove = set(visible_entry_indexes[:overflow])
+        task.progress_log = [
+            entry
+            for index, entry in enumerate(task.progress_log)
+            if index not in indexes_to_remove
+        ]
 
     def _capture_report_text(self, task: TuiTaskState, message: str) -> None:
         implementation_report = extract_report_block(

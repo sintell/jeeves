@@ -493,6 +493,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     assert store.state.run_usage_totals.total_tokens == 6
     assert store.state.current_task_usage_totals.total_tokens == 6
     assert [entry.message for entry in task.progress_log] == [
+        "Backend started: http://127.0.0.1:1234",
         "Step finished: plan",
         "thinking through edit",
     ]
@@ -915,6 +916,61 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
         "backend_step_started",
         "backend_step_finished",
         "backend_debug",
+    ]
+
+
+def test_store_hidden_step_events_do_not_consume_visible_progress_capacity() -> None:
+    store = TuiSessionStateStore(max_live_messages=2)
+    issue_file = Path("/tmp/issues/047.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            stage_name="implementation",
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_started",
+            backend_url="http://127.0.0.1:1234",
+        )
+    )
+    store.on_event(make_event("backend_step_started"))
+    store.on_event(make_event("backend_step_finished", step_reason="plan"))
+    store.on_event(make_event("backend_thought", message="keep me visible"))
+
+    task = store.state.tasks[0]
+
+    assert [entry.event_type for entry in task.progress_log] == [
+        "backend_started",
+        "backend_step_started",
+        "backend_step_finished",
+        "backend_thought",
+    ]
+    assert [entry.message for entry in task.progress_log] == [
+        "Backend started: http://127.0.0.1:1234",
+        "Step started",
+        "Step finished: plan",
+        "keep me visible",
     ]
 
 
