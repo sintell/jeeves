@@ -2576,6 +2576,31 @@ class FakeTuiApp:
         assert self._exit_event.wait(timeout=5)
 
 
+class BlockingCallFromThreadFakeTuiApp(FakeTuiApp):
+    def __init__(
+        self,
+        *,
+        on_mount_callback: (
+            Callable[[BlockingCallFromThreadFakeTuiApp], None] | None
+        ) = None,
+        on_quit_requested: Callable[[], None] | None = None,
+        run_callback: Callable[[BlockingCallFromThreadFakeTuiApp], None] | None = None,
+    ) -> None:
+        super().__init__(
+            on_mount_callback=cast(Any, on_mount_callback),
+            on_quit_requested=on_quit_requested,
+            run_callback=cast(Any, run_callback),
+        )
+        self.callback_entered = threading.Event()
+        self.callback_completed = threading.Event()
+
+    def call_from_thread(self, callback: Callable[..., None], *args: object) -> None:
+        self.callback_entered.set()
+        assert self._exit_event.wait(timeout=5)
+        callback(*args)
+        self.callback_completed.set()
+
+
 def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
     tmp_path: Path,
 ) -> None:
@@ -5530,6 +5555,7 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
     )
     worker_released = threading.Event()
     quit_observed = threading.Event()
+    app_exited = threading.Event()
     result: dict[str, BaseException | None] = {"error": None}
 
     def fake_build_harness_app(
@@ -5543,6 +5569,7 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
                 app._on_mount_callback(app)
             app.request_quit()
             assert app._exit_event.wait(timeout=5)
+            app_exited.set()
 
         return FakeTuiApp(
             on_mount_callback=on_mount_callback,
@@ -5584,6 +5611,7 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
     runner.start()
 
     assert quit_observed.wait(timeout=5)
+    assert app_exited.wait(timeout=5)
     assert runner.is_alive()
 
     worker_released.set()
@@ -5593,6 +5621,100 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
     assert isinstance(result["error"], SystemExit)
     assert result["error"].code == 1
     assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
+
+
+def test_run_with_tui_ctrl_q_does_not_deadlock_when_worker_dispatch_blocks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_started = threading.Event()
+    quit_returned = threading.Event()
+    app_instance: BlockingCallFromThreadFakeTuiApp | None = None
+    result: dict[str, BaseException | int | None] = {"value": None}
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: (
+            Callable[[BlockingCallFromThreadFakeTuiApp], None] | None
+        ) = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> BlockingCallFromThreadFakeTuiApp:
+        del state_store
+        nonlocal app_instance
+
+        def run_and_quit(app: BlockingCallFromThreadFakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_started.wait(timeout=5)
+            app.request_quit()
+            quit_returned.set()
+
+        app_instance = BlockingCallFromThreadFakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_and_quit,
+        )
+        return app_instance
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del command_line_inputs
+        assert cancellation_handle is not None
+        worker_started.set()
+        while not cancellation_handle.requested:
+            threading.Event().wait(0.001)
+        emit_observer_event(
+            cast(HarnessObserver, observer),
+            HarnessEvent(
+                event_type="stage_finished",
+                timestamp=utc_timestamp(),
+                run_id="run-123",
+                stage_name="implementation",
+                status="completed",
+            ),
+        )
+        raise InterruptedRunError()
+
+    def run_target() -> None:
+        try:
+            result["value"] = run_with_tui(
+                config,
+                observer=CollectingObserver(),
+                command_line_inputs=["ignored"],
+            )
+        except BaseException as error:
+            result["value"] = error
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    runner = threading.Thread(target=run_target)
+    runner.start()
+
+    assert quit_returned.wait(timeout=5)
+    assert app_instance is not None
+    assert app_instance.callback_entered.wait(timeout=5)
+    runner.join(timeout=5)
+
+    assert not runner.is_alive()
+    assert app_instance.callback_completed.is_set()
+    assert isinstance(result["value"], InterruptedRunError)
 
 
 def test_run_with_tui_returns_completed_worker_result_after_app_exit(

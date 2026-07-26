@@ -948,7 +948,6 @@ def run_with_tui(
     refresh_thread: threading.Thread | None = None
     cleanup_lock = threading.Lock()
     cancellation_requested = False
-    teardown_cancel_started = threading.Event()
 
     def start_worker(app: Any) -> None:
         nonlocal refresh_thread, worker_thread
@@ -1037,7 +1036,7 @@ def run_with_tui(
         worker_started.set()
         worker_thread.start()
 
-    def cleanup_after_tui_exit() -> None:
+    def request_tui_teardown() -> None:
         nonlocal cancellation_requested
         with cleanup_lock:
             refresh_stop.set()
@@ -1047,8 +1046,11 @@ def run_with_tui(
                 and not cancellation_requested
             ):
                 cancellation_requested = True
-                teardown_cancel_started.set()
                 cancellation_handle.cancel()
+
+    def cleanup_after_tui_exit() -> None:
+        request_tui_teardown()
+        with cleanup_lock:
             if worker_started.is_set():
                 worker_done.wait()
 
@@ -1056,7 +1058,7 @@ def run_with_tui(
     app = app_factory(
         state_store,
         on_mount_callback=start_worker,
-        on_quit_requested=cleanup_after_tui_exit,
+        on_quit_requested=request_tui_teardown,
     )
     app_error: BaseException | None = None
     try:
