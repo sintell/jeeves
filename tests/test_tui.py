@@ -7,6 +7,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.dom import DOMNode
 from textual.widgets import Static
@@ -1665,6 +1666,37 @@ def test_keybinding_help_entries_follow_active_bindings_only() -> None:
             entries = dict(app._keybinding_help_entries())
             assert entries["down"] == "Next task"
             assert "c" not in entries
+
+    asyncio.run(run())
+
+
+def test_keybinding_help_entries_keep_app_binding_when_focused_widget_shadows_key(
+) -> None:
+    class ShadowBindingWidget(Static):
+        can_focus = True
+        BINDINGS = [Binding("?", "shadow_help", "Shadowed help")]
+
+        def action_shadow_help(self) -> None:
+            return None
+
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(61, "Show TUI keybinding help", source_order=0, status="todo")
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            shadow_widget = ShadowBindingWidget("Shadow")
+            await app.query_one("#detail-body").mount(shadow_widget)
+            shadow_widget.focus()
+            await pilot.pause()
+
+            entries = dict(app._keybinding_help_entries())
+            assert entries["?"] == "Help"
 
     asyncio.run(run())
 

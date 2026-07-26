@@ -678,26 +678,38 @@ class JeevesHarnessApp(App[None]):
             binding.key: index for index, binding in enumerate(bindings)
         }
         entries: list[tuple[int, int, str, str]] = []
-        seen_keys: set[str] = set()
+        visible_bindings: dict[str, tuple[int, Binding]] = {}
+        key_insert_order: dict[str, int] = {}
 
         for entry_index, (namespace, namespace_bindings) in enumerate(
-            self._binding_chain
+            self.screen._modal_binding_chain
         ):
             for key, binding in namespace_bindings:
-                if key in seen_keys or not binding.show or not binding.description:
+                if not binding.show or not binding.description:
                     continue
-                if not self._check_action_state(binding.action, namespace):
+                if self._check_action_state(binding.action, namespace) is False:
                     continue
 
-                seen_keys.add(key)
-                entries.append(
-                    (
-                        ordered_keys.get(key, len(ordered_keys)),
-                        entry_index,
-                        _binding_key_label(binding),
-                        binding.description,
-                    )
+                existing = visible_bindings.get(key)
+                if existing is not None and not (
+                    binding.priority and not existing[1].priority
+                ):
+                    continue
+
+                key_insert_order.setdefault(key, len(key_insert_order))
+                visible_bindings[key] = (entry_index, binding)
+
+        for key, (entry_index, binding) in visible_bindings.items():
+            entries.append(
+                (
+                    ordered_keys.get(
+                        key, len(ordered_keys) + key_insert_order[key]
+                    ),
+                    entry_index,
+                    _binding_key_label(binding),
+                    binding.description,
                 )
+            )
 
         entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
         return tuple((key, description) for _, _, key, description in entries)
