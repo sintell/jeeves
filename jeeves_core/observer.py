@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Protocol
 
+from jeeves_core.reports import UsageTotals
+
 HarnessEventType = Literal[
     "session_started",
     "planned_task_snapshot_available",
@@ -13,6 +15,14 @@ HarnessEventType = Literal[
     "stage_started",
     "stage_finished",
     "budget_checked",
+    "backend_started",
+    "backend_text",
+    "backend_tool_use",
+    "backend_step_started",
+    "backend_step_finished",
+    "backend_tokens_updated",
+    "backend_debug",
+    "backend_completed",
     "failure",
     "interruption",
     "session_finished",
@@ -51,6 +61,19 @@ class HarnessEvent:
     budget_metric: str | None = None
     budget_observed: int | float | None = None
     budget_limit: int | float | None = None
+    backend_url: str | None = None
+    output_path: Path | None = None
+    message: str | None = None
+    raw_line: str | None = None
+    tool_name: str | None = None
+    tool_title: str | None = None
+    tool_status: str | None = None
+    step_reason: str | None = None
+    stage_usage: UsageTotals | None = None
+    total_usage: UsageTotals | None = None
+    returncode: int | None = None
+    elapsed_seconds: float | None = None
+    final_report_present: bool | None = None
     planned_tasks: tuple[PlannedTaskObserverEntry, ...] = ()
 
 

@@ -14,13 +14,28 @@ from pathlib import Path
 
 from jeeves_core.agent.events import (
     describe_opencode_output_line,
-    process_opencode_output_line,
+    event_live_message,
+    event_report,
+    event_step_reason,
+    event_title,
+    event_tokens,
+    event_tool,
+    event_tool_status,
+    log_opencode_event,
+    parse_opencode_event,
+    timeline_entries_for_event,
 )
 from jeeves_core.agent.streaming import stream_process_output
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
 from jeeves_core.errors import die
-from jeeves_core.observer import NO_OP_HARNESS_OBSERVER, HarnessObserver
+from jeeves_core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    emit_observer_event,
+    utc_timestamp,
+)
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import MUTED, LiveMessageRenderer, strip_ansi, style
@@ -68,26 +83,113 @@ class RunCollector:
     debug: bool
     report_prefixes: tuple[str, ...]
     timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
+    observer: HarnessObserver = NO_OP_HARNESS_OBSERVER
+    event_callback: Callable[[HarnessEvent], None] | None = None
     usage: UsageTotals = field(default_factory=UsageTotals)
     report: str | None = None
     live_messages: list[str] = field(default_factory=list)
 
     def handle_line(self, raw_line: str) -> None:
+        event = parse_opencode_event(raw_line)
         if self.debug:
-            print(f"debug: {describe_opencode_output_line(raw_line)}")
+            summary = describe_opencode_output_line(raw_line)
+            print(f"debug: {summary}")
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_debug",
+                    timestamp=utc_timestamp(),
+                    message=summary,
+                    raw_line=raw_line.rstrip("\n"),
+                )
+            )
 
-        report, live_message = process_opencode_output_line(
-            raw_line,
-            self.log,
-            self.usage,
-            self.report_prefixes,
-            self.timeline_event_recorder,
-        )
+        if event is None:
+            json_line = raw_line.rstrip("\n")
+            self.log.line(f"[raw] {json_line}")
+            return
+
+        log_opencode_event(self.log, event, self.usage)
+        if self.timeline_event_recorder is not None:
+            for event_type, payload in timeline_entries_for_event(event):
+                self.timeline_event_recorder(event_type, payload)
+
+        report = event_report(event, self.report_prefixes)
+        live_message = event_live_message(event)
         if report is not None:
             self.report = report
         if live_message is not None:
             self.live_messages.append(live_message)
             self.live_renderer.update(live_message)
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_text",
+                    timestamp=utc_timestamp(),
+                    message=live_message,
+                )
+            )
+
+        if event.event_type == "tool_use":
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_tool_use",
+                    timestamp=utc_timestamp(),
+                    tool_name=event_tool(event) or "unknown",
+                    tool_title=event_title(event) or None,
+                    tool_status=event_tool_status(event) or None,
+                )
+            )
+        elif event.event_type == "step_start":
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_step_started",
+                    timestamp=utc_timestamp(),
+                )
+            )
+        elif event.event_type == "step_finish":
+            step_usage = self._usage_from_tokens(event_tokens(event))
+            total_usage = self._snapshot_usage()
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_step_finished",
+                    timestamp=utc_timestamp(),
+                    step_reason=event_step_reason(event) or "unknown",
+                    stage_usage=step_usage,
+                    total_usage=total_usage,
+                )
+            )
+            if step_usage is not None:
+                self._emit(
+                    HarnessEvent(
+                        event_type="backend_tokens_updated",
+                        timestamp=utc_timestamp(),
+                        stage_usage=step_usage,
+                        total_usage=total_usage,
+                    )
+                )
+
+    def _emit(self, event: HarnessEvent) -> None:
+        if self.event_callback is not None:
+            self.event_callback(event)
+        emit_observer_event(self.observer, event)
+
+    def _snapshot_usage(self) -> UsageTotals:
+        return UsageTotals(
+            input_tokens=self.usage.input_tokens,
+            output_tokens=self.usage.output_tokens,
+            reasoning_tokens=self.usage.reasoning_tokens,
+            total_tokens=self.usage.total_tokens,
+            cache_write_tokens=self.usage.cache_write_tokens,
+            cache_read_tokens=self.usage.cache_read_tokens,
+        )
+
+    @staticmethod
+    def _usage_from_tokens(tokens: dict[str, object]) -> UsageTotals | None:
+        if not tokens:
+            return None
+
+        usage = UsageTotals()
+        usage.add_event(tokens)
+        return usage
 
     def result(self, returncode: int, elapsed_seconds: float) -> "OpenCodeResult":
         return OpenCodeResult(
@@ -264,6 +366,7 @@ class OpenCodeRunner:
                 debug=self._runtime_config.debug,
                 report_prefixes=request.report_prefixes,
                 timeline_event_recorder=request.timeline_event_recorder,
+                observer=request.observer or NO_OP_HARNESS_OBSERVER,
             )
             if self._runtime_config.debug:
                 self._print_debug_header(live_renderer)
@@ -284,7 +387,29 @@ class OpenCodeRunner:
                     session.close()
 
         elapsed_seconds = time.monotonic() - started_at
-        return collector.result(returncode, elapsed_seconds)
+        result = collector.result(returncode, elapsed_seconds)
+        emit_observer_event(
+            request.observer or NO_OP_HARNESS_OBSERVER,
+            HarnessEvent(
+                event_type="backend_completed",
+                timestamp=utc_timestamp(),
+                status="completed" if returncode == 0 else "failed",
+                output_path=request.output_file,
+                artifact_paths=(request.output_file,),
+                returncode=returncode,
+                elapsed_seconds=elapsed_seconds,
+                final_report_present=result.report is not None,
+                total_usage=UsageTotals(
+                    input_tokens=result.usage.input_tokens,
+                    output_tokens=result.usage.output_tokens,
+                    reasoning_tokens=result.usage.reasoning_tokens,
+                    total_tokens=result.usage.total_tokens,
+                    cache_write_tokens=result.usage.cache_write_tokens,
+                    cache_read_tokens=result.usage.cache_read_tokens,
+                ),
+            ),
+        )
+        return result
 
     def _command(self, prompt: str, cwd: Path) -> list[str]:
         return build_opencode_command(
@@ -342,6 +467,17 @@ class OpenCodeBackend:
                 timeline_event_recorder=request.timeline_event_recorder,
                 observer=self._observer,
             )
+        emit_observer_event(
+            request.observer or NO_OP_HARNESS_OBSERVER,
+            HarnessEvent(
+                event_type="backend_started",
+                timestamp=utc_timestamp(),
+                status="running",
+                backend_url=server_url,
+                output_path=request.output_file,
+                artifact_paths=(request.output_file,),
+            ),
+        )
         runner = OpenCodeRunner(
             self._runtime_config,
             self._opencode_config,

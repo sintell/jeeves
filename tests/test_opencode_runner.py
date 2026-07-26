@@ -14,6 +14,7 @@ from jeeves_core.agent.opencode import (
 )
 from jeeves_core.agent.types import AgentRequest
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
+from jeeves_core.observer import HarnessEvent
 from jeeves_core.runlog import LogWriter
 
 
@@ -45,6 +46,14 @@ class FakeProcess:
     def kill(self) -> None:
         self.events.append("kill")
         self.returncode = -9
+
+
+class CollectingObserver:
+    def __init__(self) -> None:
+        self.events: list[HarnessEvent] = []
+
+    def on_event(self, event: HarnessEvent) -> None:
+        self.events.append(event)
 
 
 def test_build_opencode_command_isolated_from_runner_execution(
@@ -103,6 +112,18 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
             },
         }
     )
+    tool_use_event = json.dumps(
+        {
+            "type": "tool_use",
+            "part": {
+                "type": "tool_use",
+                "tool": "bash",
+                "title": "Run tests",
+                "state": {"status": "completed"},
+            },
+        }
+    )
+    callback_events: list[HarnessEvent] = []
 
     with LogWriter(log_path) as log:
         collector = RunCollector(
@@ -110,8 +131,10 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
             live_renderer=renderer,  # type: ignore[arg-type]
             debug=False,
             report_prefixes=("Implemented issue",),
+            event_callback=callback_events.append,
         )
         collector.handle_line(f"{text_event}\n")
+        collector.handle_line(f"{tool_use_event}\n")
         collector.handle_line(f"{step_finish_event}\n")
 
     assert collector.report == (
@@ -130,6 +153,26 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
     assert collector.usage.total_tokens == 23
     assert collector.usage.cache_write_tokens == 3
     assert collector.usage.cache_read_tokens == 2
+    assert [event.event_type for event in callback_events] == [
+        "backend_text",
+        "backend_tool_use",
+        "backend_step_finished",
+        "backend_tokens_updated",
+    ]
+    assert callback_events[1].tool_name == "bash"
+    assert callback_events[1].tool_title == "Run tests"
+    assert callback_events[1].tool_status == "completed"
+    assert callback_events[2].step_reason == "done"
+    assert callback_events[2].stage_usage is not None
+    assert callback_events[2].stage_usage.total_tokens == 23
+    assert callback_events[2].total_usage is not None
+    assert callback_events[2].total_usage.total_tokens == 23
+    assert callback_events[3].stage_usage is not None
+    assert callback_events[3].stage_usage.input_tokens == 11
+    assert callback_events[3].stage_usage.output_tokens == 7
+    assert callback_events[3].stage_usage.reasoning_tokens == 5
+    assert callback_events[3].stage_usage.cache_write_tokens == 3
+    assert callback_events[3].stage_usage.cache_read_tokens == 2
     assert log_path.read_text(encoding="utf-8") == (
         "[text]\n"
         "Implemented issue: Clean up runner process lifecycle\n"
@@ -138,8 +181,38 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
         "Quality gates: pytest\n"
         "Assumptions: none\n"
         "Follow-up: none\n"
+        "[tool_use] bash: Run tests (status: completed)\n"
         "[step_finish] reason: done\n"
     )
+
+
+def test_run_collector_emits_debug_diagnostics_only_when_enabled(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "jeeves.log"
+    observer = CollectingObserver()
+
+    with LogWriter(log_path) as log:
+        collector = RunCollector(
+            log=log,
+            live_renderer=FakeLiveRenderer(),  # type: ignore[arg-type]
+            debug=True,
+            report_prefixes=("Implemented issue",),
+            observer=observer,
+        )
+        collector.handle_line('{"type":"text","part":{"type":"thinking","text":"hide"}}\n')
+        collector.handle_line("not json\n")
+
+    debug_events = [
+        event for event in observer.events if event.event_type == "backend_debug"
+    ]
+    assert len(debug_events) == 2
+    assert (
+        debug_events[0].message
+        == "event=text part=thinking text_len=4 text_preview='hide'"
+    )
+    assert debug_events[1].message == "raw len=8"
+    assert debug_events[1].raw_line == "not json"
 
 
 def test_pty_process_session_closes_descriptors_and_stops_active_process(
@@ -254,3 +327,69 @@ def test_runner_closes_session_on_stream_failure(
             )
 
     assert close_events == ["close"]
+
+
+def test_runner_emits_backend_completion_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
+                '\"text\":\"Implemented issue: Done\\nBranch: test\\n'
+                "Commit: abc123\\nQuality gates: pytest\\n"
+                "Assumptions: none\\nFollow-up: none\"}}\n"
+            )
+            on_line(
+                '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1,"output":2,"reasoning":3,"total":6,"cache":{"write":4,"read":5}}}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        lambda _command: FakeSession(),
+    )
+
+    observer = CollectingObserver()
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                instruction_file=tmp_path / "instructions.md",
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        result = runner.run(
+            AgentRequest(
+                prompt="prompt",
+                report_prefixes=("Implemented issue",),
+                output_file=tmp_path / "output.log",
+                observer=observer,
+            )
+        )
+
+    assert result.returncode == 0
+    completion_event = observer.events[-1]
+    assert completion_event.event_type == "backend_completed"
+    assert completion_event.returncode == 0
+    assert completion_event.elapsed_seconds is not None
+    assert completion_event.elapsed_seconds >= 0
+    assert completion_event.final_report_present is True
+    assert completion_event.output_path == tmp_path / "output.log"
+    assert completion_event.total_usage is not None
+    assert completion_event.total_usage.total_tokens == 6

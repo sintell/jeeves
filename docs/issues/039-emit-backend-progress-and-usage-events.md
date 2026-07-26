@@ -1,24 +1,24 @@
 # Issue 39: Emit backend progress and usage events
 
 - **Type**: Harness UI foundation
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 9, Issue 19, Issue 26, Issue 38
 - **Related issues**: Uses OpenCode event parsing from Issue 9, normalized accessors from Issue 19, token accounting from Issue 26, and observer plumbing from Issue 38. Feeds the live progress log in Issue 43 and footer metrics in Issue 44.
 - **Problem**: The TUI needs live assistant progress, tool-use summaries, and token updates while the backend is running. The current backend only updates a terminal renderer and returns final `UsageTotals` after the stage completes.
 - **What to build**: Emit observer events from the OpenCode collector for live text, tool use, step boundaries, token usage updates, raw-line diagnostics, and backend completion.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Extend harness observer event types for backend lifecycle and live OpenCode stream payloads, thread observer emission through `OpenCodeBackend` and `RunCollector` without changing fake renderer seams, mirror current live-text filtering and usage accumulation in emitted events, cover backend URL/completion/debug payloads in runner tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Extended `HarnessEvent` with backend stream and lifecycle payloads, taught `RunCollector` to emit filtered assistant text, tool-use, step, token, and debug observer events while preserving existing live renderer behavior, emitted backend start/completion events from `OpenCodeBackend` and `OpenCodeRunner` with URL/output/usage metadata, expanded runner/backend tests for callback support and observer payloads, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `RunCollector` accepts an observer or callback without breaking existing tests that use fake live renderers.
-  - [ ] Live assistant text events are emitted after filtering reasoning/thinking text exactly like current terminal live output.
-  - [ ] Tool-use events include tool name, title when present, and status when present.
-  - [ ] Step-finish events update `UsageTotals` and emit the latest incremental stage usage.
-  - [ ] Token events expose total, input, output, reasoning, cache write, and cache read counts.
-  - [ ] Debug/raw-line diagnostics are routed to the observer when debug mode is active without polluting plain-mode output.
-  - [ ] Backend start events include the OpenCode web URL once it is known.
-  - [ ] Backend completion events include return code, elapsed seconds, final report presence, and output artifact path.
-  - [ ] Tests cover live text, tool use, token updates, backend URL, and completion event payloads.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `RunCollector` accepts an observer or callback without breaking existing tests that use fake live renderers.
+  - [x] Live assistant text events are emitted after filtering reasoning/thinking text exactly like current terminal live output.
+  - [x] Tool-use events include tool name, title when present, and status when present.
+  - [x] Step-finish events update `UsageTotals` and emit the latest incremental stage usage.
+  - [x] Token events expose total, input, output, reasoning, cache write, and cache read counts.
+  - [x] Debug/raw-line diagnostics are routed to the observer when debug mode is active without polluting plain-mode output.
+  - [x] Backend start events include the OpenCode web URL once it is known.
+  - [x] Backend completion events include return code, elapsed seconds, final report presence, and output artifact path.
+  - [x] Tests cover live text, tool use, token updates, backend URL, and completion event payloads.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement Textual rendering or change how raw OpenCode output files are written.

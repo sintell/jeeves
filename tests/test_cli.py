@@ -5343,6 +5343,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     started: list[Path] = []
     stopped: list[str] = []
     runner_calls: list[tuple[Path, str, str]] = []
+    observer = CollectingObserver()
 
     class FakeServer:
         def __init__(self, tmp_dir: Path) -> None:
@@ -5367,6 +5368,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
             runner_calls.append((output_file, server_url, opencode_config.model))
 
         def run(self, request: AgentRequest) -> AgentResult:
+            assert request.observer is observer
             return AgentResult(
                 returncode=0,
                 report=request.report_prefixes[0],
@@ -5389,7 +5391,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
 
     with LogWriter(tmp_path / "jeeves.log") as log:
         with opencode_module.OpenCodeBackend(
-            config.runtime, config.opencode, log, tmp_path
+            config.runtime, config.opencode, log, tmp_path, observer=observer
         ) as backend:
             backend.run(
                 AgentRequest(
@@ -5414,6 +5416,18 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     ]
     output = capsys.readouterr().out
     assert output.count("OpenCode web: http://127.0.0.1:4321") == 2
+    backend_started = [
+        event for event in observer.events if event.event_type == "backend_started"
+    ]
+    assert len(backend_started) == 2
+    assert [event.backend_url for event in backend_started] == [
+        "http://127.0.0.1:4321",
+        "http://127.0.0.1:4321",
+    ]
+    assert [event.output_path for event in backend_started] == [
+        tmp_path / "one.output",
+        tmp_path / "two.output",
+    ]
 
 
 def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
