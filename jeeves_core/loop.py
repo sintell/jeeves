@@ -1098,42 +1098,42 @@ def run_resumed_quality_gates_before_review(
             observer=observer,
         )
     except KeyboardInterrupt as exc:
-        log_stage_interrupt(log, issue_heading=issue_heading, stage="implementation")
+        log_stage_interrupt(log, issue_heading=issue_heading, stage="quality_gates")
         record_issue_failure(
             manifest,
             issue_index,
             failure_category="interrupted",
-            failure_message="interrupted during implementation",
+            failure_message="interrupted during quality_gates",
         )
-        state_machine.transition("interrupted", stage_name="implementation")
+        state_machine.transition("interrupted", stage_name="quality_gates")
         emit_interruption_event(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
-            stage_name="implementation",
-            message="interrupted during implementation",
+            stage_name="quality_gates",
+            message="interrupted during quality_gates",
         )
         raise InterruptedRunError(
-            issue_heading=issue_heading, stage="implementation"
+            issue_heading=issue_heading, stage="quality_gates"
         ) from exc
     except InterruptedRunError:
         record_issue_failure(
             manifest,
             issue_index,
             failure_category="interrupted",
-            failure_message="interrupted during implementation",
+            failure_message="interrupted during quality_gates",
         )
-        state_machine.transition("interrupted", stage_name="implementation")
+        state_machine.transition("interrupted", stage_name="quality_gates")
         emit_interruption_event(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
-            stage_name="implementation",
-            message="interrupted during implementation",
+            stage_name="quality_gates",
+            message="interrupted during quality_gates",
         )
         raise
     except JeevesExit as error:
@@ -1143,21 +1143,21 @@ def run_resumed_quality_gates_before_review(
             failure_category=error.details.classification or "internal_error",
             failure_message=error.details.message,
         )
-        state_machine.transition("failed", stage_name="implementation")
+        state_machine.transition("failed", stage_name="quality_gates")
         emit_failure_event(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
-            stage_name="implementation",
+            stage_name="quality_gates",
             classification=error.details.classification,
             message=error.details.message,
             artifact_paths=error.details.artifact_paths,
         )
         raise
     except SystemExit:
-        state_machine.transition("failed", stage_name="implementation")
+        state_machine.transition("failed", stage_name="quality_gates")
         raise
     except Exception as error:
         record_issue_failure(
@@ -1166,14 +1166,14 @@ def run_resumed_quality_gates_before_review(
             failure_category="internal_error",
             failure_message=f"internal harness error: {error}",
         )
-        state_machine.transition("failed", stage_name="implementation")
+        state_machine.transition("failed", stage_name="quality_gates")
         emit_failure_event(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
-            stage_name="implementation",
+            stage_name="quality_gates",
             classification="internal_error",
             message=f"internal harness error: {error}",
         )

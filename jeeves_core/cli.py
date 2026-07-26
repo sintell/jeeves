@@ -723,23 +723,6 @@ def main(
                 emit_observer_event(
                     observer,
                     HarnessEvent(
-                        event_type="failure",
-                        timestamp=utc_timestamp(),
-                        run_id=manifest.run_id,
-                        status="failed",
-                        failure_category=error.details.classification,
-                        failure_message=error.details.message,
-                        artifact_paths=(
-                            manifest.path,
-                            manifest.timeline_path,
-                            log.path,
-                            *error.details.artifact_paths,
-                        ),
-                    ),
-                )
-                emit_observer_event(
-                    observer,
-                    HarnessEvent(
                         event_type="session_finished",
                         timestamp=utc_timestamp(),
                         run_id=manifest.run_id,
@@ -767,22 +750,6 @@ def main(
                     failure_message=details.message,
                 )
                 log.line(details.log_message())
-                emit_observer_event(
-                    observer,
-                    HarnessEvent(
-                        event_type="failure",
-                        timestamp=utc_timestamp(),
-                        run_id=manifest.run_id,
-                        status="failed",
-                        failure_category=details.classification,
-                        failure_message=details.message,
-                        artifact_paths=(
-                            manifest.path,
-                            manifest.timeline_path,
-                            log.path,
-                        ),
-                    ),
-                )
                 emit_observer_event(
                     observer,
                     HarnessEvent(

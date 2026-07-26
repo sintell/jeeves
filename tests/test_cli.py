@@ -32,7 +32,7 @@ from jeeves_core.loop import (
     run_iteration,
     run_loop,
 )
-from jeeves_core.observer import HarnessEvent
+from jeeves_core.observer import HarnessEvent, emit_observer_event, utc_timestamp
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -2637,6 +2637,77 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
     assert "quality gate failed" in cast(str, failure_event.failure_message)
 
 
+def test_main_emits_single_failure_event_for_loop_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    observer = CollectingObserver()
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        backend: object,
+        manifest: RunManifest,
+        _resume_plan: object = None,
+    ) -> int:
+        emit_observer_event(
+            cast(Any, backend).observer,
+            HarnessEvent(
+                event_type="failure",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                iteration_number=1,
+                issue_file=issue_file,
+                issue_title="Add harness UI observer events",
+                stage_name="implementation",
+                status="failed",
+                failure_category="validation_failed",
+                failure_message="quality gate failed: poetry run pytest (exit 1)",
+                artifact_paths=(manifest.path, manifest.timeline_path),
+            ),
+        )
+        die(
+            "quality gate failed: poetry run pytest (exit 1)",
+            classification="validation_failed",
+            issue_title="Add harness UI observer events",
+            stage="implementation",
+        )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.observer: object | None = None
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+
+    with pytest.raises(SystemExit):
+        main(
+            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            observer=observer,
+        )
+
+    failure_events = [
+        event.event_type for event in observer.events if event.event_type == "failure"
+    ]
+    assert failure_events == ["failure"]
+    assert observer.events[-1].event_type == "session_finished"
+    assert observer.events[-1].status == "failed"
+
+
 def test_run_iteration_emits_interruption_event_without_opencode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3817,6 +3888,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     )
     manifest.record_issue_state(issue_index, "implementation_done")
     requests: list[AgentRequest] = []
+    observer = CollectingObserver()
     backend = FakeBackend(
         requests,
         reports=[
@@ -3840,6 +3912,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
                 backend,
                 manifest,
                 loop_module.validate_resume_plan(config, manifest),
+                observer=observer,
             )
 
     assert excinfo.value.code == 1
@@ -3856,6 +3929,13 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
         "quality gate failed: poetry run pytest (exit 1)"
     )
     assert issue_entry["stages"][0]["status"] == "completed"
+    assert [event.event_type for event in observer.events][-2:] == [
+        "issue_state_changed",
+        "failure",
+    ]
+    failure_event = observer.events[-1]
+    assert failure_event.stage_name == "quality_gates"
+    assert failure_event.failure_category == "validation_failed"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "from=implementation_done to=failed" in log_text
     assert "review_running" not in log_text
@@ -3945,6 +4025,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     )
     manifest.record_issue_state(issue_index, "implementation_done")
     requests: list[AgentRequest] = []
+    observer = CollectingObserver()
     backend = FakeBackend(
         requests,
         reports=[
@@ -3968,16 +4049,24 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
                 backend,
                 manifest,
                 loop_module.validate_resume_plan(config, manifest),
+                observer=observer,
             )
 
-    assert excinfo.value.stage == "implementation"
+    assert excinfo.value.stage == "quality_gates"
     assert requests == []
     resumed_manifest = read_manifest(tmp_path)
     issue_entry = resumed_manifest["selected_issues"][0]
     assert issue_entry["final_state"] == "interrupted"
     assert issue_entry["failure_category"] == "interrupted"
-    assert issue_entry["failure_message"] == "interrupted during implementation"
+    assert issue_entry["failure_message"] == "interrupted during quality_gates"
     assert issue_entry["stages"][0]["status"] == "completed"
+    assert [event.event_type for event in observer.events][-2:] == [
+        "issue_state_changed",
+        "interruption",
+    ]
+    interruption_event = observer.events[-1]
+    assert interruption_event.stage_name == "quality_gates"
+    assert interruption_event.failure_message == "interrupted during quality_gates"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "from=implementation_done to=interrupted" in log_text
     assert "review_running" not in log_text
