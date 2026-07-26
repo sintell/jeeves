@@ -1,24 +1,24 @@
 # Issue 40: Add TUI session state store
 
 - **Type**: Harness UI state
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 37, Issue 38, Issue 39
 - **Related issues**: Consumes planning snapshots from Issue 37, loop observer events from Issue 38, and backend progress/usage events from Issue 39. Supplies stable state to the Textual layout in Issue 41 and detail/progress views in Issue 42 and Issue 43.
 - **Problem**: Textual widgets should render from a small UI state model, not directly from manifests, OpenCode JSON, or scattered callback payloads.
 - **What to build**: Add a TUI session state store that reduces observer events into task cards, selected task details, logs, reports, usage totals, and timing metadata.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add pure-Python TUI session state reducer module that consumes `HarnessEvent` snapshots/live events into ordered task, stage, log, report, timing, and usage view models; wire tests against planning, running, completed, failed, interrupted, and resumed-stage sequences; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added pure-Python `TuiSessionStateStore` reducer with ordered task/stage/report/log/usage state derived from observer events, including bounded live logs, separate implementation/review report capture, resumed-stage handling, and task/run usage aggregation without step-finish double counting. Added reducer tests for planned, completed, failed, interrupted, and resumed flows. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] State store can be updated by observer events without importing Textual.
-  - [ ] Planned tasks initialize with `todo` status and preserve issue order from the planning snapshot.
-  - [ ] Selected/running issue events update task status to `in_progress`, `completed`, `failed`, or `interrupted` as appropriate.
-  - [ ] Stage events are stored per task with stage name, status, artifact paths, elapsed seconds, and token usage when available.
-  - [ ] Completed task state stores implementation and review final report text separately when both exist.
-  - [ ] Progress log state stores bounded recent live messages for the current task to avoid unbounded memory growth.
-  - [ ] Run-level usage totals are derived from completed and live stage usage without double counting step-finish events.
-  - [ ] Current-task usage totals reset when a new issue begins and remain available after the task completes.
-  - [ ] Tests cover event reduction for planned, running, completed, failed, interrupted, and resumed-stage scenarios.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] State store can be updated by observer events without importing Textual.
+  - [x] Planned tasks initialize with `todo` status and preserve issue order from the planning snapshot.
+  - [x] Selected/running issue events update task status to `in_progress`, `completed`, `failed`, or `interrupted` as appropriate.
+  - [x] Stage events are stored per task with stage name, status, artifact paths, elapsed seconds, and token usage when available.
+  - [x] Completed task state stores implementation and review final report text separately when both exist.
+  - [x] Progress log state stores bounded recent live messages for the current task to avoid unbounded memory growth.
+  - [x] Run-level usage totals are derived from completed and live stage usage without double counting step-finish events.
+  - [x] Current-task usage totals reset when a new issue begins and remain available after the task completes.
+  - [x] Tests cover event reduction for planned, running, completed, failed, interrupted, and resumed-stage scenarios.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not render Textual widgets or run the harness inside the TUI in this issue.

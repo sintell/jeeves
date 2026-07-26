@@ -1,0 +1,515 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
+from jeeves_core.reports import UsageTotals
+from jeeves_core.tui_state import TuiSessionStateStore
+
+
+def make_event(event_type: str, **overrides: object) -> HarnessEvent:
+    values: dict[str, Any] = {
+        "event_type": event_type,
+        "timestamp": "2026-07-26T12:00:00+00:00",
+        "run_id": "run-123",
+    }
+    values.update(overrides)
+    return cast(Any, HarnessEvent)(**values)
+
+
+def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
+    store = TuiSessionStateStore()
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/040.md"),
+                    issue_title="Later issue",
+                    status="Open",
+                    source_order=2,
+                    acceptance_completed=1,
+                    acceptance_total=3,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/039.md"),
+                    issue_title="Earlier issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=2,
+                ),
+            ),
+        )
+    )
+
+    assert [task.issue_title for task in store.state.tasks] == [
+        "Earlier issue",
+        "Later issue",
+    ]
+    assert [task.status for task in store.state.tasks] == ["todo", "todo"]
+    assert [task.source_order for task in store.state.tasks] == [1, 2]
+    assert store.state.tasks[0].acceptance_total == 2
+    assert store.state.tasks[1].acceptance_completed == 1
+
+
+def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
+    store = TuiSessionStateStore(max_live_messages=2)
+    issue_file = Path("/tmp/issues/040.md")
+    implementation_prompt = Path("/tmp/implementation-prompt.md")
+    implementation_output = Path("/tmp/implementation-output.txt")
+    review_prompt = Path("/tmp/review-prompt.md")
+    review_output = Path("/tmp/review-output.txt")
+
+    store.on_event(make_event("session_started", status="running"))
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Add TUI session state store",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=12,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/041.md"),
+                    issue_title="Future task",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=3,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            iteration_number=1,
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="selection",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="started",
+            artifact_paths=(implementation_prompt, implementation_output),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_started",
+            backend_url="http://127.0.0.1:1234",
+            output_path=implementation_output,
+        )
+    )
+    store.on_event(make_event("backend_text", message="first live line"))
+    store.on_event(make_event("backend_step_finished", step_reason="plan"))
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=2),
+            total_usage=UsageTotals(total_tokens=2),
+        )
+    )
+    store.on_event(make_event("backend_text", message="second live line"))
+    store.on_event(
+        make_event(
+            "backend_text",
+            message="\n".join(
+                [
+                    "Implemented issue: Add TUI session state store",
+                    "Branch: issue-40-tui-state-store",
+                    "Commit: abc123",
+                    "Quality gates: pytest, ruff, mypy",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_completed",
+            status="completed",
+            output_path=implementation_output,
+            returncode=0,
+            elapsed_seconds=7.5,
+            final_report_present=True,
+            total_usage=UsageTotals(total_tokens=5),
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="completed",
+            artifact_paths=(implementation_prompt, implementation_output),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_done",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="review_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="started",
+            artifact_paths=(review_prompt, review_output),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_text",
+            message="\n".join(
+                [
+                    "Reviewed issue: Add TUI session state store",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=1),
+            total_usage=UsageTotals(total_tokens=1),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_completed",
+            status="completed",
+            output_path=review_output,
+            returncode=0,
+            elapsed_seconds=2.0,
+            final_report_present=True,
+            total_usage=UsageTotals(total_tokens=1),
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="completed",
+            artifact_paths=(review_prompt, review_output),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="review_done",
+        )
+    )
+
+    task = store.state.tasks[0]
+
+    assert task.status == "completed"
+    assert task.implementation_report_text == "\n".join(
+        [
+            "Implemented issue: Add TUI session state store",
+            "Branch: issue-40-tui-state-store",
+            "Commit: abc123",
+            "Quality gates: pytest, ruff, mypy",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+    assert task.review_report_text == "\n".join(
+        [
+            "Reviewed issue: Add TUI session state store",
+            "Commit: abc123",
+            "Findings: none",
+            "Review notes: none",
+        ]
+    )
+    assert [stage.stage_name for stage in task.stages] == ["implementation", "review"]
+    assert task.stages[0].status == "completed"
+    assert task.stages[0].elapsed_seconds == 7.5
+    assert task.stages[0].token_usage is not None
+    assert task.stages[0].token_usage.total_tokens == 5
+    assert task.stages[0].artifact_paths == (
+        implementation_prompt,
+        implementation_output,
+    )
+    assert task.stages[1].status == "completed"
+    assert task.stages[1].elapsed_seconds == 2.0
+    assert task.stages[1].token_usage is not None
+    assert task.stages[1].token_usage.total_tokens == 1
+    assert task.usage_totals.total_tokens == 6
+    assert store.state.run_usage_totals.total_tokens == 6
+    assert store.state.current_task_usage_totals.total_tokens == 6
+    assert [entry.message for entry in task.progress_log] == [
+        task.implementation_report_text,
+        task.review_report_text,
+    ]
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            iteration_number=2,
+            issue_file=Path("/tmp/issues/041.md"),
+            issue_title="Future task",
+            status="selected",
+        )
+    )
+
+    assert store.state.current_task_usage_totals.total_tokens == 0
+    assert store.state.run_usage_totals.total_tokens == 6
+
+
+def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/040.md")
+    artifact = Path("/tmp/implementation-output.txt")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Add TUI session state store",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=12,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            iteration_number=1,
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            artifact_paths=(artifact,),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=4),
+            total_usage=UsageTotals(total_tokens=4),
+        )
+    )
+    store.on_event(
+        make_event(
+            "interruption",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="interrupted",
+            failure_category="interrupted",
+            failure_message="interrupted during implementation",
+            artifact_paths=(artifact,),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="interrupted",
+        )
+    )
+
+    interrupted_task = store.state.tasks[0]
+
+    assert interrupted_task.status == "interrupted"
+    assert interrupted_task.stages[0].status == "interrupted"
+    assert interrupted_task.usage_totals.total_tokens == 4
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_running",
+            timestamp="2026-07-26T12:10:00+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            artifact_paths=(artifact,),
+            timestamp="2026-07-26T12:10:01+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=7),
+            total_usage=UsageTotals(total_tokens=7),
+            timestamp="2026-07-26T12:10:02+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_completed",
+            status="completed",
+            output_path=artifact,
+            returncode=0,
+            elapsed_seconds=9.0,
+            final_report_present=True,
+            total_usage=UsageTotals(total_tokens=7),
+            timestamp="2026-07-26T12:10:03+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="completed",
+            artifact_paths=(artifact,),
+            timestamp="2026-07-26T12:10:04+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_done",
+            timestamp="2026-07-26T12:10:05+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="review_running",
+            timestamp="2026-07-26T12:10:06+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            artifact_paths=(Path("/tmp/review-output.txt"),),
+            timestamp="2026-07-26T12:10:07+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "failure",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="failed",
+            failure_category="validation_failed",
+            failure_message="quality gate failed",
+            artifact_paths=(Path("/tmp/review-output.txt"),),
+            timestamp="2026-07-26T12:10:08+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="failed",
+            timestamp="2026-07-26T12:10:09+00:00",
+        )
+    )
+
+    task = store.state.tasks[0]
+
+    assert task.status == "failed"
+    assert len(task.stages) == 2
+    assert task.stages[0].stage_name == "implementation"
+    assert task.stages[0].status == "completed"
+    assert task.stages[0].token_usage is not None
+    assert task.stages[0].token_usage.total_tokens == 7
+    assert task.stages[1].stage_name == "review"
+    assert task.stages[1].status == "failed"
+    assert task.failure_category == "validation_failed"
+    assert task.failure_message == "quality gate failed"
+    assert store.state.run_usage_totals.total_tokens == 7
+    assert store.state.current_task_usage_totals.total_tokens == 7
