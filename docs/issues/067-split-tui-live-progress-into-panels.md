@@ -5,20 +5,21 @@
 - **Related issues**: Refines Issue 47 and Issue 49.
 - **Problem**: The live progress view scrolls the whole detail/progress area, so issue info and the current LLM response move away with the activity log. The visible scrollbar is also visually noisy.
 - **What to build**: Split the live progress view into three stacked panels: issue info at the top, current LLM response in the middle, and activity at the bottom. Keep only the activity panel scrollable, and hide scrollbars instead of adding a new visible one.
-- **Action plan**: Update `jeeves_core/tui.py` progress rendering to wrap existing issue summary, current response, and activity widgets in panel containers. Move progress scroll handling and auto-follow from `#detail-column` to the activity panel while preserving detail and commit report behavior. Hide the activity scrollbar with Textual `scrollbar-size: 0 0` rather than replacing it with another visible control. Update TUI tests around scroll ownership, auto-follow, compact layout, and keyboard scrolling.
+- **Action plan**: Refactor `jeeves_core/tui.py` detail area so live progress mounts three stacked inner panels and detail/report keep their existing single-panel behavior. Route live-progress scroll restore, keyboard scrolling, and auto-follow through dedicated activity `VerticalScroll`, hide its scrollbar with `scrollbar-size: 0 0`, and keep compact layout usable. Update `tests/test_tui.py` for panel structure, scroll ownership, hidden scrollbar style, keyboard scrolling, auto-follow, and detail/report regression coverage, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split live progress into issue info, current response, and activity panels; moved live-progress scrolling, auto-follow, and keyboard scroll bindings onto inner activity scroll body with hidden scrollbars; preserved detail and commit report single-panel views; added TUI regression coverage for panel structure, scroll ownership, hidden scrollbars, compact layout, and live-progress scrolling. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Live progress renders three stacked panels: issue info, current LLM response, and activity.
-  - [ ] Issue info and current LLM response remain fixed while long activity output scrolls.
-  - [ ] Only the activity panel has scroll range in live progress view.
-  - [ ] No visible scrollbar is shown for the activity panel.
-  - [ ] No new replacement scrollbar or scroll indicator is added.
-  - [ ] Activity auto-follows new entries when already at the bottom.
-  - [ ] Activity auto-follow stops when the user scrolls away from the bottom.
-  - [ ] `PageUp`, `PageDown`, `Home`, and `End` scroll activity in live progress view.
-  - [ ] Compact layout still keeps all three panels usable.
-  - [ ] Existing detail and commit report views remain usable.
-  - [ ] Tests cover panel structure, scroll ownership, hidden-scrollbar behavior, keyboard bindings, and auto-follow.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Live progress renders three stacked panels: issue info, current LLM response, and activity.
+  - [x] Issue info and current LLM response remain fixed while long activity output scrolls.
+  - [x] Only the activity panel has scroll range in live progress view.
+  - [x] No visible scrollbar is shown for the activity panel.
+  - [x] No new replacement scrollbar or scroll indicator is added.
+  - [x] Activity auto-follows new entries when already at the bottom.
+  - [x] Activity auto-follow stops when the user scrolls away from the bottom.
+  - [x] `PageUp`, `PageDown`, `Home`, and `End` scroll activity in live progress view.
+  - [x] Compact layout still keeps all three panels usable.
+  - [x] Existing detail and commit report views remain usable.
+  - [x] Tests cover panel structure, scroll ownership, hidden-scrollbar behavior, keyboard bindings, and auto-follow.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not redesign the planned-task list. Do not add mouse-only controls. Do not add a replacement visible scrollbar.

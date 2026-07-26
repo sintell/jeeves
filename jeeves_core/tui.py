@@ -291,6 +291,57 @@ class TaskColumn(VerticalScroll):
             app._schedule_below_fold_count_refresh()
 
 
+class DetailPanel(Vertical):
+    def __init__(
+        self,
+        title: str,
+        *children: Widget,
+        id: str | None = None,
+        classes: str = "panel",
+    ) -> None:
+        super().__init__(id=id, classes=classes)
+        self._title = title
+        self._panel_children = children
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._title, classes="panel-title")
+        for child in self._panel_children:
+            yield child
+
+
+class ScrollDetailPanel(VerticalScroll):
+    def __init__(
+        self,
+        title: str,
+        *children: Widget,
+        id: str | None = None,
+        classes: str = "panel",
+    ) -> None:
+        super().__init__(id=id, classes=classes)
+        self._title = title
+        self._panel_children = children
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._title, classes="panel-title")
+        for child in self._panel_children:
+            yield child
+
+
+class DetailScrollBody(VerticalScroll):
+    def __init__(
+        self,
+        *children: Widget,
+        id: str | None = None,
+        classes: str | None = None,
+    ) -> None:
+        super().__init__(id=id, classes=classes)
+        self._scroll_children = children
+
+    def compose(self) -> ComposeResult:
+        for child in self._scroll_children:
+            yield child
+
+
 class JeevesHarnessApp(App[None]):
     """Textual harness layout shell for planned tasks, progress, and footer metrics."""
 
@@ -338,7 +389,6 @@ class JeevesHarnessApp(App[None]):
     }
 
     .panel {
-        height: 100%;
         padding: 1;
         border: round $panel;
         background: $boost;
@@ -346,6 +396,7 @@ class JeevesHarnessApp(App[None]):
 
     #task-column-panel {
         width: 32;
+        height: 100%;
         min-width: 24;
         overflow: hidden;
     }
@@ -378,6 +429,9 @@ class JeevesHarnessApp(App[None]):
 
     #detail-column {
         width: 1fr;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
     }
 
     #harness-columns.compact .panel {
@@ -452,7 +506,60 @@ class JeevesHarnessApp(App[None]):
 
     #detail-body {
         width: 100%;
+        height: 100%;
+        min-height: 0;
+        layout: vertical;
+    }
+
+    #detail-view-panel {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+    }
+
+    #detail-progress-layout {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        layout: vertical;
+    }
+
+    .progress-panel {
+        width: 100%;
         height: auto;
+        margin-bottom: 1;
+    }
+
+    .progress-panel:last-child {
+        margin-bottom: 0;
+    }
+
+    #detail-progress-issue-panel,
+    #detail-progress-response-panel {
+        overflow: hidden;
+    }
+
+    #detail-progress-issue-panel {
+        height: 5;
+    }
+
+    #detail-progress-response-panel {
+        height: 3;
+    }
+
+    #detail-progress-activity-panel {
+        height: 1fr;
+        min-height: 0;
+    }
+
+    #detail-progress-activity-scroll {
+        height: 1fr;
+        min-height: 0;
+        scrollbar-size: 0 0;
+    }
+
+    #harness-columns.compact #detail-progress-layout {
+        height: 1fr;
     }
 
     #harness-footer {
@@ -510,10 +617,10 @@ class JeevesHarnessApp(App[None]):
                         yield Static(
                             self._below_fold_count_text(), id="task-below-fold-count"
                         )
-                with VerticalScroll(id="detail-column", classes="panel"):
-                    yield Static("Detail & Progress", classes="panel-title")
+                with Vertical(id="detail-column"):
                     with Vertical(id="detail-body"):
-                        yield from self._detail_widgets()
+                        for widget in self._detail_widgets():
+                            yield widget
             yield Static(self._footer_text(), id="harness-footer")
 
     def on_mount(self) -> None:
@@ -559,16 +666,24 @@ class JeevesHarnessApp(App[None]):
             self.call_after_refresh(self._auto_follow_task_list)
 
     def action_scroll_detail_page_up(self) -> None:
-        self._detail_column().scroll_page_up(animate=False)
+        scroll_target = self._detail_scroll_target()
+        if scroll_target is not None:
+            scroll_target.scroll_page_up(animate=False)
 
     def action_scroll_detail_page_down(self) -> None:
-        self._detail_column().scroll_page_down(animate=False)
+        scroll_target = self._detail_scroll_target()
+        if scroll_target is not None:
+            scroll_target.scroll_page_down(animate=False)
 
     def action_scroll_detail_home(self) -> None:
-        self._detail_column().scroll_home(animate=False, immediate=True, y_axis=True)
+        scroll_target = self._detail_scroll_target()
+        if scroll_target is not None:
+            scroll_target.scroll_home(animate=False, immediate=True, y_axis=True)
 
     def action_scroll_detail_end(self) -> None:
-        self._detail_column().scroll_end(animate=False, immediate=True, y_axis=True)
+        scroll_target = self._detail_scroll_target()
+        if scroll_target is not None:
+            scroll_target.scroll_end(animate=False, immediate=True, y_axis=True)
 
     def select_task(self, task_index: int) -> None:
         self.state_store.select_task_by_index(task_index)
@@ -632,7 +747,6 @@ class JeevesHarnessApp(App[None]):
             completed_count = self.query_one("#task-completed-count", Static)
             below_fold_count = self.query_one("#task-below-fold-count", Static)
             detail_body = self.query_one("#detail-body", Vertical)
-            detail_column = self.query_one("#detail-column", VerticalScroll)
             footer = self.query_one("#harness-footer", Static)
 
             completed_count.update(self._completed_count_text())
@@ -647,10 +761,20 @@ class JeevesHarnessApp(App[None]):
 
             detail_signature = self._build_detail_region_signature()
             if detail_signature != self._detail_region_signature:
-                scroll_y = detail_column.scroll_y
-                auto_follow_progress = self._should_auto_follow_progress(detail_column)
                 detail_context = self._detail_scroll_key()
                 previous_context = self._detail_scroll_context
+                scroll_y = 0.0
+                auto_follow_progress = False
+                scroll_widget = self._scroll_widget_for_context(previous_context)
+                if scroll_widget is not None:
+                    scroll_y = scroll_widget.scroll_y
+                    if (
+                        previous_context is not None
+                        and previous_context[1] == PROGRESS_VIEW
+                    ):
+                        auto_follow_progress = self._should_auto_follow_progress(
+                            scroll_widget
+                        )
                 await detail_body.remove_children()
                 await detail_body.mount_all(self._detail_widgets())
                 self._detail_region_signature = detail_signature
@@ -841,7 +965,21 @@ class JeevesHarnessApp(App[None]):
         return True
 
     def _detail_column(self) -> VerticalScroll:
-        return self.query_one("#detail-column", VerticalScroll)
+        return self.query_one("#detail-view-panel", VerticalScroll)
+
+    def _detail_scroll_target(self) -> VerticalScroll | None:
+        return self._scroll_widget_for_context(self._detail_scroll_key())
+
+    def _scroll_widget_for_context(
+        self, context: tuple[str, str] | None
+    ) -> VerticalScroll | None:
+        target_id = "#detail-view-panel"
+        if context is not None and context[1] == PROGRESS_VIEW:
+            target_id = "#detail-progress-activity-scroll"
+        try:
+            return self.query_one(target_id, VerticalScroll)
+        except NoMatches:
+            return None
 
     def _schedule_below_fold_count_refresh(self) -> None:
         if not self.is_attached or self._below_fold_count_refresh_pending:
@@ -910,7 +1048,9 @@ class JeevesHarnessApp(App[None]):
                 or not self.is_attached
             ):
                 return
-            detail_column = self._detail_column()
+            detail_column = self._scroll_widget_for_context(detail_context)
+            if detail_column is None:
+                return
             if detail_context != previous_context:
                 if detail_context is not None and detail_context[1] == PROGRESS_VIEW:
                     detail_column.scroll_end(animate=False, immediate=True, y_axis=True)
@@ -1004,15 +1144,21 @@ class JeevesHarnessApp(App[None]):
                     classes="detail-block",
                 )
             )
-        return widgets
+        return [
+            ScrollDetailPanel("Detail & Progress", *widgets, id="detail-view-panel")
+        ]
 
     def _progress_widgets(self, task: TuiTaskState) -> list[Widget]:
         summary_lines = [
             f"File: {task.issue_file}",
-            f"Status: {_status_label(task.status)}",
-            f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
-            f"Current stage: {task.current_stage_name or 'none'}",
-            "View: live progress (press Tab for details, r for commit report)",
+            (
+                f"Status: {_status_label(task.status)} | "
+                f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}"
+            ),
+            (
+                f"Current stage: {task.current_stage_name or 'none'} | "
+                "View: live progress (press Tab for details, r for commit report)"
+            ),
         ]
         current_response_text = (
             task.current_llm_response_text or "No assistant response yet."
@@ -1026,27 +1172,43 @@ class JeevesHarnessApp(App[None]):
             progress_text = "No activity yet."
 
         return [
-            Static(
-                task.issue_title,
-                id="detail-task-title",
-                classes="detail-heading",
+            DetailPanel(
+                "Issue info",
+                Static(
+                    task.issue_title,
+                    id="detail-task-title",
+                    classes="detail-heading",
+                ),
+                Static(
+                    "\n".join(summary_lines),
+                    id="detail-summary",
+                    classes="detail-block",
+                ),
+                id="detail-progress-issue-panel",
+                classes="panel progress-panel",
             ),
-            Static(
-                "\n".join(summary_lines),
-                id="detail-summary",
-                classes="detail-block",
+            DetailPanel(
+                "Current LLM response",
+                Static(
+                    current_response_text,
+                    id="detail-current-response",
+                    markup=False,
+                ),
+                id="detail-progress-response-panel",
+                classes="panel progress-panel",
             ),
-            Static(
-                "Current LLM response\n" + current_response_text,
-                id="detail-current-response",
-                classes="detail-block",
-                markup=False,
-            ),
-            Static(
-                "Activity\n" + progress_text,
-                id="detail-progress-log",
-                classes="detail-block",
-                markup=False,
+            DetailPanel(
+                "Activity",
+                DetailScrollBody(
+                    Static(
+                        progress_text,
+                        id="detail-progress-log",
+                        markup=False,
+                    ),
+                    id="detail-progress-activity-scroll",
+                ),
+                id="detail-progress-activity-panel",
+                classes="panel progress-panel",
             ),
         ]
 
@@ -1086,7 +1248,9 @@ class JeevesHarnessApp(App[None]):
                     markup=False,
                 )
             )
-        return widgets
+        return [
+            ScrollDetailPanel("Detail & Progress", *widgets, id="detail-view-panel")
+        ]
 
     def _build_detail_region_signature(self) -> tuple[object, ...]:
         task = self._selected_task()

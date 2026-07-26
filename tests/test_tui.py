@@ -145,7 +145,7 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
             screen = app.query_one("#harness-screen")
             columns = app.query_one("#harness-columns", Horizontal)
             task_panel = app.query_one("#task-column-panel", Vertical)
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+            detail_column = app.query_one("#detail-column", Vertical)
             completed_count = app.query_one("#task-completed-count", Static)
             below_fold_count = app.query_one("#task-below-fold-count", Static)
             footer = app.query_one("#harness-footer", Static)
@@ -154,7 +154,7 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
 
             assert screen.id == "harness-screen"
             assert task_panel.has_class("panel")
-            assert detail_column.has_class("panel")
+            assert detail_column.id == "detail-column"
             assert not columns.has_class("compact")
             assert render_text(completed_count) == "0 completed"
             assert render_text(below_fold_count) == "0 more"
@@ -207,8 +207,8 @@ def test_below_fold_count_updates_after_current_pin_and_manual_scroll() -> None:
         app = build_harness_app(store)
 
         async with app.run_test(size=(100, 12)) as pilot:
-            task_column = app.query_one("#task-column", VerticalScroll)
             await pilot.pause()
+            task_column = app.query_one("#task-column", VerticalScroll)
 
             initial_count = app._below_fold_task_count()
             assert render_below_fold_count(app) == f"{initial_count} more"
@@ -234,6 +234,7 @@ def test_below_fold_count_updates_after_keyboard_navigation_and_task_refresh() -
         app = build_harness_app(store)
 
         async with app.run_test(size=(100, 12)) as pilot:
+            await pilot.pause()
             initial_count = app._below_fold_task_count()
             assert initial_count > 0
 
@@ -268,6 +269,7 @@ def test_below_fold_count_treats_partially_visible_cards_as_visible() -> None:
         app = build_harness_app(store)
 
         async with app.run_test(size=(100, 12)) as pilot:
+            await pilot.pause()
             task_column = app.query_one("#task-column", VerticalScroll)
             task_cards = list(task_column.query(TaskCard))
             viewport_height = task_column.scrollable_content_region.height
@@ -378,12 +380,17 @@ def test_detail_column_stays_scrollable_in_normal_layout() -> None:
 
         app = build_harness_app(store)
 
-        async with app.run_test(size=(100, 12)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+        async with app.run_test(size=(100, 18)) as pilot:
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.size.height < app.size.height
             assert detail_column.max_scroll_y > 0
+
+            detail_column.scroll_home(animate=False, immediate=True, y_axis=True)
+            await pilot.pause()
 
             detail_column.scroll_page_down(animate=False)
             await pilot.pause()
@@ -546,10 +553,9 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
             )
             assert render_text(detail_summary) == (
                 "File: /tmp/issues/041.md\n"
-                "Status: IN PROGRESS\n"
-                "Acceptance: 3/5\n"
-                "Current stage: building\n"
-                "View: live progress (press Tab for details, r for commit report)"
+                "Status: IN PROGRESS | Acceptance: 3/5\n"
+                "Current stage: building | View: live progress "
+                "(press Tab for details, r for commit report)"
             )
             assert render_text(footer) == (
                 "Status: running | Tasks: 1 | Total runtime: 00:00:00 | "
@@ -1260,10 +1266,12 @@ def test_detail_column_stays_scrollable_in_compact_layout() -> None:
 
         app = build_harness_app(store)
 
-        async with app.run_test(size=(70, 12)) as pilot:
-            columns = app.query_one("#harness-columns", Horizontal)
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+        async with app.run_test(size=(70, 18)) as pilot:
             await pilot.pause()
+            columns = app.query_one("#harness-columns", Horizontal)
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert columns.has_class("compact")
             assert detail_column.size.height < app.size.height
@@ -1932,7 +1940,7 @@ def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
         app = build_harness_app(store)
 
         async with app.run_test(size=(70, 20)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
             implementation_report = app.query_one(
                 "#detail-implementation-report", Static
             )
@@ -2027,9 +2035,7 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
             current_response = app.query_one("#detail-current-response", Static)
             progress_log = app.query_one("#detail-progress-log", Static)
 
-            assert "Current LLM response\nWorking through task" == render_text(
-                current_response
-            )
+            assert "Working through task" == render_text(current_response)
             assert (
                 "implementation | backend: Backend started: http://127.0.0.1:1234"
                 in render_text(progress_log)
@@ -2184,7 +2190,7 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
         app = build_harness_app(store)
 
         async with app.run_test(size=(100, 12)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
             await pilot.pause()
 
             await pilot.press("end")
@@ -2357,7 +2363,7 @@ def test_report_view_scroll_position_persists_for_long_report() -> None:
             await pilot.pause()
             await pilot.pause()
 
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
             commit_entry = app.query_one("#detail-commit-entry-20", Static)
             commit_entries = [
                 widget
@@ -2436,14 +2442,24 @@ def test_progress_view_shows_empty_response_and_activity_placeholders() -> None:
 
         app = build_harness_app(store)
 
-        async with app.run_test(size=(80, 12)):
+        async with app.run_test(size=(80, 12)) as pilot:
+            await pilot.pause()
+            issue_panel = app.query_one("#detail-progress-issue-panel", Vertical)
+            response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            activity_panel = app.query_one("#detail-progress-activity-panel", Vertical)
+            activity_scroll = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
             current_response = app.query_one("#detail-current-response", Static)
             progress_log = app.query_one("#detail-progress-log", Static)
 
-            assert render_text(current_response) == (
-                "Current LLM response\nNo assistant response yet."
-            )
-            assert render_text(progress_log) == "Activity\nNo activity yet."
+            assert issue_panel.has_class("panel")
+            assert response_panel.has_class("panel")
+            assert activity_panel.has_class("panel")
+            assert render_text(current_response) == "No assistant response yet."
+            assert render_text(progress_log) == "No activity yet."
+            assert activity_scroll.styles.scrollbar_size_vertical == 0
+            assert activity_scroll.styles.scrollbar_size_horizontal == 0
 
     asyncio.run(run())
 
@@ -2474,8 +2490,10 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
         app = build_harness_app(store)
 
         async with app.run_test(size=(70, 10)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.scroll_y == detail_column.max_scroll_y
 
@@ -2492,6 +2510,9 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
             )
             store.notify_changed()
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.scroll_y == 0
 
@@ -2508,6 +2529,9 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
             )
             store.notify_changed()
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.scroll_y == detail_column.max_scroll_y
 
@@ -2539,10 +2563,12 @@ def test_live_progress_auto_scroll_follows_after_refresh_when_at_bottom() -> Non
 
         app = build_harness_app(store)
 
-        async with app.run_test(size=(70, 10)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+        async with app.run_test(size=(70, 18)) as pilot:
             await pilot.pause()
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.scroll_y == detail_column.max_scroll_y
 
@@ -2557,6 +2583,9 @@ def test_live_progress_auto_scroll_follows_after_refresh_when_at_bottom() -> Non
             store.notify_changed()
             await pilot.pause()
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             assert detail_column.scroll_y == detail_column.max_scroll_y
 
@@ -2588,9 +2617,11 @@ def test_page_keys_scroll_main_detail_pane() -> None:
 
         app = build_harness_app(store)
 
-        async with app.run_test(size=(100, 12)) as pilot:
-            detail_column = app.query_one("#detail-column", VerticalScroll)
+        async with app.run_test(size=(100, 18)) as pilot:
             await pilot.pause()
+            detail_column = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
 
             await pilot.press("home")
             await pilot.pause()
@@ -2616,6 +2647,92 @@ def test_page_keys_scroll_main_detail_pane() -> None:
             await pilot.pause()
 
             assert detail_column.scroll_y == 0
+
+    asyncio.run(run())
+
+
+def test_live_progress_only_activity_panel_has_scroll_range() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            67,
+            "Split TUI live progress into panels",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            current_llm_response_text="Current response",
+        )
+        for index in range(30):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(90, 14)) as pilot:
+            await pilot.pause()
+            detail_column = app.query_one("#detail-column", Vertical)
+            issue_panel = app.query_one("#detail-progress-issue-panel", Vertical)
+            response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            activity_panel = app.query_one("#detail-progress-activity-panel", Vertical)
+            activity_scroll = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
+
+            assert detail_column.region.height > 0
+            assert issue_panel.region.height > 0
+            assert response_panel.region.height > 0
+            assert activity_panel.region.height > 0
+            assert activity_scroll.max_scroll_y > 0
+
+    asyncio.run(run())
+
+
+def test_compact_layout_keeps_live_progress_panels_usable() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            67,
+            "Split TUI live progress into panels",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            current_llm_response_text="Current response",
+        )
+        for index in range(12):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 18)) as pilot:
+            await pilot.pause()
+            columns = app.query_one("#harness-columns", Horizontal)
+            issue_panel = app.query_one("#detail-progress-issue-panel", Vertical)
+            response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            activity_panel = app.query_one("#detail-progress-activity-panel", Vertical)
+
+            assert columns.has_class("compact")
+            assert issue_panel.region.height > 0
+            assert response_panel.region.height > 0
+            assert activity_panel.region.height > 0
 
     asyncio.run(run())
 
