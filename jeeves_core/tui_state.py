@@ -628,17 +628,30 @@ class TuiSessionStateStore:
         self._trim_progress_log(task)
 
     def _trim_progress_log(self, task: TuiTaskState) -> None:
+        hidden_step_event_types = {"backend_step_started", "backend_step_finished"}
         visible_entry_indexes = [
             index
             for index, entry in enumerate(task.progress_log)
-            if entry.event_type
-            not in {"backend_step_started", "backend_step_finished"}
+            if entry.event_type not in hidden_step_event_types
         ]
+        indexes_to_remove: set[int] = set()
+
         overflow = len(visible_entry_indexes) - self.max_live_messages
-        if overflow <= 0:
+        if overflow > 0:
+            indexes_to_remove.update(visible_entry_indexes[:overflow])
+
+        hidden_entry_indexes = [
+            index
+            for index, entry in enumerate(task.progress_log)
+            if entry.event_type in hidden_step_event_types
+        ]
+        hidden_overflow = len(hidden_entry_indexes) - (self.max_live_messages * 2)
+        if hidden_overflow > 0:
+            indexes_to_remove.update(hidden_entry_indexes[:hidden_overflow])
+
+        if not indexes_to_remove:
             return
 
-        indexes_to_remove = set(visible_entry_indexes[:overflow])
         task.progress_log = [
             entry
             for index, entry in enumerate(task.progress_log)

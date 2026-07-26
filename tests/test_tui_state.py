@@ -974,6 +974,62 @@ def test_store_hidden_step_events_do_not_consume_visible_progress_capacity() -> 
     ]
 
 
+def test_store_keeps_hidden_step_events_bounded_during_long_runs() -> None:
+    store = TuiSessionStateStore(max_live_messages=2)
+    issue_file = Path("/tmp/issues/047.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Split TUI progress response, thoughts, and activity",
+            stage_name="implementation",
+        )
+    )
+    store.on_event(make_event("backend_thought", message="still visible"))
+    store.on_event(make_event("backend_tool_use", tool_name="bash", tool_title="Bash"))
+
+    for step_reason in ("plan", "edit", "verify"):
+        store.on_event(make_event("backend_step_started"))
+        store.on_event(make_event("backend_step_finished", step_reason=step_reason))
+
+    task = store.state.tasks[0]
+
+    assert [entry.event_type for entry in task.progress_log] == [
+        "backend_thought",
+        "backend_tool_use",
+        "backend_step_started",
+        "backend_step_finished",
+        "backend_step_started",
+        "backend_step_finished",
+    ]
+    assert [entry.message for entry in task.progress_log] == [
+        "still visible",
+        "Tool: Bash (bash)",
+        "Step started",
+        "Step finished: edit",
+        "Step started",
+        "Step finished: verify",
+    ]
+
+
 def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/040.md")
