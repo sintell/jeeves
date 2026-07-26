@@ -482,6 +482,35 @@ def test_completed_count_falls_back_to_selected_task_without_current_anchor() ->
     asyncio.run(run())
 
 
+def test_completed_count_uses_selected_visibility_anchor_when_manual_selection_diverges(
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(650 + index, f"Task {index}", source_order=index)
+            for index in range(8)
+        ]
+        store.state.tasks[0].status = "completed"
+        store.state.tasks[1].status = "completed"
+        store.state.tasks[2].status = "failed"
+        store.state.tasks[3].status = "completed"
+        store.state.tasks[4].status = "completed"
+        store.state.tasks[7].status = "in_progress"
+        store.state.selected_task_index = 2
+        store.state.current_task_index = 7
+        store._selection_follows_current = False
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            completed_count = app.query_one("#task-completed-count", Static)
+
+            assert render_text(completed_count) == "2 completed"
+            assert app._task_list_anchor_index() == 2
+
+    asyncio.run(run())
+
+
 def test_completed_count_updates_after_execution_advances_and_task_refreshes() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()

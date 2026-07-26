@@ -665,18 +665,31 @@ class JeevesHarnessApp(App[None]):
             for index, task in enumerate(state.tasks)
         )
 
+    def _current_task_pin_index(self) -> int | None:
+        state = self.state_store.state
+        tasks = state.tasks
+        if (
+            not getattr(self.state_store, "_selection_follows_current", False)
+            or not tasks
+            or state.current_task_index is None
+            or state.selected_task_index != state.current_task_index
+            or not 0 <= state.current_task_index < len(tasks)
+        ):
+            return None
+
+        if tasks[state.current_task_index].status != "in_progress":
+            return None
+
+        return state.current_task_index
+
     def _task_list_anchor_index(self) -> int:
         state = self.state_store.state
         tasks = state.tasks
         if not tasks:
             return 0
 
-        current_task_index = state.current_task_index
-        if (
-            current_task_index is not None
-            and 0 <= current_task_index < len(tasks)
-            and tasks[current_task_index].status == "in_progress"
-        ):
+        current_task_index = self._current_task_pin_index()
+        if current_task_index is not None:
             return current_task_index
 
         selected_task_index = state.selected_task_index
@@ -722,24 +735,13 @@ class JeevesHarnessApp(App[None]):
         self._scroll_selected_task_card_into_view()
 
     def _pin_current_task_card_to_top(self) -> bool:
-        state = self.state_store.state
-        if (
-            not getattr(self.state_store, "_selection_follows_current", False)
-            or not state.tasks
-            or state.current_task_index is None
-            or state.selected_task_index != state.current_task_index
-            or not 0 <= state.current_task_index < len(state.tasks)
-        ):
-            return False
-
-        if state.tasks[state.current_task_index].status != "in_progress":
+        current_task_index = self._current_task_pin_index()
+        if current_task_index is None:
             return False
 
         try:
             task_column = self.query_one("#task-column", VerticalScroll)
-            task_card = self.query_one(
-                f"#task-card-{state.current_task_index}", TaskCard
-            )
+            task_card = self.query_one(f"#task-card-{current_task_index}", TaskCard)
         except NoMatches:
             return False
 

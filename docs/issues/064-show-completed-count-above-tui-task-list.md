@@ -1,13 +1,13 @@
 # Issue 64: Show completed count above TUI task list
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 63
 - **Related issues**: Complements the current-task top alignment from Issue 63 by preserving awareness of completed work that was intentionally scrolled out of view. Builds on the TUI layout from Issue 41 and task cards from Issue 42. Should remain compatible with visible task labels from Issue 54, stable task identity from Issue 55, completed-card styling from Issue 58, selected-card visibility from Issue 59, and the current-task shortcut from Issue 60.
 - **Problem**: After Issue 63 scrolls completed tasks out of the card viewport, users can lose the sense that earlier issues exist and have already completed. The active task appears at the top, but there is no persistent indication that completed work lives above it.
 - **What to build**: Add a fixed top line in the task column that always renders `N completed`, where `N` is the number of completed task cards before the current task-list scroll anchor.
-- **Action plan**: Add a fixed `Static` header above the scrollable `#task-column` viewport, derive its count from a shared task-list anchor helper that prefers current in-progress task and otherwise falls back to selected-task visibility behavior from Issue 63, and render exact `N completed` text for every value. Keep scroll behavior unchanged, refresh count through normal task-region updates so status changes, task refreshes, remounts, and resizes all pick it up, and verify with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added fixed `#task-completed-count` line above scrollable task viewport in `jeeves_core.tui`, backed by shared anchor/count helpers that use current in-progress task or selected-task fallback from Issue 63 and count only preceding completed tasks. Kept empty-state and scroll behavior intact, added regression coverage for zero/one/many counts, mixed preceding statuses, fallback-without-current, dynamic updates, and compact layout, and passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Finish review-note follow-up by deriving completed-count anchor from same current-pin versus selected-visibility decision used by task-list auto-follow, so manual selection while current task still runs keeps header aligned with visible viewport. Add focused TUI regression coverage for diverged selection/current state, keep scroll behavior unchanged, and verify with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added fixed `#task-completed-count` line above scrollable task viewport in `jeeves_core.tui`, backed by shared anchor/count helpers that use current in-progress task or selected-task fallback from Issue 63 and count only preceding completed tasks. Kept empty-state and scroll behavior intact, added regression coverage for zero/one/many counts, mixed preceding statuses, fallback-without-current, dynamic updates, and compact layout, and passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`. Review follow-up: aligned completed-count anchoring with same current-pin versus selected-visibility decision used by task-list auto-follow, so manual selection while another task remains `in_progress` now keeps the header synced with the visible viewport; added regression coverage for diverged selected/current state and reran `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] The task column includes a fixed line above the task-card viewport with text exactly matching `N completed`.
   - [x] The completed-count line remains visible when the task-card viewport is scrolled.
@@ -17,6 +17,7 @@
   - [x] The count updates after issue status changes, execution advances, planned-task refreshes, task-list remounts, and compact-layout resizes.
   - [x] Empty task lists render `0 completed` without crashing or hiding the empty-state copy.
   - [x] Tests cover zero completed tasks, one completed task, multiple completed tasks before the current task, non-completed preceding tasks, no-current fallback behavior, and compact layout.
+  - [x] [Review note] When `_selection_follows_current` is false and a different task is manually selected while another task remains `in_progress`, derive the completed-count anchor from the same selected-task visibility fallback used by task-list scrolling so the header matches the visible viewport.
   - [x] `poetry run pytest tests/test_tui.py` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
