@@ -86,6 +86,14 @@ def _format_log_entry(entry: TuiLogEntry) -> str:
     return f"{entry.stage_name} | {prefix}{entry.message}"
 
 
+def _visible_progress_entries(entries: list[TuiLogEntry]) -> list[TuiLogEntry]:
+    return [
+        entry
+        for entry in entries
+        if entry.event_type not in {"backend_step_started", "backend_step_finished"}
+    ]
+
+
 def _parse_timestamp(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -529,9 +537,10 @@ class JeevesHarnessApp(App[None]):
         current_response_text = (
             task.current_llm_response_text or "No assistant response yet."
         )
-        if task.progress_log:
+        visible_progress_entries = _visible_progress_entries(task.progress_log)
+        if visible_progress_entries:
             progress_text = "\n\n".join(
-                _format_log_entry(entry) for entry in task.progress_log
+                _format_log_entry(entry) for entry in visible_progress_entries
             )
         else:
             progress_text = "No activity yet."

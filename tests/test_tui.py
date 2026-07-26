@@ -739,6 +739,18 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
                     stage_name="implementation",
                 ),
                 TuiLogEntry(
+                    timestamp="2026-07-26T12:00:03Z",
+                    event_type="backend_step_started",
+                    message="Step started",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:04Z",
+                    event_type="backend_step_finished",
+                    message="Step finished: plan",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
                     timestamp="2026-07-26T12:00:05Z",
                     event_type="backend_debug",
                     message="raw event payload",

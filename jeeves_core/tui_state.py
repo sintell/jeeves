@@ -370,6 +370,8 @@ class TuiSessionStateStore:
                 "backend_thought",
                 "backend_tool_use",
                 "backend_debug",
+                "backend_step_started",
+                "backend_step_finished",
             }:
                 self._append_log_entry(event)
                 state_changed = True
@@ -650,6 +652,12 @@ class TuiSessionStateStore:
             return f"Tool: {title} ({tool_name}){status}"
         if event.event_type == "backend_debug":
             return event.message or event.raw_line
+        if event.event_type == "backend_step_started":
+            return "Step started"
+        if event.event_type == "backend_step_finished":
+            if event.step_reason is not None:
+                return f"Step finished: {event.step_reason}"
+            return "Step finished"
         return None
 
     def _task_for_stage_event(self, event: HarnessEvent) -> TuiTaskState | None:

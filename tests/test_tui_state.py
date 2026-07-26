@@ -493,7 +493,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     assert store.state.run_usage_totals.total_tokens == 6
     assert store.state.current_task_usage_totals.total_tokens == 6
     assert [entry.message for entry in task.progress_log] == [
-        "Backend started: http://127.0.0.1:1234",
+        "Step finished: plan",
         "thinking through edit",
     ]
     assert task.current_llm_response_text == task.review_report_text
@@ -823,7 +823,7 @@ def test_store_replaces_incremental_live_stage_usage_without_double_counting() -
 
 
 def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
-    store = TuiSessionStateStore(max_live_messages=4)
+    store = TuiSessionStateStore(max_live_messages=6)
     issue_file = Path("/tmp/issues/043.md")
 
     store.on_event(
@@ -903,6 +903,8 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
         "Backend started: http://127.0.0.1:1234",
         "thinking step",
         "Tool: Bash (bash) [completed]",
+        "Step started",
+        "Step finished: plan",
         "raw line summary",
     ]
     assert task.current_llm_response_text == "visible assistant update"
@@ -910,6 +912,8 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
         "backend_started",
         "backend_thought",
         "backend_tool_use",
+        "backend_step_started",
+        "backend_step_finished",
         "backend_debug",
     ]
 
