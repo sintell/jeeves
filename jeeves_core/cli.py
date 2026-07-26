@@ -433,6 +433,7 @@ class TuiPlannedTaskRefresher:
         observer: HarnessObserver,
         stop_event: threading.Event,
         completed_iterations: int,
+        repository_root: Path | None = None,
         poll_seconds: float = TUI_ISSUES_POLL_SECONDS,
     ) -> None:
         self._config = config
@@ -440,18 +441,29 @@ class TuiPlannedTaskRefresher:
         self._observer = observer
         self._stop_event = stop_event
         self._poll_seconds = poll_seconds
-        self._iterations = max(config.runtime.iterations - completed_iterations, 0)
-        self._lock_manager = issue_lock_manager(Path.cwd())
+        self._completed_iterations = completed_iterations
+        lock_root = (repository_root or Path.cwd()).resolve()
+        self._lock_manager = issue_lock_manager(lock_root)
         self._last_issue_signature = _issues_dir_signature(config.issue_source)
         if config.issue_source.issues_dir is not None:
             self._last_snapshot_signature = self._snapshot_signature()
         else:
             self._last_snapshot_signature = ()
 
+    def _remaining_iterations(self) -> int:
+        consumed_iterations = sum(
+            1 for task in self._state_store.state.tasks if task.status != "todo"
+        )
+        return max(
+            self._config.runtime.iterations
+            - max(self._completed_iterations, consumed_iterations),
+            0,
+        )
+
     def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:
         snapshot = planned_issue_snapshot(
             self._config.issue_source,
-            iterations=self._iterations,
+            iterations=self._remaining_iterations(),
             lock_manager=self._lock_manager,
             owner=None,
         )
@@ -471,7 +483,7 @@ class TuiPlannedTaskRefresher:
 
         snapshot = planned_issue_snapshot(
             self._config.issue_source,
-            iterations=self._iterations,
+            iterations=self._remaining_iterations(),
             lock_manager=self._lock_manager,
             owner=None,
         )
@@ -559,6 +571,7 @@ def run_with_tui(
                 worker_done.set()
 
         if config.issue_source.issues_dir is not None:
+            repository_root = git_repository_root(Path.cwd())
             refresher = TuiPlannedTaskRefresher(
                 config=config,
                 state_store=state_store,
@@ -569,6 +582,7 @@ def run_with_tui(
                     if resume_manifest is not None
                     else 0
                 ),
+                repository_root=repository_root,
             )
             refresh_thread = threading.Thread(target=refresher.run, daemon=True)
             refresh_thread.start()

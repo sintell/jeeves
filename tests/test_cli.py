@@ -45,7 +45,7 @@ from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import suppress_terminal_output
-from jeeves_core.tui_state import TuiSessionStateStore
+from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -1535,6 +1535,137 @@ def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Problem**: Changed body only\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is False
+    assert observer.events == []
+
+
+def test_tui_planned_task_refresher_uses_live_task_capacity(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    first_issue = issues_dir / "053-first.md"
+    second_issue = issues_dir / "054-second.md"
+    third_issue = issues_dir / "055-third.md"
+    fourth_issue = issues_dir / "056-fourth.md"
+    observer = CollectingObserver()
+    state_store = TuiSessionStateStore()
+
+    for issue_file, title in (
+        (first_issue, "First"),
+        (second_issue, "Second"),
+        (third_issue, "Third"),
+    ):
+        issue_file.write_text(
+            f"# Issue {issue_file.stem.split('-')[0]}: {title}\n"
+            "- **Status**: Open\n"
+            "- **Acceptance criteria**:\n"
+            f"  - [ ] {title} task\n",
+            encoding="utf-8",
+        )
+
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=2,
+        display_mode="tui",
+    )
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=state_store,
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    state_store.state.tasks = [
+        TuiTaskState(
+            issue_file=tmp_path / "052-completed.md",
+            issue_title="Completed",
+            source_order=0,
+            status="completed",
+            machine_state="review_done",
+        )
+    ]
+    fourth_issue.write_text(
+        "# Issue 56: Fourth\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Fourth task\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is True
+    assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
+        "First"
+    ]
+
+
+def test_tui_planned_task_refresher_reads_locks_from_repository_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    issues_dir = repo_root / "docs" / "issues"
+    issues_dir.mkdir(parents=True)
+    execution_cwd = repo_root / "subdir"
+    execution_cwd.mkdir()
+    instruction_file = repo_root / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = issues_dir / "053-first.md"
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    observer = CollectingObserver()
+    lock_manager = IssueLockManager(repo_root / ".jeeves-locks")
+    lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="First",
+        owner=IssueLockOwner(
+            run_id="other-run",
+            process_id=123,
+            hostname="test-host",
+            started_at="2026-07-26T00:00:00Z",
+            artifact_path=repo_root / "artifact.txt",
+        ),
+    )
+
+    monkeypatch.chdir(execution_cwd)
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=repo_root,
         poll_seconds=0.01,
     )
 
