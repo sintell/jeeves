@@ -54,6 +54,8 @@ class HarnessEvent:
     run_id: str | None = None
     iteration_number: int | None = None
     issue_file: Path | None = None
+    original_issue_file: Path | None = None
+    execution_issue_file: Path | None = None
     issue_title: str | None = None
     issue_heading: str | None = None
     stage_name: str | None = None

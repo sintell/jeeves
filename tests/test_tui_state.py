@@ -180,9 +180,68 @@ def test_selection_noop_keeps_auto_follow_enabled() -> None:
     assert store.state.selected_task_index == 1
 
 
+def test_worktree_live_events_merge_into_existing_planned_task() -> None:
+    store = TuiSessionStateStore()
+    original_issue = Path("/tmp/issues/055.md")
+    execution_issue = Path("/tmp/worktree/docs/issues/055.md")
+    acceptance_items = (
+        AcceptanceCriterionItem(text="Keep planned acceptance", checked=False),
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=original_issue,
+                    issue_title="Preserve TUI task identity",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=acceptance_items,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=execution_issue,
+            original_issue_file=original_issue,
+            execution_issue_file=execution_issue,
+            issue_title="Preserve TUI task identity",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=execution_issue,
+            original_issue_file=original_issue,
+            execution_issue_file=execution_issue,
+            issue_title="Preserve TUI task identity",
+            stage_name="implementation",
+            artifact_paths=(Path("/tmp/issue-055.prompt.md"),),
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    task = store.state.tasks[0]
+    assert task.issue_file == original_issue
+    assert task.issue_file_aliases == (original_issue, execution_issue)
+    assert task.status == "in_progress"
+    assert task.current_stage_name == "implementation"
+    assert task.acceptance_criteria_items == acceptance_items
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 1
+
+
 def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -> None:
     store = TuiSessionStateStore()
     artifact_dir = Path("/tmp/artifacts")
+    original_issue = artifact_dir / "source-issues/045.md"
+    execution_issue = artifact_dir / "worktree/docs/issues/045.md"
 
     store.hydrate_from_manifest(
         manifest_data={
@@ -192,8 +251,9 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
             "finished_at": None,
             "selected_issues": [
                 {
-                    "issue_file": "docs/issues/045.md",
-                    "execution_issue_file": "docs/issues/045.md",
+                    "issue_file": "worktree/docs/issues/045.md",
+                    "original_issue_file": "source-issues/045.md",
+                    "execution_issue_file": "worktree/docs/issues/045.md",
                     "issue_title": "Integrate TUI with harness runtime",
                     "issue_heading": "# Issue 45: Integrate TUI with harness runtime",
                     "iteration_number": 1,
@@ -241,7 +301,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
             "planned_task_snapshot_available",
             planned_tasks=(
                 PlannedTaskObserverEntry(
-                    issue_file=artifact_dir / "docs/issues/045.md",
+                    issue_file=original_issue,
                     issue_title="Integrate TUI with harness runtime",
                     status="Open",
                     source_order=1,
@@ -255,6 +315,8 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     assert store.state.run_id == "run-123"
     assert len(store.state.tasks) == 1
     task = store.state.tasks[0]
+    assert task.issue_file == original_issue
+    assert set(task.issue_file_aliases) == {execution_issue, original_issue}
     assert task.status == "in_progress"
     assert task.iteration_number == 1
     assert task.issue_heading == "# Issue 45: Integrate TUI with harness runtime"
@@ -266,6 +328,126 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
         artifact_dir / "iteration-001-implement.prompt.md",
         artifact_dir / "iteration-001-implement.output",
     )
+
+
+def test_non_worktree_live_events_do_not_duplicate_planned_task() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/055.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Preserve TUI task identity",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            original_issue_file=issue_file,
+            execution_issue_file=issue_file,
+            issue_title="Preserve TUI task identity",
+            status="selected",
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.tasks[0].issue_file == issue_file
+    assert store.state.tasks[0].issue_file_aliases == (issue_file,)
+
+
+def test_planned_refresh_merges_active_worktree_task_without_dropping_live_state(
+) -> None:
+    store = TuiSessionStateStore()
+    original_issue = Path("/tmp/issues/055.md")
+    execution_issue = Path("/tmp/worktree/docs/issues/055.md")
+    artifact = Path("/tmp/issue-055.output")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=execution_issue,
+            original_issue_file=original_issue,
+            execution_issue_file=execution_issue,
+            issue_title="Preserve TUI task identity",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=execution_issue,
+            original_issue_file=original_issue,
+            execution_issue_file=execution_issue,
+            issue_title="Preserve TUI task identity",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=execution_issue,
+            original_issue_file=original_issue,
+            execution_issue_file=execution_issue,
+            issue_title="Preserve TUI task identity",
+            stage_name="implementation",
+            artifact_paths=(artifact,),
+        )
+    )
+    store.on_event(make_event("backend_thought", message="live progress"))
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=3),
+            total_usage=UsageTotals(total_tokens=3),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=original_issue,
+                    issue_title="Preserve TUI task identity",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=1,
+                    acceptance_total=2,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Merge planned card", checked=True
+                        ),
+                        AcceptanceCriterionItem(
+                            text="Keep live state", checked=False
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    task = store.state.tasks[0]
+    assert task.issue_file == original_issue
+    assert task.status == "in_progress"
+    assert task.current_stage_name == "implementation"
+    assert task.stages[0].artifact_paths == (artifact,)
+    assert task.stages[0].token_usage is not None
+    assert task.stages[0].token_usage.total_tokens == 3
+    assert [entry.message for entry in task.progress_log] == ["live progress"]
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
 
 
 def test_hydrate_from_older_manifest_without_acceptance_items_keeps_defaults() -> None:

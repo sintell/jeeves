@@ -341,6 +341,7 @@ class RunManifest:
                     if original_issue_file is None
                     else self._relative_path(original_issue_file)
                 ),
+                "execution_issue_file": self._relative_path(issue_file),
                 "selected_branch": selected_branch,
                 "selected_commit": selected_commit,
                 "issue_lock_path": (

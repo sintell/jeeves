@@ -1,0 +1,22 @@
+# Issue 55: Preserve TUI task identity across issue path aliases
+
+- **Type**: Harness TUI state
+- **Status**: Done
+- **Blocked by**: Issue 29, Issue 37, Issue 40, Issue 45, Issue 48
+- **Related issues**: Builds on isolated worktree execution from Issue 29, planned snapshots from Issue 37, TUI state from Issue 40, runtime observer wiring from Issue 45, and acceptance criteria state from Issue 48. Supports Issue 53 because refreshed planned snapshots must merge with active worktree-backed tasks instead of duplicating them.
+- **Problem**: Planned snapshots identify tasks by the configured issue file, while live run events can identify the same task by an execution issue file inside an isolated worktree. `TuiSessionStateStore` indexes tasks by a single `issue_file`, so a live `issue_selected` or stage event can create a second task for the same issue. The duplicate live task then lacks planned acceptance criteria and can show `Acceptance 0/0` while the planned card remains separate.
+- **What to build**: Teach TUI state to treat configured issue files and execution issue files as aliases for the same task, so planned, live, persisted, and refreshed task records merge into one `TuiTaskState`.
+- **Action plan**: Add original/execution issue path aliases to harness observer events, teach `TuiSessionStateStore` to index every task by all known aliases while preferring configured/original issue files when available, hydrate alias sets from manifest `issue_file`, `original_issue_file`, and `execution_issue_file`, and cover worktree merge, non-worktree duplicate prevention, and planned snapshot refresh with `poetry run pytest tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `original_issue_file` and `execution_issue_file` observer aliases for selected and stage/state events, taught `TuiSessionStateStore` to hydrate and index task alias sets and merge planned/live tasks onto configured issue paths, refreshed manifest issue selection payloads to include execution paths, and added TUI state tests for worktree alias merge, non-worktree duplicate prevention, hydrated alias indexing, and planned snapshot refresh preservation. Passed `poetry run pytest tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Running with `--worktree-dir` does not create duplicate TUI cards for the selected issue.
+  - [x] A live event whose `issue_file` is the execution/worktree path updates the existing planned card whose `issue_file` is the configured/original path.
+  - [x] The merged in-progress card keeps planned acceptance criteria items and counts.
+  - [x] Hydrated manifests index `issue_file`, `original_issue_file`, and `execution_issue_file` aliases for each selected task.
+  - [x] Planned snapshot refreshes update unstarted tasks and merge active or completed tasks without dropping their live stage, progress, report, or usage state.
+  - [x] Duplicate prevention still works when no worktree is configured.
+  - [x] Tests cover alias merge for worktree execution, normal non-worktree execution, and refreshed planned snapshots after a task has started.
+  - [x] `poetry run pytest tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change worktree creation or cleanup behavior. Do not change issue locking identity. Do not change visible `Task N` labels; that is Issue 54.

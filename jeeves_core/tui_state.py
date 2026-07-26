@@ -166,6 +166,7 @@ class TuiTaskState:
     issue_title: str
     source_order: int
     issue_heading: str | None = None
+    issue_file_aliases: tuple[Path, ...] = ()
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
     acceptance_completed: int = 0
     acceptance_total: int = 0
@@ -484,10 +485,26 @@ class TuiSessionStateStore:
             for source_order, issue_entry in enumerate(selected_issues, start=1):
                 if not isinstance(issue_entry, dict):
                     continue
+                issue_file_aliases = tuple(
+                    path
+                    for path in (
+                        _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("issue_file")
+                        ),
+                        _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("original_issue_file")
+                        ),
+                        _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("execution_issue_file")
+                        ),
+                    )
+                    if path is not None
+                )
                 issue_file = _resolve_manifest_path(
                     artifact_dir,
-                    issue_entry.get("execution_issue_file")
-                    or issue_entry.get("issue_file"),
+                    issue_entry.get("original_issue_file")
+                    or issue_entry.get("issue_file")
+                    or issue_entry.get("execution_issue_file"),
                 )
                 if issue_file is None:
                     continue
@@ -515,6 +532,7 @@ class TuiSessionStateStore:
                         else None
                     ),
                     source_order=source_order,
+                    issue_file_aliases=issue_file_aliases,
                     acceptance_criteria_items=acceptance_criteria_items,
                     acceptance_completed=acceptance_completed,
                     acceptance_total=acceptance_total,
@@ -631,18 +649,21 @@ class TuiSessionStateStore:
     def _apply_planned_tasks(
         self, planned_tasks: tuple[PlannedTaskObserverEntry, ...]
     ) -> None:
-        existing_by_file = {task.issue_file: task for task in self.state.tasks}
-        preserved_issue_files: set[Path] = set()
+        preserved_task_ids: set[int] = set()
         tasks: list[TuiTaskState] = []
         for entry in sorted(planned_tasks, key=lambda item: item.source_order):
-            task = existing_by_file.get(entry.issue_file)
+            task = self._task_for_issue_file(entry.issue_file)
             if task is None:
                 task = TuiTaskState(
                     issue_file=entry.issue_file,
                     issue_title=entry.issue_title,
                     issue_heading=entry.issue_heading,
                     source_order=entry.source_order,
+                    issue_file_aliases=(entry.issue_file,),
                 )
+            else:
+                self._set_task_issue_file(task, entry.issue_file)
+                self._register_task_aliases(task, (entry.issue_file,))
             task.issue_title = entry.issue_title
             if entry.issue_heading is not None:
                 task.issue_heading = entry.issue_heading
@@ -653,10 +674,10 @@ class TuiSessionStateStore:
             if task.machine_state is None:
                 task.status = "todo"
             tasks.append(task)
-            preserved_issue_files.add(task.issue_file)
+            preserved_task_ids.add(id(task))
 
         for task in self.state.tasks:
-            if task.issue_file in preserved_issue_files:
+            if id(task) in preserved_task_ids:
                 continue
             if task.status not in {"in_progress", "completed", "failed", "interrupted"}:
                 continue
@@ -767,13 +788,13 @@ class TuiSessionStateStore:
         return None
 
     def _task_for_stage_event(self, event: HarnessEvent) -> TuiTaskState | None:
-        if event.issue_file is not None:
+        if self._event_issue_files(event):
             return self._ensure_task(event)
         return self._current_task()
 
     def _ensure_task(self, event: HarnessEvent) -> TuiTaskState:
-        issue_file = event.issue_file
-        if issue_file is None:
+        issue_files = self._event_issue_files(event)
+        if not issue_files:
             current_task = self._current_task()
             if current_task is None:
                 raise ValueError(
@@ -781,23 +802,83 @@ class TuiSessionStateStore:
                 )
             return current_task
 
-        task_index = self._task_index_by_file.get(issue_file)
-        if task_index is not None:
-            task = self.state.tasks[task_index]
+        preferred_issue_file = self._preferred_event_issue_file(event, issue_files)
+        for issue_file in issue_files:
+            task = self._task_for_issue_file(issue_file)
+            if task is None:
+                continue
+            self._register_task_aliases(task, issue_files)
+            if preferred_issue_file is not None:
+                self._set_task_issue_file(task, preferred_issue_file)
+            if event.issue_title is not None:
+                task.issue_title = event.issue_title
             if event.issue_heading is not None:
                 task.issue_heading = event.issue_heading
+            self._reindex_tasks()
             return task
 
         source_order = len(self.state.tasks)
+        issue_file = preferred_issue_file or issue_files[0]
         task = TuiTaskState(
             issue_file=issue_file,
             issue_title=event.issue_title or issue_file.name,
             issue_heading=event.issue_heading,
             source_order=source_order,
+            issue_file_aliases=issue_files,
         )
         self.state.tasks.append(task)
         self._reindex_tasks()
         return task
+
+    def _event_issue_files(self, event: HarnessEvent) -> tuple[Path, ...]:
+        issue_files: tuple[Path, ...] = ()
+        for issue_file in (
+            event.original_issue_file,
+            event.issue_file,
+            event.execution_issue_file,
+        ):
+            if issue_file is None:
+                continue
+            issue_files = _merge_paths(issue_files, (issue_file,))
+        return issue_files
+
+    def _preferred_event_issue_file(
+        self, event: HarnessEvent, issue_files: tuple[Path, ...]
+    ) -> Path | None:
+        if event.original_issue_file is not None:
+            return event.original_issue_file
+        if event.issue_file is not None:
+            return event.issue_file
+        if event.execution_issue_file is not None:
+            return event.execution_issue_file
+        if issue_files:
+            return issue_files[0]
+        return None
+
+    def _task_for_issue_file(self, issue_file: Path) -> TuiTaskState | None:
+        task_index = self._task_index_by_file.get(issue_file)
+        if task_index is None:
+            return None
+        return self.state.tasks[task_index]
+
+    def _register_task_aliases(
+        self, task: TuiTaskState, issue_files: tuple[Path, ...]
+    ) -> None:
+        task.issue_file_aliases = _merge_paths(
+            self._task_issue_files(task), issue_files
+        )
+
+    def _set_task_issue_file(self, task: TuiTaskState, issue_file: Path) -> None:
+        if task.issue_file == issue_file:
+            self._register_task_aliases(task, (issue_file,))
+            return
+        task.issue_file_aliases = _merge_paths(
+            self._task_issue_files(task), (issue_file,)
+        )
+        task.issue_file = issue_file
+
+    def _task_issue_files(self, task: TuiTaskState) -> tuple[Path, ...]:
+        return _merge_paths((task.issue_file,), task.issue_file_aliases)
 
     def _capture_manifest_path(self, artifact_paths: tuple[Path, ...]) -> None:
         for path in artifact_paths:
@@ -917,9 +998,10 @@ class TuiSessionStateStore:
                 self.state.selected_task_index
             ].issue_file
         self.state.tasks.sort(key=lambda task: task.source_order)
-        self._task_index_by_file = {
-            task.issue_file: index for index, task in enumerate(self.state.tasks)
-        }
+        self._task_index_by_file = {}
+        for index, task in enumerate(self.state.tasks):
+            for issue_file in self._task_issue_files(task):
+                self._task_index_by_file[issue_file] = index
         if current_issue_file is not None:
             self.state.current_task_index = self._task_index_by_file[current_issue_file]
         elif not self.state.tasks:

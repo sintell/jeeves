@@ -157,6 +157,8 @@ class IterationStateMachine:
     issue_title: str
     issue_heading: str
     issue_file: Path
+    original_issue_file: Path | None
+    execution_issue_file: Path
     log: LogWriter
     manifest: RunManifest
     issue_index: int
@@ -192,6 +194,8 @@ class IterationStateMachine:
                 run_id=self.manifest.run_id,
                 iteration_number=self.iteration_number,
                 issue_file=self.issue_file,
+                original_issue_file=self.original_issue_file,
+                execution_issue_file=self.execution_issue_file,
                 issue_title=self.issue_title,
                 issue_heading=self.issue_heading,
                 stage_name=stage_name,
@@ -579,6 +583,28 @@ def resolve_issue_paths(
     if not execution.enabled:
         return issue_file, issue_file
     return execution.map_path(issue_file), issue_file.resolve()
+
+
+def recorded_manifest_path(manifest: RunManifest, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return manifest.artifact_dir / path
+
+
+def observer_issue_paths(
+    manifest: RunManifest, issue_index: int, issue_file: Path
+) -> tuple[Path | None, Path]:
+    issue_entry = manifest.selected_issues[issue_index]
+    original_issue_file = recorded_manifest_path(
+        manifest, issue_entry.get("original_issue_file")
+    )
+    execution_issue_file = recorded_manifest_path(
+        manifest, issue_entry.get("execution_issue_file")
+    )
+    return original_issue_file, execution_issue_file or issue_file
 
 
 def stage_index_by_name(stage_name: str) -> int:
@@ -1226,6 +1252,9 @@ def run_stage(
     issue_index: int,
     observer: HarnessObserver,
 ) -> None:
+    original_issue_file, execution_issue_file = observer_issue_paths(
+        manifest, issue_index, issue_file
+    )
     persisted_result = manifest.load_persisted_stage_backend_result(
         issue_index, spec.name
     )
@@ -1274,6 +1303,8 @@ def run_stage(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            original_issue_file=original_issue_file,
+            execution_issue_file=execution_issue_file,
             issue_title=issue_title,
             issue_heading=issue_heading,
             stage_name=spec.name,
@@ -1364,6 +1395,8 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    original_issue_file=original_issue_file,
+                    execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
                     stage_name=spec.name,
@@ -1412,6 +1445,8 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    original_issue_file=original_issue_file,
+                    execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
                     stage_name=spec.name,
@@ -1460,6 +1495,8 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    original_issue_file=original_issue_file,
+                    execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
                     stage_name=spec.name,
@@ -1536,6 +1573,8 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    original_issue_file=original_issue_file,
+                    execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
                     stage_name=spec.name,
@@ -1645,6 +1684,8 @@ def run_stage(
                 run_id=manifest.run_id,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                original_issue_file=original_issue_file,
+                execution_issue_file=execution_issue_file,
                 issue_title=issue_title,
                 issue_heading=issue_heading,
                 stage_name=spec.name,
@@ -1738,6 +1779,8 @@ def run_iteration(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            original_issue_file=recorded_original_issue_file,
+            execution_issue_file=issue_file,
             issue_title=selected_issue_title,
             issue_heading=issue_heading,
             status="selected",
@@ -1798,6 +1841,7 @@ def run_selected_iteration(
         selected_issue_title,
         issue_heading,
         issue_file,
+        *observer_issue_paths(manifest, issue_index, issue_file),
         log,
         manifest,
         issue_index,
