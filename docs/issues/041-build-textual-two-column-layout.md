@@ -1,23 +1,23 @@
 # Issue 41: Build Textual two-column layout
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 36, Issue 40
 - **Related issues**: Uses the Textual runtime from Issue 36 and state store from Issue 40. Provides the layout container for selectable task cards in Issue 42, live progress in Issue 43, and footer metrics in Issue 44.
 - **Problem**: The requested interface needs a stable two-column screen with a footer before interactive task selection and live updates can be layered in safely.
 - **What to build**: Create the Textual app layout with a narrow task column, wide detail/progress column, and footer region.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Expand `jeeves_core.tui` from empty shell into state-backed Textual layout with dedicated task, detail, and footer regions; render empty-task and pre-start running placeholders from `TuiSessionStateStore`; keep layout CSS isolated in module and add narrow-terminal stacked fallback with scrollable columns; cover major DOM regions and placeholder states in `tests/test_tui.py`; then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Replaced empty TUI shell with state-backed Textual layout that renders separate task, detail/progress, and footer regions, keeps task column narrower on desktop widths, switches to stacked scrollable panels on narrow terminals, and shows clear empty-task plus pre-first-task running placeholders. Added DOM-level tests for major regions, planned-task rendering, and compact fallback. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Textual app renders a left column for task cards, a right column for detail/progress content, and a footer.
-  - [ ] Left column is visibly narrower than the right column on standard desktop terminal sizes.
-  - [ ] Layout remains usable on small terminals by allowing scroll or stacked fallback rather than truncating all content.
-  - [ ] Empty state renders clearly when there are no planned tasks.
-  - [ ] Running-state placeholder renders clearly before the first task starts.
-  - [ ] Footer region exists but may show placeholder values until Issue 44.
-  - [ ] TUI styles avoid clashing with plain-mode ANSI output and are contained in the TUI module/CSS.
-  - [ ] Textual snapshot or DOM-level tests validate the major regions and empty-state rendering.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Textual app renders a left column for task cards, a right column for detail/progress content, and a footer.
+  - [x] Left column is visibly narrower than the right column on standard desktop terminal sizes.
+  - [x] Layout remains usable on small terminals by allowing scroll or stacked fallback rather than truncating all content.
+  - [x] Empty state renders clearly when there are no planned tasks.
+  - [x] Running-state placeholder renders clearly before the first task starts.
+  - [x] Footer region exists but may show placeholder values until Issue 44.
+  - [x] TUI styles avoid clashing with plain-mode ANSI output and are contained in the TUI module/CSS.
+  - [x] Textual snapshot or DOM-level tests validate the major regions and empty-state rendering.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement selectable cards, live backend updates, or harness execution in this issue.
