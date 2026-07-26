@@ -17,6 +17,7 @@ from textual.widgets import Static
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_commit_report import (
     format_commit_report,
+    load_commit_report_cache_state,
     load_commit_report_for_task,
 )
 from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
@@ -309,7 +310,8 @@ class JeevesHarnessApp(App[None]):
         self._report_return_views: dict[Path, str] = {}
         self._detail_scroll_context: tuple[Path, str] | None = None
         self._commit_report_cache: dict[
-            tuple[Path, int | None, Path | None, int | None], str
+            tuple[Path, int | None, Path | None, int | None, Path | None, str | None],
+            str,
         ] = {}
         self._footer_timer: Timer | None = None
 
@@ -821,18 +823,29 @@ class JeevesHarnessApp(App[None]):
 
     def _commit_report_cache_key(
         self, task: TuiTaskState, manifest_path: Path | None
-    ) -> tuple[Path, int | None, Path | None, int | None]:
+    ) -> tuple[Path, int | None, Path | None, int | None, Path | None, str | None]:
         manifest_mtime_ns: int | None = None
+        execution_cwd: Path | None = None
+        execution_head: str | None = None
         if manifest_path is not None:
             try:
                 manifest_mtime_ns = manifest_path.stat().st_mtime_ns
             except OSError:
                 manifest_mtime_ns = None
+            try:
+                execution_cwd, execution_head = load_commit_report_cache_state(
+                    manifest_path
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                execution_cwd = None
+                execution_head = None
         return (
             task.issue_file,
             task.iteration_number,
             manifest_path,
             manifest_mtime_ns,
+            execution_cwd,
+            execution_head,
         )
 
     def _footer_text(self) -> str:

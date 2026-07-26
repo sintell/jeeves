@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,6 +62,24 @@ def make_task(
         failure_category=failure_category,
         failure_message=failure_message,
     )
+
+
+def _git(repository_root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        check=True,
+        cwd=repository_root,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _write_commit(repository_root: Path, name: str, content: str, message: str) -> str:
+    (repository_root / name).write_text(content, encoding="utf-8")
+    _git(repository_root, "add", name)
+    _git(repository_root, "commit", "-m", message)
+    return _git(repository_root, "rev-parse", "HEAD")
 
 
 def test_tui_module_imports_cleanly() -> None:
@@ -967,6 +987,52 @@ def test_report_view_scroll_position_persists_for_long_report() -> None:
             assert app._detail_scroll_key() == (task.issue_file, "report")
 
     asyncio.run(run())
+
+
+def test_commit_report_cache_key_refreshes_when_execution_head_changes(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.com")
+
+    issue_file = repo / "docs/issues/051.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_file.write_text("# Issue 51\n", encoding="utf-8")
+    _write_commit(repo, "README.md", "base\n", "chore: base")
+
+    manifest_path = tmp_path / "run-manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "execution_cwd": str(repo),
+                "selected_issues": [
+                    {
+                        "execution_issue_file": str(issue_file),
+                        "issue_file": str(issue_file),
+                        "issue_title": "Issue 51",
+                        "iteration_number": 1,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    store = TuiSessionStateStore()
+    store.state.manifest_path = manifest_path
+    task = make_task(51, "Report task", source_order=0, iteration_number=1)
+    task.issue_file = issue_file
+    app = build_harness_app(store)
+
+    first_key = app._commit_report_cache_key(task, manifest_path)
+    _write_commit(repo, "feature.txt", "one\n", "feat: new live commit")
+    second_key = app._commit_report_cache_key(task, manifest_path)
+
+    assert first_key != second_key
+    assert first_key[:-1] == second_key[:-1]
 
 
 def test_progress_view_shows_empty_response_and_activity_placeholders() -> None:

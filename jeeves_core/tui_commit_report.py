@@ -24,6 +24,12 @@ class CommitReport:
     used_fallback: bool
 
 
+def load_commit_report_cache_state(manifest_path: Path) -> tuple[Path, str | None]:
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    execution_cwd = _execution_cwd_from_manifest(manifest_data, manifest_path.parent)
+    return execution_cwd, _git_head_commit(execution_cwd)
+
+
 def load_commit_report_for_task(
     manifest_path: Path,
     *,
@@ -186,6 +192,20 @@ def _single_commit_entry(execution_cwd: Path, commit: str) -> CommitReportEntry 
     if not entries:
         return None
     return entries[0]
+
+
+def _git_head_commit(execution_cwd: Path) -> str | None:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        check=False,
+        cwd=execution_cwd,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    head = result.stdout.strip()
+    return head or None
 
 
 def _git_log_entries(

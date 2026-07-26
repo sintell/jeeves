@@ -6,8 +6,8 @@
 - **Related issues**: Uses run manifest commit metadata from Issue 23, the integrated TUI from Issue 45, and reliable main-area scrolling from Issue 49.
 - **Problem**: After or during a run, users need a quick report of what changed without leaving the TUI or reading raw git history manually.
 - **What to build**: Add a scrollable TUI report view, opened with `r`, that summarizes recent work from git commit messages with latest commits first.
-- **Action plan**: Capture current run manifest path in TUI state, add app-level `r` toggle with return-to-previous-view behavior, generate task-scoped commit reports from execution checkout git history using manifest commit metadata with bounded fallback, render report in main scroll area, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added manifest-aware git commit report loading for TUI tasks, wired `r` to toggle a commit report view and return to prior detail/progress view, rendered task-scoped or bounded fallback commit history in the main detail area with newest-first commit blocks, and added report generation plus TUI interaction tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Refresh commit-report cache keys from execution checkout HEAD plus manifest state, verify `r`-view cache invalidation with a TUI test that adds a live commit without rewriting `run-manifest.json`, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added execution-checkout HEAD state to TUI commit-report cache keys so live `r` reports refresh when new commits land before `run-manifest.json` changes, and added a regression test that creates a second commit without rewriting the manifest and verifies the cache key changes. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Pressing `r` opens a commit-message report view in the TUI main area.
   - [x] Pressing `r` again returns to the prior detail or progress view.
@@ -21,4 +21,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Refresh commit-report cache from execution checkout state, not just manifest mtime, so pressing `r` during a live implementation picks up newly created commits before the stage rewrites `run-manifest.json`.
 - **Non-goals**: Do not call an LLM to summarize commits. Do not change how commits are created or validated.
