@@ -7,6 +7,7 @@ import pytest
 
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issues import (
+    AcceptanceCriterionItem,
     extract_issue_by_title,
     extract_next_issue,
     find_next_issue,
@@ -354,6 +355,11 @@ def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
     assert planned[0].acceptance_criteria.completed_count == 1
     assert planned[0].acceptance_criteria.open_count == 2
     assert planned[0].acceptance_criteria.open_review_note_count == 1
+    assert planned[0].acceptance_criteria.items == (
+        AcceptanceCriterionItem(text="Done task", checked=True),
+        AcceptanceCriterionItem(text="Remaining task", checked=False),
+        AcceptanceCriterionItem(text="[Review note] Follow-up note", checked=False),
+    )
 
 
 def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source(

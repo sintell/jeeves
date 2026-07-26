@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Protocol
 
+from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.reports import UsageTotals
 
 HarnessEventType = Literal[
@@ -42,6 +43,7 @@ class PlannedTaskObserverEntry:
     source_order: int
     acceptance_completed: int
     acceptance_total: int
+    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
 
 
 @dataclass(frozen=True)

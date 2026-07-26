@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockLease
+from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.redaction import Redactor, build_redactor
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.timeline import TimelineWriter
@@ -32,6 +33,12 @@ def issue_machine_status(state: str) -> str:
         "failed": "failed",
         "interrupted": "interrupted",
     }.get(state, state)
+
+
+def _serialize_acceptance_criteria_items(
+    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
+) -> list[dict[str, object]]:
+    return [asdict(item) for item in acceptance_criteria_items]
 
 
 @dataclass(frozen=True)
@@ -260,6 +267,7 @@ class RunManifest:
         issue_lock: IssueLockLease | None = None,
         worktree_branch: str | None = None,
         worktree_path: Path | None = None,
+        acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = (),
     ) -> int:
         issues = self._issues()
         issue_id = issue_identity_key(
@@ -307,6 +315,9 @@ class RunManifest:
                     if worktree_path is None
                     else self._relative_path(worktree_path)
                 ),
+                "acceptance_criteria_items": _serialize_acceptance_criteria_items(
+                    acceptance_criteria_items
+                ),
                 "implementation_branch": None,
                 "implementation_commit": None,
                 "review_commit": None,
@@ -346,6 +357,18 @@ class RunManifest:
         )
         self._write()
         return len(issues) - 1
+
+    def record_issue_acceptance_criteria(
+        self,
+        issue_index: int,
+        *,
+        acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
+            acceptance_criteria_items
+        )
+        self._write()
 
     def emit_timeline_event(
         self,

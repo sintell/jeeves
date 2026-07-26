@@ -27,7 +27,7 @@ from jeeves_core.config import (
 from jeeves_core.errors import die
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
-from jeeves_core.issues import IssueSelection
+from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
 from jeeves_core.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -2959,7 +2959,8 @@ def test_main_emits_observer_events_for_successful_iteration(
         "# Issue 38: Add harness UI observer events\n"
         "- **Status**: Open\n"
         "- **Acceptance criteria**:\n"
-        "  - [ ] Emit observer events\n",
+        "  - [ ] Implementation logs reach observer clients\n"
+        "  - [x] Review logs reach observer clients\n",
         encoding="utf-8",
     )
     observer = CollectingObserver()
@@ -3023,6 +3024,14 @@ def test_main_emits_observer_events_for_successful_iteration(
     assert (
         observer.events[1].planned_tasks[0].issue_title
         == "Add harness UI observer events"
+    )
+    assert observer.events[1].planned_tasks[0].acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Implementation logs reach observer clients", checked=False
+        ),
+        AcceptanceCriterionItem(
+            text="Review logs reach observer clients", checked=True
+        ),
     )
     assert observer.events[5].stage_name == "implementation"
     assert observer.events[12].status == "completed"

@@ -33,11 +33,18 @@ class IssueSelection:
 
 
 @dataclass(frozen=True)
+class AcceptanceCriterionItem:
+    text: str
+    checked: bool
+
+
+@dataclass(frozen=True)
 class AcceptanceCriteriaSummary:
     total_count: int
     completed_count: int
     open_count: int
     open_review_note_count: int
+    items: tuple[AcceptanceCriterionItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,7 @@ class IssueSection:
     status: str | None
     priority: str | None
     acceptance_lines: tuple[str, ...]
+    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...]
     acceptance_total_count: int
     acceptance_completed_count: int
     acceptance_open_count: int
@@ -79,6 +87,7 @@ class IssueSection:
             completed_count=self.acceptance_completed_count,
             open_count=self.acceptance_open_count,
             open_review_note_count=self.acceptance_open_review_count,
+            items=self.acceptance_criteria_items,
         )
 
 
@@ -88,6 +97,79 @@ def is_issue_heading(line: str) -> bool:
 
 def read_issue_lines(issues_file: Path) -> list[str]:
     return issues_file.read_text(encoding="utf-8").splitlines(keepends=True)
+
+
+def _acceptance_criterion_item(line: str) -> AcceptanceCriterionItem | None:
+    stripped = line.lstrip()
+    checked = False
+    if stripped.startswith("- [x]") or stripped.startswith("- [X]"):
+        checked = True
+    elif not stripped.startswith("- [ ]"):
+        return None
+    return AcceptanceCriterionItem(text=stripped[5:].strip(), checked=checked)
+
+
+def _build_issue_section(title: str, body_lines: list[str]) -> IssueSection:
+    status: str | None = None
+    priority: str | None = None
+    in_acceptance = False
+    acceptance_lines: list[str] = []
+    acceptance_criteria_items: list[AcceptanceCriterionItem] = []
+    acceptance_total_count = 0
+    acceptance_completed_count = 0
+    acceptance_open_count = 0
+    acceptance_open_review_count = 0
+    has_open_acceptance = False
+    has_open_review_acceptance = False
+
+    for line in body_lines:
+        if line.startswith("- **Status**:"):
+            status = line.split(":", 1)[1].strip()
+        if line.startswith("- **Priority**:"):
+            priority = line.split(":", 1)[1].strip()
+
+        if line.startswith("- **Acceptance criteria**:"):
+            in_acceptance = True
+            continue
+
+        if line.startswith("- **") and not line.startswith(
+            "- **Acceptance criteria**:"
+        ):
+            in_acceptance = False
+
+        if not in_acceptance:
+            continue
+
+        acceptance_lines.append(line)
+        criterion = _acceptance_criterion_item(line)
+        if criterion is None:
+            continue
+        acceptance_criteria_items.append(criterion)
+        acceptance_total_count += 1
+        if criterion.checked:
+            acceptance_completed_count += 1
+            continue
+
+        acceptance_open_count += 1
+        has_open_acceptance = True
+        if "[Review note]" in line:
+            acceptance_open_review_count += 1
+            has_open_review_acceptance = True
+
+    return IssueSection(
+        title=title,
+        body="".join(body_lines),
+        status=status,
+        priority=priority,
+        acceptance_lines=tuple(acceptance_lines),
+        acceptance_criteria_items=tuple(acceptance_criteria_items),
+        acceptance_total_count=acceptance_total_count,
+        acceptance_completed_count=acceptance_completed_count,
+        acceptance_open_count=acceptance_open_count,
+        acceptance_open_review_count=acceptance_open_review_count,
+        has_open_acceptance=has_open_acceptance,
+        has_open_review_acceptance=has_open_review_acceptance,
+    )
 
 
 def is_terminal_issue_status(status: str) -> bool:
@@ -105,70 +187,10 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
     current_title: str | None = None
     current_lines: list[str] = []
 
-    def build_section(title: str, body_lines: list[str]) -> IssueSection:
-        status: str | None = None
-        priority: str | None = None
-        in_acceptance = False
-        acceptance_lines: list[str] = []
-        acceptance_total_count = 0
-        acceptance_completed_count = 0
-        acceptance_open_count = 0
-        acceptance_open_review_count = 0
-        has_open_acceptance = False
-        has_open_review_acceptance = False
-
-        for line in body_lines:
-            if line.startswith("- **Status**:"):
-                status = line.split(":", 1)[1].strip()
-            if line.startswith("- **Priority**:"):
-                priority = line.split(":", 1)[1].strip()
-
-            if line.startswith("- **Acceptance criteria**:"):
-                in_acceptance = True
-                continue
-
-            if line.startswith("- **") and not line.startswith(
-                "- **Acceptance criteria**:"
-            ):
-                in_acceptance = False
-
-            if not in_acceptance:
-                continue
-
-            acceptance_lines.append(line)
-            stripped = line.lstrip()
-            if stripped.startswith("- [x]") or stripped.startswith("- [X]"):
-                acceptance_total_count += 1
-                acceptance_completed_count += 1
-                continue
-            if not stripped.startswith("- [ ]"):
-                continue
-
-            acceptance_total_count += 1
-            acceptance_open_count += 1
-            has_open_acceptance = True
-            if "[Review note]" in line:
-                acceptance_open_review_count += 1
-                has_open_review_acceptance = True
-
-        return IssueSection(
-            title=title,
-            body="".join(body_lines),
-            status=status,
-            priority=priority,
-            acceptance_lines=tuple(acceptance_lines),
-            acceptance_total_count=acceptance_total_count,
-            acceptance_completed_count=acceptance_completed_count,
-            acceptance_open_count=acceptance_open_count,
-            acceptance_open_review_count=acceptance_open_review_count,
-            has_open_acceptance=has_open_acceptance,
-            has_open_review_acceptance=has_open_review_acceptance,
-        )
-
     for line in lines:
         if is_issue_heading(line):
             if current_title is not None:
-                sections.append(build_section(current_title, current_lines))
+                sections.append(_build_issue_section(current_title, current_lines))
             current_title = line.rstrip("\n")
             current_lines = []
             continue
@@ -177,9 +199,17 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
             current_lines.append(line)
 
     if current_title is not None:
-        sections.append(build_section(current_title, current_lines))
+        sections.append(_build_issue_section(current_title, current_lines))
 
     return sections
+
+
+def parse_issue_text(issue_text: str) -> IssueSection:
+    lines = issue_text.splitlines(keepends=True)
+    if not lines:
+        raise ValueError("issue text must not be empty")
+    title = lines[0].rstrip("\n")
+    return _build_issue_section(title, lines[1:])
 
 
 def is_actionable_issue_section(section: IssueSection) -> bool:
@@ -208,6 +238,15 @@ def extract_issue_by_title(issues_file: Path, issue_title: str) -> str | None:
     for section in parse_issue_sections(issues_file):
         if section.title == issue_title:
             return section.text
+    return None
+
+
+def find_issue_section_by_display_title(
+    issues_file: Path, issue_title: str
+) -> IssueSection | None:
+    for section in parse_issue_sections(issues_file):
+        if section.display_title == issue_title:
+            return section
     return None
 
 

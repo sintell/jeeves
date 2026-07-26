@@ -8,6 +8,7 @@ from pathlib import Path
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Static
 
+from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.reports import UsageTotals
 from jeeves_core.terminal import LiveMessageRenderer
 from jeeves_core.tui import (
@@ -270,6 +271,47 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 "Status: running | Tasks: 1 | Total runtime: 00:00:00 | "
                 "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
+            )
+
+    asyncio.run(run())
+
+
+def test_detail_view_renders_acceptance_criteria_block() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                48,
+                "Render acceptance criteria in TUI details",
+                source_order=0,
+                status="completed",
+                acceptance_completed=1,
+                acceptance_total=2,
+            )
+        ]
+        store.state.tasks[0].acceptance_criteria_items = (
+            AcceptanceCriterionItem(
+                text="Planned task snapshots include acceptance items",
+                checked=True,
+            ),
+            AcceptanceCriterionItem(
+                text="The TUI details view renders a dedicated block",
+                checked=False,
+            ),
+        )
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            acceptance_block = app.query_one(
+                "#detail-acceptance-criteria", Static
+            )
+
+            assert render_text(acceptance_block) == (
+                "Acceptance criteria\n"
+                "[x] Planned task snapshots include acceptance items\n"
+                "[ ] The TUI details view renders a dedicated block"
             )
 
     asyncio.run(run())

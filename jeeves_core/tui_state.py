@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from jeeves_core.issues import (
+    AcceptanceCriterionItem,
+    find_issue_section_by_display_title,
+)
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
@@ -107,6 +111,29 @@ def _task_status_for_issue_state(state: str | None) -> TaskStatus | None:
     return state
 
 
+def _acceptance_items_from_mapping_list(
+    value: object,
+) -> tuple[AcceptanceCriterionItem, ...]:
+    if not isinstance(value, list):
+        return ()
+    items: list[AcceptanceCriterionItem] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text")
+        checked = item.get("checked")
+        if not isinstance(text, str) or not isinstance(checked, bool):
+            continue
+        items.append(AcceptanceCriterionItem(text=text, checked=checked))
+    return tuple(items)
+
+
+def _acceptance_counts(
+    items: tuple[AcceptanceCriterionItem, ...],
+) -> tuple[int, int]:
+    return sum(1 for item in items if item.checked), len(items)
+
+
 @dataclass
 class TuiStageState:
     stage_name: str
@@ -136,6 +163,7 @@ class TuiTaskState:
     issue_file: Path
     issue_title: str
     source_order: int
+    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
     acceptance_completed: int = 0
     acceptance_total: int = 0
     iteration_number: int | None = None
@@ -323,6 +351,11 @@ class TuiSessionStateStore:
                 finished_task.failure_category = event.failure_category
                 finished_task.failure_message = event.failure_message
                 finished_task.last_updated_at = event.timestamp
+                if (
+                    stage.status == "completed"
+                    and event.stage_name in {"implementation", "review"}
+                ):
+                    self._refresh_task_acceptance_from_issue_file(finished_task)
                 if finished_task.current_stage_name == event.stage_name:
                     finished_task.current_stage_name = None
                 if self.state.current_stage_name == event.stage_name:
@@ -451,12 +484,19 @@ class TuiSessionStateStore:
                 started_at, terminal_recorded_at = _issue_started_finished(
                     issue_entry.get("status_history")
                 )
+                acceptance_criteria_items = _acceptance_items_from_mapping_list(
+                    issue_entry.get("acceptance_criteria_items")
+                )
+                acceptance_completed, acceptance_total = _acceptance_counts(
+                    acceptance_criteria_items
+                )
                 task = TuiTaskState(
                     issue_file=issue_file,
                     issue_title=issue_title,
                     source_order=source_order,
-                    acceptance_completed=0,
-                    acceptance_total=0,
+                    acceptance_criteria_items=acceptance_criteria_items,
+                    acceptance_completed=acceptance_completed,
+                    acceptance_total=acceptance_total,
                     iteration_number=(
                         issue_entry.get("iteration_number")
                         if isinstance(issue_entry.get("iteration_number"), int)
@@ -581,6 +621,7 @@ class TuiSessionStateStore:
                 )
             task.issue_title = entry.issue_title
             task.source_order = entry.source_order
+            task.acceptance_criteria_items = entry.acceptance_criteria_items
             task.acceptance_completed = entry.acceptance_completed
             task.acceptance_total = entry.acceptance_total
             if task.machine_state is None:
@@ -726,6 +767,19 @@ class TuiSessionStateStore:
         stage = TuiStageState(stage_name=stage_name)
         task.stages.append(stage)
         return stage
+
+    def _refresh_task_acceptance_from_issue_file(self, task: TuiTaskState) -> None:
+        try:
+            section = find_issue_section_by_display_title(
+                task.issue_file, task.issue_title
+            )
+        except OSError:
+            return
+        if section is None:
+            return
+        task.acceptance_criteria_items = section.acceptance_criteria_items
+        task.acceptance_completed = section.acceptance_completed_count
+        task.acceptance_total = section.acceptance_total_count
 
     def _refresh_usage_totals(self) -> None:
         for task in self.state.tasks:

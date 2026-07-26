@@ -30,6 +30,7 @@ from jeeves_core.issues import (
     find_next_issue_with_lock,
     issue_source_description,
     parse_issue_sections,
+    parse_issue_text,
     planned_issue_snapshot,
 )
 from jeeves_core.observer import (
@@ -457,6 +458,7 @@ def emit_planned_snapshot_event(
                 source_order=entry.source_order,
                 acceptance_completed=entry.acceptance_criteria.completed_count,
                 acceptance_total=entry.acceptance_criteria.total_count,
+                acceptance_criteria_items=entry.acceptance_criteria.items,
             )
         )
     emit_observer_event(
@@ -812,6 +814,18 @@ def issue_heading_title(issue_text: str) -> tuple[str, str]:
     if ": " not in issue_heading:
         return issue_heading, issue_heading
     return issue_heading, issue_heading.split(": ", 1)[1]
+
+
+def refresh_manifest_issue_acceptance_criteria(
+    manifest: RunManifest,
+    *,
+    issue_index: int,
+    issue_text: str,
+) -> None:
+    acceptance_items = parse_issue_text(issue_text).acceptance_criteria_items
+    manifest.record_issue_acceptance_criteria(
+        issue_index, acceptance_criteria_items=acceptance_items
+    )
 
 
 def sync_execution_issue_file(
@@ -1696,6 +1710,7 @@ def run_iteration(
         issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
+        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
     )
     emit_observer_event(
         observer,
@@ -1845,6 +1860,13 @@ def run_selected_iteration(
                 issue_index=issue_index,
                 observer=observer,
             )
+            updated_issue_text = extract_issue_by_title(issue_file, issue_heading)
+            if updated_issue_text is not None:
+                refresh_manifest_issue_acceptance_criteria(
+                    manifest,
+                    issue_index=issue_index,
+                    issue_text=updated_issue_text,
+                )
             if spec.name == "implementation":
                 run_quality_gates(
                     config=config,

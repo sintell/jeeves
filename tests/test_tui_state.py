@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_state import TuiSessionStateStore
@@ -32,6 +33,13 @@ def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
                     source_order=2,
                     acceptance_completed=1,
                     acceptance_total=3,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(text="Done task", checked=True),
+                        AcceptanceCriterionItem(text="Remaining task", checked=False),
+                        AcceptanceCriterionItem(
+                            text="[Review note] Follow-up note", checked=False
+                        ),
+                    ),
                 ),
                 PlannedTaskObserverEntry(
                     issue_file=Path("/tmp/issues/039.md"),
@@ -53,6 +61,11 @@ def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
     assert [task.source_order for task in store.state.tasks] == [1, 2]
     assert store.state.tasks[0].acceptance_total == 2
     assert store.state.tasks[1].acceptance_completed == 1
+    assert store.state.tasks[1].acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Done task", checked=True),
+        AcceptanceCriterionItem(text="Remaining task", checked=False),
+        AcceptanceCriterionItem(text="[Review note] Follow-up note", checked=False),
+    )
 
 
 def test_selection_auto_follows_current_until_user_selects_another_task() -> None:
@@ -250,6 +263,108 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     assert task.stages[0].artifact_paths == (
         artifact_dir / "iteration-001-implement.prompt.md",
         artifact_dir / "iteration-001-implement.output",
+    )
+
+
+def test_hydrate_from_older_manifest_without_acceptance_items_keeps_defaults() -> None:
+    store = TuiSessionStateStore()
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": "/tmp/issues/045.md",
+                    "issue_title": "Integrate TUI with harness runtime",
+                    "iteration_number": 1,
+                    "current_state": "selected",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=Path("/tmp/artifacts"),
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == ()
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 0
+
+
+def test_completed_stage_refreshes_acceptance_items_from_issue_file(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "048-issue.md"
+    issue_file.write_text(
+        "# Issue 48: Render acceptance criteria in TUI details\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Planned snapshot includes acceptance items\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Render acceptance criteria in TUI details",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Planned snapshot includes acceptance items",
+                            checked=False,
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Render acceptance criteria in TUI details",
+            status="selected",
+        )
+    )
+
+    issue_file.write_text(
+        "# Issue 48: Render acceptance criteria in TUI details\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Planned snapshot includes acceptance items\n"
+        "  - [ ] Detail view renders acceptance items\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Render acceptance criteria in TUI details",
+            stage_name="implementation",
+            status="completed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Planned snapshot includes acceptance items", checked=True
+        ),
+        AcceptanceCriterionItem(
+            text="Detail view renders acceptance items", checked=False
+        ),
     )
 
 

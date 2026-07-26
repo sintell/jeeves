@@ -56,6 +56,17 @@ def _format_stage_summary(task: TuiTaskState) -> str:
     return "\n".join(lines)
 
 
+def _format_acceptance_criteria(task: TuiTaskState) -> str:
+    lines = ["Acceptance criteria"]
+    if not task.acceptance_criteria_items:
+        lines.append("No acceptance criteria loaded.")
+        return "\n".join(lines)
+    for item in task.acceptance_criteria_items:
+        marker = "[x]" if item.checked else "[ ]"
+        lines.append(f"{marker} {item.text}")
+    return "\n".join(lines)
+
+
 def _format_failure_summary(
     task: TuiTaskState, artifact_paths: tuple[Path, ...]
 ) -> str:
@@ -498,6 +509,12 @@ class JeevesHarnessApp(App[None]):
                 id="detail-stages",
                 classes="detail-block",
             ),
+            Static(
+                _format_acceptance_criteria(task),
+                id="detail-acceptance-criteria",
+                classes="detail-block",
+                markup=False,
+            ),
         ]
 
         if task.status in {"failed", "interrupted"}:
@@ -597,6 +614,9 @@ class JeevesHarnessApp(App[None]):
             task.acceptance_total,
             task.current_stage_name,
             task.current_llm_response_text,
+            tuple(
+                (item.text, item.checked) for item in task.acceptance_criteria_items
+            ),
             log_signature,
             task.implementation_report_text,
             task.review_report_text,
