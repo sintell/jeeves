@@ -265,7 +265,7 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 "Status: IN PROGRESS\n"
                 "Acceptance: 3/5\n"
                 "Current stage: building\n"
-                "View: live progress (press Tab for details)"
+                "View: live progress (press Tab for details, r for commit report)"
             )
             assert render_text(footer) == (
                 "Status: running | Tasks: 1 | Total runtime: 00:00:00 | "
@@ -874,6 +874,97 @@ def test_tab_key_toggles_detail_view_in_live_session() -> None:
             )
             assert "View: details" in render_text(detail_summary)
             assert "Implemented issue: Example" in render_text(implementation_report)
+
+    asyncio.run(run())
+
+
+def test_r_key_toggles_commit_report_and_returns_to_prior_view() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.manifest_path = Path("/tmp/run-manifest.json")
+        task = make_task(
+            51,
+            "Add TUI commit message report view",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            current_llm_response_text="Current response",
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(80, 12)) as pilot:
+            app._commit_report_cache = {
+                app._commit_report_cache_key(task, store.state.manifest_path): (
+                    "Commit report\n"
+                    "Scope: task commit history\n\n"
+                    "abc1234 feat: add report view\n"
+                    "Body line"
+                )
+            }
+
+            await pilot.press("r")
+            await pilot.pause()
+
+            detail_summary = app.query_one("#detail-summary", Static)
+            commit_report = app.query_one("#detail-commit-report", Static)
+            commit_entry = app.query_one("#detail-commit-entry-1", Static)
+            assert "View: commit report" in render_text(detail_summary)
+            assert "Scope: task commit history" in render_text(commit_report)
+            assert "feat: add report view" in render_text(commit_entry)
+
+            await pilot.press("r")
+            await pilot.pause()
+
+            detail_summary = app.query_one("#detail-summary", Static)
+            current_response = app.query_one("#detail-current-response", Static)
+            assert "View: live progress" in render_text(detail_summary)
+            assert "Current response" in render_text(current_response)
+
+    asyncio.run(run())
+
+
+def test_report_view_scroll_position_persists_for_long_report() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.manifest_path = Path("/tmp/run-manifest.json")
+        task = make_task(51, "Report task", source_order=0, status="completed")
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 10)) as pilot:
+            app._commit_report_cache = {
+                app._commit_report_cache_key(task, store.state.manifest_path): (
+                    "Commit report\nScope: task commit history\n\n"
+                    + "\n\n".join(
+                        f"abc12{index} Subject {index}\nbody line {index}"
+                        for index in range(20)
+                    )
+                )
+            }
+
+            await pilot.press("r")
+            await pilot.pause()
+            await pilot.pause()
+
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            commit_entry = app.query_one("#detail-commit-entry-20", Static)
+            commit_entries = [
+                widget
+                for widget in app.query(Static)
+                if widget.id is not None
+                and widget.id.startswith("detail-commit-entry-")
+            ]
+
+            assert isinstance(detail_column, VerticalScroll)
+            assert "Subject 19" in render_text(commit_entry)
+            assert len(commit_entries) == 20
+            assert app._detail_scroll_key() == (task.issue_file, "report")
 
     asyncio.run(run())
 

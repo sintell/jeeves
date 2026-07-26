@@ -1,0 +1,24 @@
+# Issue 51: Add TUI commit message report view
+
+- **Type**: Harness TUI rendering
+- **Status**: Done
+- **Blocked by**: Issue 23, Issue 45, Issue 49
+- **Related issues**: Uses run manifest commit metadata from Issue 23, the integrated TUI from Issue 45, and reliable main-area scrolling from Issue 49.
+- **Problem**: After or during a run, users need a quick report of what changed without leaving the TUI or reading raw git history manually.
+- **What to build**: Add a scrollable TUI report view, opened with `r`, that summarizes recent work from git commit messages with latest commits first.
+- **Action plan**: Capture current run manifest path in TUI state, add app-level `r` toggle with return-to-previous-view behavior, generate task-scoped commit reports from execution checkout git history using manifest commit metadata with bounded fallback, render report in main scroll area, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added manifest-aware git commit report loading for TUI tasks, wired `r` to toggle a commit report view and return to prior detail/progress view, rendered task-scoped or bounded fallback commit history in the main detail area with newest-first commit blocks, and added report generation plus TUI interaction tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Pressing `r` opens a commit-message report view in the TUI main area.
+  - [x] Pressing `r` again returns to the prior detail or progress view.
+  - [x] The report is generated from git commit messages without invoking the LLM backend.
+  - [x] Commits render newest first.
+  - [x] The report includes commit hash, subject, and body when present.
+  - [x] The selected task report is scoped to commits made for that task when manifest metadata provides a baseline or recorded implementation/review commits.
+  - [x] The report falls back to a bounded recent commit list when task-specific commit metadata is unavailable.
+  - [x] Long reports support the same main-area scroll controls as other detail views.
+  - [x] Tests cover report generation, `r` toggling, newest-first ordering, fallback behavior, and scrolling long reports.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not call an LLM to summarize commits. Do not change how commits are created or validated.

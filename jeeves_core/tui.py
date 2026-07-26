@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -14,6 +15,10 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from jeeves_core.reports import UsageTotals
+from jeeves_core.tui_commit_report import (
+    format_commit_report,
+    load_commit_report_for_task,
+)
 from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
 
 STATUS_LABELS = {
@@ -26,6 +31,7 @@ STATUS_LABELS = {
 
 DETAIL_VIEW = "detail"
 PROGRESS_VIEW = "progress"
+REPORT_VIEW = "report"
 
 
 def _status_label(status: str) -> str:
@@ -179,6 +185,7 @@ class JeevesHarnessApp(App[None]):
             "Toggle progress/detail",
             priority=True,
         ),
+        Binding("r", "toggle_report_view", "Toggle commit report", priority=True),
     ]
 
     CSS = """
@@ -299,7 +306,11 @@ class JeevesHarnessApp(App[None]):
         self._detail_region_signature: tuple[object, ...] | None = None
         self._footer_region_signature: str | None = None
         self._detail_view_overrides: dict[Path, str] = {}
+        self._report_return_views: dict[Path, str] = {}
         self._detail_scroll_context: tuple[Path, str] | None = None
+        self._commit_report_cache: dict[
+            tuple[Path, int | None, Path | None, int | None], str
+        ] = {}
         self._footer_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
@@ -346,11 +357,36 @@ class JeevesHarnessApp(App[None]):
         if task is None:
             return
         current_view = self._effective_detail_view(task)
+        if current_view == REPORT_VIEW:
+            current_view = self._report_return_views.get(
+                task.issue_file, self._default_detail_view(task)
+            )
         next_view = DETAIL_VIEW if current_view == PROGRESS_VIEW else PROGRESS_VIEW
+        self._report_return_views.pop(task.issue_file, None)
         if next_view == self._default_detail_view(task):
             self._detail_view_overrides.pop(task.issue_file, None)
         else:
             self._detail_view_overrides[task.issue_file] = next_view
+        self._queue_state_refresh()
+
+    def action_toggle_report_view(self) -> None:
+        task = self._selected_task()
+        if task is None:
+            return
+        current_view = self._effective_detail_view(task)
+        if current_view == REPORT_VIEW:
+            return_view = self._report_return_views.pop(
+                task.issue_file, self._default_detail_view(task)
+            )
+            if return_view == self._default_detail_view(task):
+                self._detail_view_overrides.pop(task.issue_file, None)
+            else:
+                self._detail_view_overrides[task.issue_file] = return_view
+            self._queue_state_refresh()
+            return
+
+        self._report_return_views[task.issue_file] = current_view
+        self._detail_view_overrides[task.issue_file] = REPORT_VIEW
         self._queue_state_refresh()
 
     def action_request_quit(self) -> None:
@@ -477,8 +513,11 @@ class JeevesHarnessApp(App[None]):
                     classes="placeholder",
                 )
             ]
-        if self._effective_detail_view(task) == PROGRESS_VIEW:
+        effective_view = self._effective_detail_view(task)
+        if effective_view == PROGRESS_VIEW:
             return self._progress_widgets(task)
+        if effective_view == REPORT_VIEW:
+            return self._report_widgets(task)
 
         return self._detail_view_widgets(task)
 
@@ -489,7 +528,7 @@ class JeevesHarnessApp(App[None]):
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
             f"Current stage: {task.current_stage_name or 'none'}",
-            "View: details (press Tab for progress)",
+            "View: details (press Tab for progress, r for commit report)",
         ]
         artifact_paths = self._artifact_paths_for_task(task)
 
@@ -549,7 +588,7 @@ class JeevesHarnessApp(App[None]):
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
             f"Current stage: {task.current_stage_name or 'none'}",
-            "View: live progress (press Tab for details)",
+            "View: live progress (press Tab for details, r for commit report)",
         ]
         current_response_text = (
             task.current_llm_response_text or "No assistant response yet."
@@ -587,13 +626,53 @@ class JeevesHarnessApp(App[None]):
             ),
         ]
 
+    def _report_widgets(self, task: TuiTaskState) -> list[Widget]:
+        summary_lines = [
+            f"File: {task.issue_file}",
+            f"Status: {_status_label(task.status)}",
+            f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
+            f"Current stage: {task.current_stage_name or 'none'}",
+            "View: commit report (press r to return)",
+        ]
+        report_sections = self._commit_report_text(task).split("\n\n")
+        widgets: list[Widget] = [
+            Static(
+                task.issue_title,
+                id="detail-task-title",
+                classes="detail-heading",
+            ),
+            Static(
+                "\n".join(summary_lines),
+                id="detail-summary",
+                classes="detail-block",
+            ),
+            Static(
+                report_sections[0],
+                id="detail-commit-report",
+                classes="detail-block",
+                markup=False,
+            ),
+        ]
+        for index, section in enumerate(report_sections[1:], start=1):
+            widgets.append(
+                Static(
+                    section,
+                    id=f"detail-commit-entry-{index}",
+                    classes="detail-block",
+                    markup=False,
+                )
+            )
+        return widgets
+
     def _build_detail_region_signature(self) -> tuple[object, ...]:
         task = self._selected_task()
         if task is None:
             return ("placeholder", self._detail_placeholder_text())
 
         log_signature: tuple[object, ...] = ()
-        if self._effective_detail_view(task) == PROGRESS_VIEW:
+        effective_view = self._effective_detail_view(task)
+        commit_report_text: str | None = None
+        if effective_view == PROGRESS_VIEW:
             log_signature = tuple(
                 (
                     entry.timestamp,
@@ -603,11 +682,13 @@ class JeevesHarnessApp(App[None]):
                 )
                 for entry in task.progress_log
             )
+        elif effective_view == REPORT_VIEW:
+            commit_report_text = self._commit_report_text(task)
 
         return (
             "task",
             task.issue_file,
-            self._effective_detail_view(task),
+            effective_view,
             task.issue_title,
             task.status,
             task.acceptance_completed,
@@ -618,6 +699,7 @@ class JeevesHarnessApp(App[None]):
                 (item.text, item.checked) for item in task.acceptance_criteria_items
             ),
             log_signature,
+            commit_report_text,
             task.implementation_report_text,
             task.review_report_text,
             task.failure_category,
@@ -712,6 +794,46 @@ class JeevesHarnessApp(App[None]):
 
     def _should_auto_follow_progress(self, detail_column: VerticalScroll) -> bool:
         return detail_column.max_scroll_y - detail_column.scroll_y <= 1
+
+    def _commit_report_text(self, task: TuiTaskState) -> str:
+        manifest_path = self.state_store.state.manifest_path
+        cache_key = self._commit_report_cache_key(task, manifest_path)
+        cached = self._commit_report_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        if manifest_path is None:
+            text = "Commit report\nRun manifest path unavailable."
+        else:
+            try:
+                report = load_commit_report_for_task(
+                    manifest_path,
+                    issue_file=task.issue_file,
+                    iteration_number=task.iteration_number,
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                text = "Commit report\nUnable to load commit history."
+            else:
+                text = format_commit_report(report)
+
+        self._commit_report_cache = {cache_key: text}
+        return text
+
+    def _commit_report_cache_key(
+        self, task: TuiTaskState, manifest_path: Path | None
+    ) -> tuple[Path, int | None, Path | None, int | None]:
+        manifest_mtime_ns: int | None = None
+        if manifest_path is not None:
+            try:
+                manifest_mtime_ns = manifest_path.stat().st_mtime_ns
+            except OSError:
+                manifest_mtime_ns = None
+        return (
+            task.issue_file,
+            task.iteration_number,
+            manifest_path,
+            manifest_mtime_ns,
+        )
 
     def _footer_text(self) -> str:
         state = self.state_store.state

@@ -188,6 +188,7 @@ class TuiTaskState:
 @dataclass
 class TuiSessionState:
     run_id: str | None = None
+    manifest_path: Path | None = None
     status: str = "idle"
     started_at: str | None = None
     finished_at: str | None = None
@@ -251,6 +252,7 @@ class TuiSessionStateStore:
         state_changed = False
 
         try:
+            self._capture_manifest_path(event.artifact_paths)
             if event.run_id is not None:
                 self.state.run_id = event.run_id
                 state_changed = True
@@ -452,6 +454,7 @@ class TuiSessionStateStore:
             if isinstance(manifest_data.get("run_id"), str)
             else None
         )
+        self.state.manifest_path = (artifact_dir / "run-manifest.json").resolve()
         self.state.status = run_status if isinstance(run_status, str) else "idle"
         self.state.started_at = (
             manifest_data.get("started_at")
@@ -773,6 +776,13 @@ class TuiSessionStateStore:
         self.state.tasks.append(task)
         self._reindex_tasks()
         return task
+
+    def _capture_manifest_path(self, artifact_paths: tuple[Path, ...]) -> None:
+        for path in artifact_paths:
+            if path.name != "run-manifest.json":
+                continue
+            self.state.manifest_path = path.resolve()
+            return
 
     def _ensure_stage(self, task: TuiTaskState, stage_name: str) -> TuiStageState:
         for stage in task.stages:
