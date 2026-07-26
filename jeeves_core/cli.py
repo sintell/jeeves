@@ -478,6 +478,20 @@ def auto_resume_startup_issue_locks(
         )
 
 
+def _run_plain_startup_recovery_if_needed(
+    config: Config,
+    *,
+    repository_root: Path,
+    observer: HarnessObserver,
+) -> None:
+    if config.runtime.resume_manifest is not None:
+        return
+    if config.runtime.dry_run:
+        audit_startup_issue_locks(repository_root, observer=observer)
+        return
+    auto_resume_startup_issue_locks(repository_root, observer=observer)
+
+
 def audit_startup_issue_locks(
     repository_root: Path,
     *,
@@ -1688,11 +1702,12 @@ def main(
         display_mode = config.runtime.resolved_display_mode(
             stdout_isatty=sys.stdout.isatty()
         )
-        if config.runtime.resume_manifest is None:
-            if config.runtime.dry_run:
-                audit_startup_issue_locks(repository_root, observer=observer)
-            elif display_mode != "tui":
-                auto_resume_startup_issue_locks(repository_root, observer=observer)
+        if display_mode != "tui":
+            _run_plain_startup_recovery_if_needed(
+                config,
+                repository_root=repository_root,
+                observer=observer,
+            )
         if config.runtime.dry_run:
             print_dry_run_plan(config)
             return 0
@@ -1716,6 +1731,11 @@ def main(
                 print(
                     "jeeves: Textual is not installed; falling back to plain output",
                     file=sys.stderr,
+                )
+                _run_plain_startup_recovery_if_needed(
+                    config,
+                    repository_root=repository_root,
+                    observer=observer,
                 )
         return _run_configured_main(
             config,

@@ -2516,7 +2516,7 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
 
             assert detail_column.scroll_y == 0
 
-            detail_column.scroll_end(animate=False)
+            detail_column.scroll_end(animate=False, immediate=True, y_axis=True)
             await pilot.pause()
 
             task.progress_log.append(

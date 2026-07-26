@@ -546,6 +546,7 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     def fake_tui(_config: Config, **_kwargs: object) -> int:
@@ -558,9 +559,13 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
 
     monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
     monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
+    monkeypatch.setattr(
+        "jeeves_core.cli.auto_resume_startup_issue_locks",
+        lambda *_args, **_kwargs: routes.append("recover"),
+    )
 
     assert main(["ignored"]) == 0
-    assert routes == ["tui", "plain"]
+    assert routes == ["tui", "recover", "plain"]
     assert (
         "jeeves: Textual is not installed; falling back to plain output"
         in capsys.readouterr().err
