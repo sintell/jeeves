@@ -738,29 +738,46 @@ class BackendCancellationHandle:
         self._backend: OpenCodeBackend | None = None
         self._requested = False
 
+    def _claim_backend_for_cancel(self) -> OpenCodeBackend | None:
+        backend = self._backend
+        if backend is None:
+            return None
+        self._backend = None
+        return backend
+
     @property
     def requested(self) -> bool:
         with self._lock:
             return self._requested
 
     def bind(self, backend: OpenCodeBackend) -> None:
+        backend_to_cancel: OpenCodeBackend | None = None
         with self._lock:
             self._backend = backend
-            requested = self._requested
-        if requested:
-            self.cancel()
+            if self._requested:
+                backend_to_cancel = self._claim_backend_for_cancel()
+        if backend_to_cancel is not None:
+            self._cancel_backend(backend_to_cancel)
 
     def unbind(self, backend: OpenCodeBackend) -> None:
         with self._lock:
             if self._backend is backend:
                 self._backend = None
 
-    def cancel(self) -> None:
+    def request(self) -> None:
         with self._lock:
             self._requested = True
-            backend = self._backend
+
+    def cancel(self) -> None:
+        backend: OpenCodeBackend | None = None
+        with self._lock:
+            self._requested = True
+            backend = self._claim_backend_for_cancel()
         if backend is None:
             return
+        self._cancel_backend(backend)
+
+    def _cancel_backend(self, backend: OpenCodeBackend) -> None:
         cancel = getattr(backend, "cancel", None)
         if callable(cancel):
             cancel()
@@ -1048,6 +1065,7 @@ def run_with_tui(
                 and not cancellation_requested
             ):
                 cancellation_requested = True
+                cancellation_handle.request()
 
                 def cancel_backend() -> None:
                     nonlocal cancellation_error

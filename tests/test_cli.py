@@ -19,6 +19,7 @@ import jeeves_core.loop as loop_module
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import (
+    BackendCancellationHandle,
     MissingTuiDependencyError,
     TuiPlannedTaskRefresher,
     main,
@@ -5541,6 +5542,26 @@ def test_run_with_tui_cleanup_after_quit_request_requests_cancel_once(
     assert cancel_calls == 1
 
 
+def test_backend_cancellation_handle_cancels_late_bound_backend_once() -> None:
+    handle = BackendCancellationHandle()
+    cancel_calls = 0
+
+    class FakeBackend:
+        def cancel(self) -> None:
+            nonlocal cancel_calls
+            cancel_calls += 1
+
+    backend = FakeBackend()
+
+    handle.request()
+    handle.cancel()
+    handle.bind(cast(Any, backend))
+    handle.cancel()
+
+    assert handle.requested is True
+    assert cancel_calls == 1
+
+
 def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -5555,6 +5576,7 @@ def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
     )
     worker_started = threading.Event()
     cancel_started = threading.Event()
+    cancellation_observed = threading.Event()
     allow_cancel_return = threading.Event()
     quit_returned = threading.Event()
     app_exited = threading.Event()
@@ -5596,6 +5618,7 @@ def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
         worker_started.set()
         while not cancellation_handle.requested:
             threading.Event().wait(0.001)
+        cancellation_observed.set()
         raise InterruptedRunError()
 
     def blocking_cancel(self: Any) -> None:
@@ -5626,6 +5649,7 @@ def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
     runner.start()
 
     assert cancel_started.wait(timeout=5)
+    assert cancellation_observed.wait(timeout=5)
     assert quit_returned.wait(timeout=5)
     assert app_exited.wait(timeout=5)
     assert runner.is_alive()
