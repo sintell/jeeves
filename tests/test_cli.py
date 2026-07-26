@@ -1304,6 +1304,66 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
     assert "Stages: review" in output
 
 
+def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
+    issue_file.parent.mkdir(parents=True)
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    worktree_dir = tmp_path / "worktrees" / "issue-24"
+    worktree_dir.mkdir(parents=True)
+    worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=worktree_dir,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=worktree_issue_file,
+        original_issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
+
+    result = main(["--resume", str(manifest.path), "--dry-run"])
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert f"Issue file: {worktree_issue_file}" in output
+    assert "Resume stage: implementation" in output
+    assert "Stages: implementation, review" in output
+    assert not worktree_issue_file.exists()
+
+
 class FakeBackend:
     def __init__(
         self,

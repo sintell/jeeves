@@ -625,7 +625,12 @@ def infer_resume_target(
     )
 
 
-def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
+def validate_resume_plan(
+    config: Config,
+    manifest: RunManifest,
+    *,
+    sync_issue_file: bool = True,
+) -> ResumePlan:
     if not manifest.selected_issues:
         raise ResumeValidationError(
             "resume_no_selected_issue",
@@ -778,7 +783,8 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
             )
 
     if (
-        resume_state == "selected"
+        sync_issue_file
+        and resume_state == "selected"
         and not stages
         and issue_file != validation_issue_file
     ):

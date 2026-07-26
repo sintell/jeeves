@@ -487,7 +487,11 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
     if config.runtime.resume_manifest is not None:
         manifest = load_resume_manifest(config.runtime.resume_manifest)
         try:
-            resume_plan = validate_resume_plan(config, manifest)
+            resume_plan = validate_resume_plan(
+                config,
+                manifest,
+                sync_issue_file=False,
+            )
         except ResumeValidationError as error:
             die(error.detail, classification=error.classification)
         issue_file = resume_plan.issue_file
