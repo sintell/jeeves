@@ -250,6 +250,19 @@ def find_issue_section_by_display_title(
     return None
 
 
+def find_unique_issue_section_by_display_title(
+    issues_file: Path, issue_title: str
+) -> IssueSection | None:
+    matched_section: IssueSection | None = None
+    for section in parse_issue_sections(issues_file):
+        if section.display_title != issue_title:
+            continue
+        if matched_section is not None:
+            return None
+        matched_section = section
+    return matched_section
+
+
 def find_issue_section_by_heading(
     issues_file: Path, issue_heading: str
 ) -> IssueSection | None:

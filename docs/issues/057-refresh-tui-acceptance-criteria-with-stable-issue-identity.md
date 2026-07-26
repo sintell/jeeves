@@ -1,0 +1,23 @@
+# Issue 57: Refresh TUI acceptance criteria with stable issue identity
+
+- **Type**: Harness TUI state
+- **Status**: Done
+- **Blocked by**: Issue 17, Issue 40, Issue 45, Issue 48
+- **Related issues**: Directly addresses the open review note in Issue 48. Builds on issue parsing from Issue 17, TUI state from Issue 40, and runtime observer events from Issue 45. Works with Issue 56, which covers hydration-time recovery, while this issue covers live refresh during a run.
+- **Problem**: Live acceptance refresh after implementation or review completion currently finds the issue section by display title. Duplicate titles in the same issue file can refresh the wrong section, and some terminal transitions can finish without a final acceptance refresh in TUI state. Completed or in-progress cards can therefore display stale or missing acceptance counts.
+- **What to build**: Refresh live TUI acceptance criteria using stable issue section identity and run the refresh when a task reaches completed, failed, interrupted, or stage-completed states that may have changed the issue file.
+- **Action plan**: Keep exact issue heading on planned, hydrated, and live `TuiTaskState` entries, make display-title fallback refresh only when it resolves one section safely, refresh acceptance state after completed implementation/review stages and after `issue_state_changed` transitions to implementation-done, review-done, failed, or interrupted, preserve existing criteria when refresh cannot resolve cleanly, and run `poetry run pytest tests/test_tui.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Acceptance refresh now uses exact heading first and only falls back to display title when one section matches safely, `issue_state_changed` now performs a final refresh for implementation-done/review-done/failed/interrupted transitions, and tests now cover duplicate titles, implementation and review completion refreshes, terminal refresh, failed-refresh preservation, and synchronized task-card/detail rendering. Passed `poetry run pytest tests/test_tui.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Acceptance refresh uses exact issue heading or stored issue identity before falling back to display title.
+  - [x] Duplicate issue display titles in one issue file do not cause acceptance criteria from another section to load.
+  - [x] Successful implementation stage completion refreshes checked and unchecked criteria in TUI state.
+  - [x] Successful review stage completion refreshes checked and unchecked criteria in TUI state.
+  - [x] Terminal task state changes perform one final safe acceptance refresh.
+  - [x] Failed or interrupted refresh attempts do not clear existing non-empty criteria to `0/0`.
+  - [x] Detail-view criteria and task-card acceptance counts update together.
+  - [x] Tests cover duplicate titles, implementation completion, review completion, terminal transition refresh, and failed-refresh preservation.
+  - [x] `poetry run pytest tests/test_tui.py tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change issue parser syntax. Do not edit issue files from the TUI. Do not change manifest hydration fallback behavior; that is Issue 56.

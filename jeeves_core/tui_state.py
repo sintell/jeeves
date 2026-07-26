@@ -8,8 +8,8 @@ from typing import Any
 
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
-    find_issue_section_by_display_title,
     find_issue_section_by_heading,
+    find_unique_issue_section_by_display_title,
 )
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
@@ -150,6 +150,10 @@ def _acceptance_counts(
     items: tuple[AcceptanceCriterionItem, ...],
 ) -> tuple[int, int]:
     return sum(1 for item in items if item.checked), len(items)
+
+
+def _should_refresh_acceptance_for_issue_state(state: str | None) -> bool:
+    return state in {"implementation_done", "review_done", "failed", "interrupted"}
 
 
 @dataclass
@@ -338,6 +342,11 @@ class TuiSessionStateStore:
                         stage.finished_at = event.timestamp
                 if task.status in {"completed", "failed", "interrupted"}:
                     self.state.current_stage_name = None
+                if _should_refresh_acceptance_for_issue_state(event.status):
+                    self._refresh_task_acceptance_from_issue_file(
+                        task,
+                        issue_files=self._refresh_issue_files_for_event(event, task),
+                    )
                 self._refresh_usage_totals()
                 self._refresh_consumed_iterations()
                 state_changed = True
@@ -960,7 +969,7 @@ class TuiSessionStateStore:
                         issue_file, task.issue_heading
                     )
                 if section is None:
-                    section = find_issue_section_by_display_title(
+                    section = find_unique_issue_section_by_display_title(
                         issue_file, task.issue_title
                     )
             except OSError:

@@ -395,6 +395,52 @@ def test_detail_view_renders_hydrated_acceptance_criteria_from_issue_file(
     asyncio.run(run())
 
 
+def test_acceptance_refresh_updates_task_card_and_detail_view_together() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "running"
+        task = make_task(
+            57,
+            "Refresh TUI acceptance criteria with stable issue identity",
+            source_order=0,
+            status="completed",
+            acceptance_completed=0,
+            acceptance_total=1,
+        )
+        task.acceptance_criteria_items = (
+            AcceptanceCriterionItem(text="Old acceptance item", checked=False),
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            task.acceptance_completed = 1
+            task.acceptance_total = 2
+            task.acceptance_criteria_items = (
+                AcceptanceCriterionItem(text="Fresh acceptance item", checked=True),
+                AcceptanceCriterionItem(text="Pending acceptance item", checked=False),
+            )
+            store.notify_changed()
+            await pilot.pause()
+
+            task_card = app.query_one("#task-card-0", Static)
+            detail_summary = app.query_one("#detail-summary", Static)
+            acceptance_block = app.query_one("#detail-acceptance-criteria", Static)
+
+            assert "Acceptance 1/2" in render_text(task_card)
+            assert "Acceptance: 1/2" in render_text(detail_summary)
+            assert render_text(acceptance_block) == (
+                "Acceptance criteria\n"
+                "[x] Fresh acceptance item\n"
+                "[ ] Pending acceptance item"
+            )
+
+    asyncio.run(run())
+
+
 def test_footer_shows_runtime_and_token_totals_for_current_task(
     monkeypatch,
 ) -> None:

@@ -12,6 +12,10 @@ HYDRATE_ISSUE_TITLE = "Hydrate missing TUI acceptance criteria from issue files"
 HYDRATE_ISSUE_HEADING = (
     "# Issue 56: Hydrate missing TUI acceptance criteria from issue files"
 )
+REFRESH_ISSUE_TITLE = "Refresh TUI acceptance criteria with stable issue identity"
+REFRESH_ISSUE_HEADING = (
+    "# Issue 57: Refresh TUI acceptance criteria with stable issue identity"
+)
 
 
 def make_event(event_type: str, **overrides: object) -> HarnessEvent:
@@ -913,6 +917,236 @@ def test_completed_stage_refresh_uses_exact_issue_heading_for_duplicate_titles(
     assert task.acceptance_criteria_items == (
         AcceptanceCriterionItem(text="Second section task", checked=True),
         AcceptanceCriterionItem(text="Second section follow-up", checked=False),
+    )
+
+
+def test_completed_stage_refresh_skips_ambiguous_duplicate_title_fallback(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "048-issue.md"
+    issue_file.write_text(
+        "# Issue 48: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] First section task\n\n"
+        "# Issue 49: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Second section task\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Duplicate title",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Keep existing acceptance", checked=False
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Duplicate title",
+            stage_name="implementation",
+            status="completed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.issue_heading is None
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 1
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Keep existing acceptance", checked=False),
+    )
+
+
+def test_completed_review_stage_refreshes_acceptance_criteria(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "057-issue.md"
+    issue_file.write_text(
+        "# Issue 57: Refresh TUI acceptance criteria with stable issue identity\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Review result written\n"
+        "  - [ ] Follow-up review note remains open\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title=REFRESH_ISSUE_TITLE,
+                    issue_heading=REFRESH_ISSUE_HEADING,
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(text="Old review state", checked=False),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title=REFRESH_ISSUE_TITLE,
+            issue_heading=REFRESH_ISSUE_HEADING,
+            stage_name="review",
+            status="completed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Review result written", checked=True),
+        AcceptanceCriterionItem(
+            text="Follow-up review note remains open", checked=False
+        ),
+    )
+
+
+def test_terminal_issue_state_refreshes_acceptance_criteria_once_more(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "057-issue.md"
+    issue_heading = REFRESH_ISSUE_HEADING
+    issue_title = REFRESH_ISSUE_TITLE
+    issue_file.write_text(
+        f"{issue_heading}\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Before terminal refresh\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title=issue_title,
+            issue_heading=issue_heading,
+            status="selected",
+        )
+    )
+
+    issue_file.write_text(
+        f"{issue_heading}\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] After terminal refresh\n"
+        "  - [ ] Keep counts synced\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title=issue_title,
+            issue_heading=issue_heading,
+            stage_name="review",
+            status="review_done",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.status == "completed"
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="After terminal refresh", checked=True),
+        AcceptanceCriterionItem(text="Keep counts synced", checked=False),
+    )
+
+
+def test_failed_refresh_preserves_existing_non_empty_acceptance(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "057-issue.md"
+    issue_heading = REFRESH_ISSUE_HEADING
+    issue_title = REFRESH_ISSUE_TITLE
+    issue_file.write_text(
+        f"{issue_heading}\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Existing acceptance survives refresh failure\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    issue_heading=issue_heading,
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Existing acceptance survives refresh failure",
+                            checked=False,
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    issue_file.unlink()
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title=issue_title,
+            issue_heading=issue_heading,
+            stage_name="review",
+            status="failed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.status == "failed"
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 1
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text="Existing acceptance survives refresh failure",
+            checked=False,
+        ),
     )
 
 
