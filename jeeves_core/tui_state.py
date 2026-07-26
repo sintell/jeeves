@@ -96,6 +96,20 @@ def _task_identity_candidates(
     )
 
 
+def _task_identity_keys_for_task(task: TuiTaskState) -> tuple[str, ...]:
+    keys: list[str] = []
+    for issue_file in _merge_paths((task.issue_file,), task.issue_file_aliases):
+        if task.issue_heading is not None:
+            keys.append(
+                _task_identity_key(issue_file, issue_heading=task.issue_heading)
+            )
+        if task.issue_title:
+            keys.append(_task_identity_key(issue_file, issue_title=task.issue_title))
+        elif task.issue_heading is None:
+            keys.append(_task_identity_key(issue_file))
+    return tuple(dict.fromkeys(keys))
+
+
 def _manifest_issue_file_candidates(
     artifact_dir: Path, issue_entry: dict[str, Any]
 ) -> tuple[Path, ...]:
@@ -969,6 +983,12 @@ class TuiSessionStateStore:
         )
         if task is not None:
             return task
+        if entry.issue_title and entry.issue_heading is not None:
+            task = self._task_for_heading_upgrade(
+                (entry.issue_file,), issue_title=entry.issue_title
+            )
+            if task is not None:
+                return task
         if entry.issue_heading is None:
             return self._task_for_unique_issue_title(
                 (entry.issue_file,), issue_title=entry.issue_title
@@ -985,6 +1005,12 @@ class TuiSessionStateStore:
         )
         if task is not None:
             return task
+        if event.issue_heading is not None and event.issue_title is not None:
+            task = self._task_for_heading_upgrade(
+                issue_files, issue_title=event.issue_title
+            )
+            if task is not None:
+                return task
         if event.issue_heading is None and event.issue_title is not None:
             task = self._task_for_unique_issue_title(
                 issue_files, issue_title=event.issue_title
@@ -1035,6 +1061,14 @@ class TuiSessionStateStore:
         if len(matches) == 1:
             return matches[0]
         return None
+
+    def _task_for_heading_upgrade(
+        self, issue_files: tuple[Path, ...], *, issue_title: str
+    ) -> TuiTaskState | None:
+        task = self._task_for_unique_issue_title(issue_files, issue_title=issue_title)
+        if task is None or task.issue_heading is not None:
+            return None
+        return task
 
     def _register_task_aliases(
         self, task: TuiTaskState, issue_files: tuple[Path, ...]
@@ -1186,7 +1220,8 @@ class TuiSessionStateStore:
         self._task_index_by_identity = {}
         self._task_index_by_file = {}
         for index, task in enumerate(self.state.tasks):
-            self._task_index_by_identity[task.stable_key] = index
+            for identity_key in _task_identity_keys_for_task(task):
+                self._task_index_by_identity[identity_key] = index
             for issue_file in self._task_issue_files(task):
                 self._task_index_by_file[issue_file] = index
         if current_task_key is not None:

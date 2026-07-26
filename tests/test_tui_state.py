@@ -548,6 +548,80 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     )
 
 
+def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate_cards(
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/066.md")
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Preserve TUI current task across planned refreshes",
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=Path("/tmp/artifacts"),
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.current_task_index == 0
+    assert store.state.tasks[0].issue_heading is None
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Preserve TUI current task across planned refreshes",
+                    issue_heading=(
+                        "# Issue 66: Preserve TUI current task across planned "
+                        "refreshes"
+                    ),
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=1,
+                    acceptance_total=2,
+                ),
+            ),
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.current_task_index == 0
+    task = store.state.tasks[0]
+    assert task.issue_heading == (
+        "# Issue 66: Preserve TUI current task across planned refreshes"
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Preserve TUI current task across planned refreshes",
+            issue_heading=(
+                "# Issue 66: Preserve TUI current task across planned refreshes"
+            ),
+            status="implementation_done",
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.current_task_index == 0
+    assert store.state.selected_task_index == 0
+    assert store.state.tasks[0].status == "in_progress"
+
+
 def test_non_worktree_live_events_do_not_duplicate_planned_task() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/055.md")
