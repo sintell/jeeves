@@ -1855,6 +1855,65 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
     assert second_lock.exists()
 
 
+def test_main_plain_startup_classifies_invalid_stored_resume_args(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / "070-invalid-args.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 70: Invalid stored args\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "invalid-args-run",
+        issue_file=issue_file,
+        issue_title="Invalid stored args",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--max-stage-tokens",
+            "nope",
+            str(instruction_file),
+            "1",
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "Invalid stored args"),
+        issue_file=issue_file,
+        issue_title="Invalid stored args",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+
+    class FailingBackend:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError(
+                "backend should not start when stored args are invalid"
+            )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+
+    assert excinfo.value.code == 1
+    error_output = capsys.readouterr().err
+    assert "resume_manifest_invalid" in error_output
+    assert "stored resume arguments are invalid" in error_output
+    assert "argument --max-stage-tokens: must be a positive integer" in error_output
+    assert "usage:" not in error_output
+
+
 def test_auto_resume_startup_releases_lock_after_completed_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,7 +14,7 @@ import threading
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
 from jeeves_core.agent.opencode import (
     OpenCodeBackend,
@@ -195,8 +195,22 @@ class StartupRecoveryEntry:
     config: Config
 
 
-def _stored_resume_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(add_help=False)
+class _StoredResumeArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *, on_error: Callable[[str], Any] | None = None) -> None:
+        super().__init__(add_help=False)
+        self._on_error = on_error
+
+    def error(self, message: str) -> NoReturn:
+        if self._on_error is None:
+            super().error(message)
+        self._on_error(f"stored resume arguments are invalid: {message}")
+        raise AssertionError("unreachable")
+
+
+def _stored_resume_parser(
+    *, on_error: Callable[[str], Any] | None = None
+) -> argparse.ArgumentParser:
+    parser = _StoredResumeArgumentParser(on_error=on_error)
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--issues-file", type=Path)
     parser.add_argument("--issues-dir", type=Path)
@@ -241,7 +255,9 @@ def _config_from_resume_manifest(
     dry_run_artifact_dir: Path | None,
     on_error: Callable[[str], Any],
 ) -> Config:
-    resume_args = _stored_resume_parser().parse_args(manifest.command_line_inputs)
+    resume_args = _stored_resume_parser(on_error=on_error).parse_args(
+        manifest.command_line_inputs
+    )
     if resume_args.resume is not None:
         on_error("stored resume command cannot include --resume")
     try:
