@@ -1905,7 +1905,9 @@ def test_c_key_repins_current_task_without_task_list_remount(monkeypatch) -> Non
     asyncio.run(run())
 
 
-def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout() -> None:
+def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout(
+    monkeypatch,
+) -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
@@ -1924,7 +1926,32 @@ def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout() -> No
             columns = app.query_one("#harness-columns", Horizontal)
             completed_count = app.query_one("#task-completed-count", Static)
             task_column = app.query_one("#task-column", VerticalScroll)
+            original_scroll_to_widget = task_column.scroll_to_widget
+            scroll_calls: list[
+                tuple[str | None, bool | None, bool | None, bool | None]
+            ] = []
+
+            def spy_scroll_to_widget(widget, *args, **kwargs):
+                scroll_calls.append(
+                    (
+                        widget.id,
+                        kwargs.get("animate"),
+                        kwargs.get("immediate"),
+                        kwargs.get("top"),
+                    )
+                )
+                return original_scroll_to_widget(widget, *args, **kwargs)
+
             await pilot.pause()
+            monkeypatch.setattr(task_column, "scroll_to_widget", spy_scroll_to_widget)
+
+            task_column.scroll_to(
+                y=task_column.max_scroll_y,
+                animate=False,
+                immediate=True,
+            )
+            await pilot.pause()
+            scroll_calls.clear()
 
             app._auto_follow_task_list()
             await pilot.pause()
@@ -1938,6 +1965,7 @@ def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout() -> No
             assert columns.has_class("compact")
             assert render_text(completed_count) == "10 completed"
             assert task_column.max_scroll_y > 0
+            assert scroll_calls == [("task-card-10", False, True, True)]
             assert current_card.virtual_region_with_margin.y < viewport_bottom
             assert current_card.virtual_region_with_margin.bottom > viewport_top
 
