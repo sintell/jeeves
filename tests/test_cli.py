@@ -3026,6 +3026,123 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
     assert "source body changed after interruption" not in requests[0].prompt
 
 
+def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: original source snapshot",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    worktree_dir = tmp_path / "worktrees" / "issue-24"
+    worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
+    worktree_issue_file.parent.mkdir(parents=True)
+    worktree_issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: worktree execution copy",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=worktree_dir,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=worktree_issue_file,
+        original_issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: source body changed before implementation",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add resumable runs",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        completed = run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert completed == 1
+    assert "source body changed before implementation" in requests[0].prompt
+    assert "worktree execution copy" not in requests[0].prompt
+
+
 def test_run_loop_resumes_remaining_quality_gates_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -617,6 +617,13 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
             "manifest selected issue identity no longer matches configured issue file",
         )
 
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing stage records",
+        )
+
     resume_state, start_stage_index = infer_resume_target(issue_entry)
     current_branch, current_commit = read_current_git_context(manifest.execution_cwd)
 
@@ -653,7 +660,10 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "implementation state",
             )
 
-    issue_text = load_resume_issue_text(issue_file, issue_heading)
+    issue_text_file = issue_file
+    if resume_state == "selected" and not stages:
+        issue_text_file = validation_issue_file
+    issue_text = load_resume_issue_text(issue_text_file, issue_heading)
 
     return ResumePlan(
         issue_index=len(manifest.selected_issues) - 1,
