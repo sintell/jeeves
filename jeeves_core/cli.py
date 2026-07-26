@@ -51,8 +51,30 @@ from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
-from jeeves_core.tui import build_harness_app
 from jeeves_core.tui_state import TuiSessionStateStore
+
+build_harness_app: Callable[..., Any] | None = None
+
+
+class MissingTuiDependencyError(Exception):
+    pass
+
+
+def _load_build_harness_app() -> Callable[..., Any]:
+    global build_harness_app
+
+    if build_harness_app is not None:
+        return build_harness_app
+
+    try:
+        from jeeves_core.tui import build_harness_app as loaded_build_harness_app
+    except ModuleNotFoundError as error:
+        if error.name == "textual":
+            raise MissingTuiDependencyError from error
+        raise
+
+    build_harness_app = loaded_build_harness_app
+    return loaded_build_harness_app
 
 
 def positive_int(value: str) -> int:
@@ -427,7 +449,8 @@ def run_with_tui(
         if worker_started.is_set():
             worker_done.wait()
 
-    app = build_harness_app(
+    app_factory = _load_build_harness_app()
+    app = app_factory(
         state_store,
         on_mount_callback=start_worker,
         on_quit_requested=wait_for_cancelled_worker,
@@ -1054,11 +1077,23 @@ def main(
 
     try:
         if display_mode == "tui":
-            return run_with_tui(
-                config,
-                observer=observer,
-                command_line_inputs=command_line_inputs,
-            )
+            try:
+                return run_with_tui(
+                    config,
+                    observer=observer,
+                    command_line_inputs=command_line_inputs,
+                )
+            except MissingTuiDependencyError:
+                if config.runtime.display_mode != "auto":
+                    die(
+                        "Textual is required for TUI mode; install project "
+                        "dependencies with 'poetry install' or run with --no-tui",
+                        classification="missing_dependency",
+                    )
+                print(
+                    "jeeves: Textual is not installed; falling back to plain output",
+                    file=sys.stderr,
+                )
         return _run_configured_main(
             config,
             observer=observer,

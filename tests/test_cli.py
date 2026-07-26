@@ -16,7 +16,7 @@ import pytest
 import jeeves_core.loop as loop_module
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.cli import main, parse_args, validate_config
+from jeeves_core.cli import MissingTuiDependencyError, main, parse_args, validate_config
 from jeeves_core.config import (
     BudgetConfig,
     Config,
@@ -193,6 +193,32 @@ def test_help_output() -> None:
 
     assert result.returncode == 0
     assert "Run opencode against incomplete issues" in result.stdout
+
+
+def test_cli_module_import_does_not_require_textual() -> None:
+    script = "\n".join(
+        [
+            "import builtins",
+            "original_import = builtins.__import__",
+            "def blocked_import(name, *args, **kwargs):",
+            "    if name == 'textual' or name.startswith('textual.'):",
+            "        raise ModuleNotFoundError(",
+            "            \"No module named 'textual'\", name='textual'",
+            "        )",
+            "    return original_import(name, *args, **kwargs)",
+            "builtins.__import__ = blocked_import",
+            "import jeeves_core.cli",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_parse_args_supports_legacy_positional_form(
@@ -429,6 +455,78 @@ def test_main_routes_to_tui_when_display_mode_resolves_interactive(
 
     assert main(["ignored"]) == 0
     assert routes == ["tui"]
+
+
+def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+    )
+    routes: list[str] = []
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    def fake_tui(_config: Config, **_kwargs: object) -> int:
+        routes.append("tui")
+        raise MissingTuiDependencyError
+
+    def fake_plain(_config: Config, **_kwargs: object) -> int:
+        routes.append("plain")
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
+
+    assert main(["ignored"]) == 0
+    assert routes == ["tui", "plain"]
+    assert (
+        "jeeves: Textual is not installed; falling back to plain output"
+        in capsys.readouterr().err
+    )
+
+
+def test_forced_tui_reports_missing_textual_dependency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+
+    def fake_tui(_config: Config, **_kwargs: object) -> int:
+        raise MissingTuiDependencyError
+
+    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+
+    def fail_plain(*_args: object, **_kwargs: object) -> int:
+        raise AssertionError("plain mode should not run for explicit --tui")
+
+    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fail_plain)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["ignored"])
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: missing_dependency: Textual is required for TUI mode"
+        in capsys.readouterr().err
+    )
 
 
 def test_runtime_config_rejects_invalid_display_mode() -> None:
