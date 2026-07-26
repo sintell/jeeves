@@ -20,6 +20,7 @@ from jeeves_core.agent.streaming import stream_process_output
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
 from jeeves_core.errors import die
+from jeeves_core.observer import NO_OP_HARNESS_OBSERVER, HarnessObserver
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import MUTED, LiveMessageRenderer, strip_ansi, style
@@ -312,11 +313,14 @@ class OpenCodeBackend:
         opencode_config: OpenCodeConfig,
         log: LogWriter,
         tmp_dir: Path,
+        observer: HarnessObserver = NO_OP_HARNESS_OBSERVER,
     ) -> None:
         self._runtime_config = runtime_config
         self._opencode_config = opencode_config
         self._log = log
         self._tmp_dir = tmp_dir
+        self._observer = observer
+        self.observer = observer
         self._server: OpenCodeServer | None = None
         self._server_url: str | None = None
 
@@ -329,6 +333,15 @@ class OpenCodeBackend:
     def run(self, request: AgentRequest) -> OpenCodeResult:
         server_url = self._ensure_server_url()
         print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
+        if request.observer is None:
+            request = AgentRequest(
+                prompt=request.prompt,
+                report_prefixes=request.report_prefixes,
+                output_file=request.output_file,
+                cwd=request.cwd,
+                timeline_event_recorder=request.timeline_event_recorder,
+                observer=self._observer,
+            )
         runner = OpenCodeRunner(
             self._runtime_config,
             self._opencode_config,

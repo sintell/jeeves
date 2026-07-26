@@ -25,10 +25,20 @@ from jeeves_core.issue_locks import (
     IssueLockOwner,
 )
 from jeeves_core.issues import (
+    PlannedIssueEntry,
     extract_issue_by_title,
     find_next_issue_with_lock,
     issue_source_description,
     parse_issue_sections,
+    planned_issue_snapshot,
+)
+from jeeves_core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    PlannedTaskObserverEntry,
+    emit_observer_event,
+    utc_timestamp,
 )
 from jeeves_core.postconditions import (
     PostconditionResult,
@@ -148,6 +158,8 @@ class IterationStateMachine:
     log: LogWriter
     manifest: RunManifest
     issue_index: int
+    iteration_number: int
+    observer: HarnessObserver
     state: StageState | None = None
 
     def transition(self, next_state: StageState, *, stage_name: str) -> None:
@@ -170,6 +182,20 @@ class IterationStateMachine:
         )
         self.state = next_state
         self.manifest.record_issue_state(self.issue_index, next_state)
+        emit_observer_event(
+            self.observer,
+            HarnessEvent(
+                event_type="issue_state_changed",
+                timestamp=timestamp,
+                run_id=self.manifest.run_id,
+                iteration_number=self.iteration_number,
+                issue_file=self.issue_file,
+                issue_title=self.issue_title,
+                stage_name=stage_name,
+                status=next_state,
+                artifact_paths=(self.manifest.path, self.manifest.timeline_path),
+            ),
+        )
 
 
 def _build_implementation_stage_prompt(
@@ -412,6 +438,96 @@ def issue_lock_owner(manifest: RunManifest) -> IssueLockOwner:
     return IssueLockOwner.for_run(
         run_id=manifest.run_id,
         artifact_path=manifest.path,
+    )
+
+
+def emit_planned_snapshot_event(
+    *,
+    observer: HarnessObserver,
+    manifest: RunManifest,
+    snapshot: tuple[PlannedIssueEntry, ...],
+) -> None:
+    planned_tasks: list[PlannedTaskObserverEntry] = []
+    for entry in snapshot:
+        planned_tasks.append(
+            PlannedTaskObserverEntry(
+                issue_file=entry.issue_file,
+                issue_title=entry.display_title,
+                status=entry.status,
+                source_order=entry.source_order,
+                acceptance_completed=entry.acceptance_criteria.completed_count,
+                acceptance_total=entry.acceptance_criteria.total_count,
+            )
+        )
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="planned_task_snapshot_available",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            status="available",
+            artifact_paths=(manifest.path, manifest.timeline_path),
+            planned_tasks=tuple(planned_tasks),
+        ),
+    )
+
+
+def emit_failure_event(
+    *,
+    observer: HarnessObserver,
+    manifest: RunManifest,
+    iteration_number: int | None,
+    issue_file: Path | None,
+    issue_title: str | None,
+    stage_name: str | None,
+    classification: str | None,
+    message: str,
+    artifact_paths: tuple[Path, ...] = (),
+) -> None:
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="failure",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name=stage_name,
+            status="failed",
+            failure_category=classification,
+            failure_message=message,
+            artifact_paths=(manifest.path, manifest.timeline_path, *artifact_paths),
+        ),
+    )
+
+
+def emit_interruption_event(
+    *,
+    observer: HarnessObserver,
+    manifest: RunManifest,
+    iteration_number: int | None,
+    issue_file: Path | None,
+    issue_title: str | None,
+    stage_name: str | None,
+    message: str,
+    artifact_paths: tuple[Path, ...] = (),
+) -> None:
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="interruption",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name=stage_name,
+            status="interrupted",
+            failure_category="interrupted",
+            failure_message=message,
+            artifact_paths=(manifest.path, manifest.timeline_path, *artifact_paths),
+        ),
     )
 
 
@@ -810,8 +926,11 @@ def enforce_budget_checks(
     config: Config,
     log: LogWriter,
     manifest: RunManifest,
+    observer: HarnessObserver,
     issue_index: int,
     issue_title: str,
+    issue_file: Path,
+    iteration_number: int,
     stage_name: str,
     timing: Literal["before_stage", "after_stage"],
     stage_usage: UsageTotals | None = None,
@@ -826,6 +945,25 @@ def enforce_budget_checks(
     for decision in decisions:
         log_budget_decision(log, decision)
         manifest.record_budget_check(issue_index, decision)
+        emit_observer_event(
+            observer,
+            HarnessEvent(
+                event_type="budget_checked",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=issue_title,
+                stage_name=stage_name,
+                status=decision.status,
+                artifact_paths=(manifest.path, manifest.timeline_path),
+                budget_timing=decision.timing,
+                budget_scope=decision.scope,
+                budget_metric=decision.metric,
+                budget_observed=decision.observed,
+                budget_limit=decision.limit,
+            ),
+        )
         if decision.status == "exceeded":
             die(
                 decision.message,
@@ -842,8 +980,10 @@ def run_quality_gates(
     tmp_dir: Path,
     iteration_number: int,
     issue_title: str,
+    issue_file: Path,
     manifest: RunManifest,
     issue_index: int,
+    observer: HarnessObserver,
 ) -> None:
     commands = config.runtime.quality_gates
     if not commands:
@@ -939,9 +1079,11 @@ def run_resumed_quality_gates_before_review(
     iteration_number: int,
     issue_heading: str,
     issue_title: str,
+    issue_file: Path,
     manifest: RunManifest,
     issue_index: int,
     state_machine: IterationStateMachine,
+    observer: HarnessObserver,
 ) -> None:
     try:
         run_quality_gates(
@@ -950,8 +1092,10 @@ def run_resumed_quality_gates_before_review(
             tmp_dir=tmp_dir,
             iteration_number=iteration_number,
             issue_title=issue_title,
+            issue_file=issue_file,
             manifest=manifest,
             issue_index=issue_index,
+            observer=observer,
         )
     except KeyboardInterrupt as exc:
         log_stage_interrupt(log, issue_heading=issue_heading, stage="implementation")
@@ -962,6 +1106,15 @@ def run_resumed_quality_gates_before_review(
             failure_message="interrupted during implementation",
         )
         state_machine.transition("interrupted", stage_name="implementation")
+        emit_interruption_event(
+            observer=observer,
+            manifest=manifest,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name="implementation",
+            message="interrupted during implementation",
+        )
         raise InterruptedRunError(
             issue_heading=issue_heading, stage="implementation"
         ) from exc
@@ -973,6 +1126,15 @@ def run_resumed_quality_gates_before_review(
             failure_message="interrupted during implementation",
         )
         state_machine.transition("interrupted", stage_name="implementation")
+        emit_interruption_event(
+            observer=observer,
+            manifest=manifest,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name="implementation",
+            message="interrupted during implementation",
+        )
         raise
     except JeevesExit as error:
         record_issue_failure(
@@ -982,6 +1144,17 @@ def run_resumed_quality_gates_before_review(
             failure_message=error.details.message,
         )
         state_machine.transition("failed", stage_name="implementation")
+        emit_failure_event(
+            observer=observer,
+            manifest=manifest,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name="implementation",
+            classification=error.details.classification,
+            message=error.details.message,
+            artifact_paths=error.details.artifact_paths,
+        )
         raise
     except SystemExit:
         state_machine.transition("failed", stage_name="implementation")
@@ -994,6 +1167,16 @@ def run_resumed_quality_gates_before_review(
             failure_message=f"internal harness error: {error}",
         )
         state_machine.transition("failed", stage_name="implementation")
+        emit_failure_event(
+            observer=observer,
+            manifest=manifest,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name="implementation",
+            classification="internal_error",
+            message=f"internal harness error: {error}",
+        )
         raise
 
 
@@ -1011,6 +1194,7 @@ def run_stage(
     issue_text: str,
     manifest: RunManifest,
     issue_index: int,
+    observer: HarnessObserver,
 ) -> None:
     persisted_result = manifest.load_persisted_stage_backend_result(
         issue_index, spec.name
@@ -1052,6 +1236,20 @@ def run_stage(
             raw_output=output_tmp,
             attempt_number=attempt_number,
         )
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="stage_started",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=issue_title,
+            stage_name=spec.name,
+            status="started",
+            artifact_paths=(prompt_snapshot, output_tmp),
+        ),
+    )
 
     stage_label = spec.name.capitalize()
     log.line(f"=== {stage_label} {iteration_number}/{config.runtime.iterations} ===")
@@ -1096,6 +1294,7 @@ def run_stage(
                                 stage_name=spec.name,
                             )
                         ),
+                        observer=observer,
                     )
                 )
             )
@@ -1119,6 +1318,22 @@ def run_stage(
                 elapsed_seconds=None,
                 failure_category=details.classification,
                 failure_message=details.message,
+            )
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    stage_name=spec.name,
+                    status="failed",
+                    artifact_paths=stage_artifacts + error.details.artifact_paths,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                ),
             )
             raise JeevesExit(details) from error
         if persisted_result is None:
@@ -1151,6 +1366,22 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    stage_name=spec.name,
+                    status="failed",
+                    artifact_paths=stage_artifacts,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                ),
+            )
             die(
                 details.message,
                 classification=details.classification,
@@ -1181,6 +1412,22 @@ def run_stage(
                 elapsed_seconds=result.elapsed_seconds,
                 failure_category=details.classification,
                 failure_message=details.message,
+            )
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    stage_name=spec.name,
+                    status="failed",
+                    artifact_paths=stage_artifacts,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                ),
             )
             die(
                 details.message,
@@ -1241,6 +1488,22 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    stage_name=spec.name,
+                    status="failed",
+                    artifact_paths=stage_artifacts,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                ),
+            )
             die(
                 details.message,
                 classification=details.classification,
@@ -1284,6 +1547,22 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    stage_name=spec.name,
+                    status="failed",
+                    artifact_paths=stage_artifacts,
+                    failure_category=details.classification,
+                    failure_message=details.message,
+                ),
+            )
             die(
                 details.message,
                 classification=details.classification,
@@ -1316,12 +1595,29 @@ def run_stage(
                 validation_commit if spec.name == "implementation" else None
             ),
         )
+        emit_observer_event(
+            observer,
+            HarnessEvent(
+                event_type="stage_finished",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=issue_title,
+                stage_name=spec.name,
+                status="completed",
+                artifact_paths=stage_artifacts,
+            ),
+        )
         enforce_budget_checks(
             config=config,
             log=log,
             manifest=manifest,
+            observer=observer,
             issue_index=issue_index,
             issue_title=issue_title,
+            issue_file=issue_file,
+            iteration_number=iteration_number,
             stage_name=spec.name,
             timing="after_stage",
             stage_usage=result.usage,
@@ -1338,7 +1634,12 @@ def run_iteration(
     issue_text: str,
     manifest: RunManifest | None = None,
     issue_lock: IssueLockLease | None = None,
+    observer: HarnessObserver | None = None,
 ) -> None:
+    observer = cast(
+        HarnessObserver,
+        observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
+    )
     if manifest is None:
         manifest = RunManifest(
             tmp_dir,
@@ -1384,6 +1685,19 @@ def run_iteration(
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
     )
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="issue_selected",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            iteration_number=iteration_number,
+            issue_file=issue_file,
+            issue_title=selected_issue_title,
+            status="selected",
+            artifact_paths=(manifest.path, manifest.timeline_path),
+        ),
+    )
     iteration_completed = False
     with pushd(worktree_execution.execution_cwd):
         try:
@@ -1407,6 +1721,7 @@ def run_iteration(
                 issue_index=issue_index,
                 start_stage_index=0,
                 state_before_resume=None,
+                observer=observer,
             )
             iteration_completed = True
         finally:
@@ -1431,6 +1746,7 @@ def run_selected_iteration(
     issue_index: int,
     start_stage_index: int,
     state_before_resume: StageState | None,
+    observer: HarnessObserver,
 ) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
@@ -1438,6 +1754,8 @@ def run_selected_iteration(
         log,
         manifest,
         issue_index,
+        iteration_number,
+        observer,
         state=state_before_resume,
     )
     if state_before_resume is None:
@@ -1473,9 +1791,11 @@ def run_selected_iteration(
             iteration_number=iteration_number,
             issue_heading=issue_heading,
             issue_title=selected_issue_title,
+            issue_file=issue_file,
             manifest=manifest,
             issue_index=issue_index,
             state_machine=state_machine,
+            observer=observer,
         )
 
     stage_issue_text = issue_text
@@ -1485,8 +1805,11 @@ def run_selected_iteration(
                 config=config,
                 log=log,
                 manifest=manifest,
+                observer=observer,
                 issue_index=issue_index,
                 issue_title=selected_issue_title,
+                issue_file=issue_file,
+                iteration_number=iteration_number,
                 stage_name=spec.name,
                 timing="before_stage",
             )
@@ -1508,6 +1831,7 @@ def run_selected_iteration(
                 issue_text=stage_issue_text,
                 manifest=manifest,
                 issue_index=issue_index,
+                observer=observer,
             )
             if spec.name == "implementation":
                 run_quality_gates(
@@ -1516,8 +1840,10 @@ def run_selected_iteration(
                     tmp_dir=tmp_dir,
                     iteration_number=iteration_number,
                     issue_title=selected_issue_title,
+                    issue_file=issue_file,
                     manifest=manifest,
                     issue_index=issue_index,
+                    observer=observer,
                 )
         except KeyboardInterrupt as exc:
             log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
@@ -1529,6 +1855,15 @@ def run_selected_iteration(
                 failure_message=f"interrupted during {spec.name}",
             )
             state_machine.transition("interrupted", stage_name=spec.name)
+            emit_interruption_event(
+                observer=observer,
+                manifest=manifest,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=selected_issue_title,
+                stage_name=spec.name,
+                message=f"interrupted during {spec.name}",
+            )
             raise InterruptedRunError(
                 issue_heading=issue_heading, stage=spec.name
             ) from exc
@@ -1541,6 +1876,15 @@ def run_selected_iteration(
                 failure_message=f"interrupted during {spec.name}",
             )
             state_machine.transition("interrupted", stage_name=spec.name)
+            emit_interruption_event(
+                observer=observer,
+                manifest=manifest,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=selected_issue_title,
+                stage_name=spec.name,
+                message=f"interrupted during {spec.name}",
+            )
             raise
         except JeevesExit as error:
             record_issue_failure(
@@ -1550,6 +1894,17 @@ def run_selected_iteration(
                 failure_message=error.details.message,
             )
             state_machine.transition("failed", stage_name=spec.name)
+            emit_failure_event(
+                observer=observer,
+                manifest=manifest,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=selected_issue_title,
+                stage_name=spec.name,
+                classification=error.details.classification,
+                message=error.details.message,
+                artifact_paths=error.details.artifact_paths,
+            )
             raise
         except SystemExit:
             state_machine.transition("failed", stage_name=spec.name)
@@ -1562,6 +1917,16 @@ def run_selected_iteration(
                 failure_message=f"internal harness error: {error}",
             )
             state_machine.transition("failed", stage_name=spec.name)
+            emit_failure_event(
+                observer=observer,
+                manifest=manifest,
+                iteration_number=iteration_number,
+                issue_file=issue_file,
+                issue_title=selected_issue_title,
+                stage_name=spec.name,
+                classification="internal_error",
+                message=f"internal harness error: {error}",
+            )
             raise
         state_machine.transition(completed_stage_state(spec), stage_name=spec.name)
 
@@ -1572,7 +1937,12 @@ def resume_iteration(
     tmp_dir: Path,
     backend: AgentBackend,
     manifest: RunManifest,
+    observer: HarnessObserver | None = None,
 ) -> None:
+    observer = cast(
+        HarnessObserver,
+        observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
+    )
     plan = validate_resume_plan(config, manifest)
     run_selected_iteration(
         config=config,
@@ -1588,6 +1958,7 @@ def resume_iteration(
         issue_index=plan.issue_index,
         start_stage_index=plan.start_stage_index,
         state_before_resume=plan.resume_state,
+        observer=observer,
     )
 
 
@@ -1598,7 +1969,12 @@ def run_loop(
     backend: AgentBackend,
     manifest: RunManifest | None = None,
     resume_plan: ResumePlan | None = None,
+    observer: HarnessObserver | None = None,
 ) -> int:
+    observer = cast(
+        HarnessObserver,
+        observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
+    )
     if manifest is None:
         manifest = RunManifest(
             tmp_dir,
@@ -1609,6 +1985,16 @@ def run_loop(
     completed = manifest.completed_iterations
     lock_manager = issue_lock_manager(manifest.repository_root)
     lock_owner = issue_lock_owner(manifest)
+    emit_planned_snapshot_event(
+        observer=observer,
+        manifest=manifest,
+        snapshot=planned_issue_snapshot(
+            config.issue_source,
+            iterations=max(config.runtime.iterations - completed, 0),
+            lock_manager=lock_manager,
+            owner=lock_owner,
+        ),
+    )
 
     if resume_plan is not None:
         resume_lock: IssueLockLease
@@ -1641,6 +2027,7 @@ def run_loop(
                     issue_index=resume_plan.issue_index,
                     start_stage_index=resume_plan.start_stage_index,
                     state_before_resume=resume_plan.resume_state,
+                    observer=observer,
                 )
             resumed_completed = True
         finally:
@@ -1680,6 +2067,7 @@ def run_loop(
             issue.text,
             manifest,
             issue.lock,
+            observer,
         )
         completed += 1
         manifest.record_completed_iterations(completed)

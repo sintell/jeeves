@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from jeeves_core.observer import HarnessObserver
 from jeeves_core.reports import UsageTotals
 
 
@@ -15,6 +16,7 @@ class AgentRequest:
     output_file: Path
     cwd: Path = field(default_factory=Path.cwd)
     timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
+    observer: HarnessObserver | None = None
 
 
 @dataclass(frozen=True)

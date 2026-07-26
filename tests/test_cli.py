@@ -32,6 +32,7 @@ from jeeves_core.loop import (
     run_iteration,
     run_loop,
 )
+from jeeves_core.observer import HarnessEvent
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -956,6 +957,14 @@ class FakeBackend:
             usage=UsageTotals(total_tokens=3),
             elapsed_seconds=0.25,
         )
+
+
+class CollectingObserver:
+    def __init__(self) -> None:
+        self.events: list[HarnessEvent] = []
+
+    def on_event(self, event: HarnessEvent) -> None:
+        self.events.append(event)
 
 
 def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
@@ -2473,6 +2482,238 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         ("Implemented issue", "iteration-001-implement.output"),
         ("Reviewed issue", "iteration-001-review.output"),
     ]
+
+
+def test_main_emits_observer_events_for_successful_iteration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Emit observer events\n",
+        encoding="utf-8",
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add harness UI observer events",
+                    "Branch: issue-38-observer-events",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add harness UI observer events",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> FakeBackend:
+            return backend
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
+    result = main(
+        ["--issues-file", str(issue_file), str(instruction_file), "1"],
+        observer=observer,
+    )
+
+    assert result == 0
+    assert [event.event_type for event in observer.events] == [
+        "session_started",
+        "planned_task_snapshot_available",
+        "issue_selected",
+        "issue_state_changed",
+        "issue_state_changed",
+        "stage_started",
+        "stage_finished",
+        "issue_state_changed",
+        "issue_state_changed",
+        "stage_started",
+        "stage_finished",
+        "issue_state_changed",
+        "session_finished",
+    ]
+    assert (
+        observer.events[1].planned_tasks[0].issue_title
+        == "Add harness UI observer events"
+    )
+    assert observer.events[5].stage_name == "implementation"
+    assert observer.events[12].status == "completed"
+
+
+def test_run_iteration_emits_failure_event_when_quality_gate_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=1,
+            stdout="gate stdout\n",
+            stderr="gate stderr\n",
+        )
+
+    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_text = "# Issue 38: Add harness UI observer events\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        quality_gates=("poetry run pytest",),
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add harness UI observer events",
+                    "Branch: issue-38-observer-events",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                observer=observer,
+            )
+
+    assert [event.event_type for event in observer.events][-2:] == [
+        "issue_state_changed",
+        "failure",
+    ]
+    failure_event = observer.events[-1]
+    assert failure_event.stage_name == "implementation"
+    assert failure_event.failure_category == "validation_failed"
+    assert "quality gate failed" in cast(str, failure_event.failure_message)
+
+
+def test_run_iteration_emits_interruption_event_without_opencode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_text = "# Issue 38: Add harness UI observer events\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+    )
+    observer = CollectingObserver()
+
+    class InterruptingBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            request.output_file.write_text("partial output\n", encoding="utf-8")
+            raise KeyboardInterrupt
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                InterruptingBackend(),
+                1,
+                issue_file,
+                issue_text,
+                observer=observer,
+            )
+
+    assert [event.event_type for event in observer.events][-2:] == [
+        "issue_state_changed",
+        "interruption",
+    ]
+    interruption_event = observer.events[-1]
+    assert interruption_event.stage_name == "implementation"
+    assert interruption_event.status == "interrupted"
+    assert interruption_event.failure_message == "interrupted during implementation"
+
+
+def test_main_classifies_observer_callback_errors_as_internal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+
+    class ExplodingObserver:
+        def on_event(self, _event: HarnessEvent) -> None:
+            raise RuntimeError("boom")
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            observer=ExplodingObserver(),
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: internal_error: internal harness error: observer callback failed "
+        "for event session_started"
+        in capsys.readouterr().err
+    )
 
 
 def test_run_loop_releases_issue_lock_after_completed_issue(

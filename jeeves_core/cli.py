@@ -37,6 +37,13 @@ from jeeves_core.loop import (
     stage_specs,
     validate_resume_plan,
 )
+from jeeves_core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    emit_observer_event,
+    utc_timestamp,
+)
 from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -542,7 +549,11 @@ def validate_config(config: Config) -> None:
         )
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    observer: HarnessObserver = NO_OP_HARNESS_OBSERVER,
+) -> int:
     config = parse_args(argv)
     validate_config(config)
     if config.runtime.dry_run:
@@ -598,11 +609,26 @@ def main(argv: list[str] | None = None) -> int:
                 except ResumeValidationError as error:
                     die(error.detail, classification=error.classification)
                 manifest.mark_running()
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="session_started",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    status="running",
+                    artifact_paths=(manifest.path, manifest.timeline_path, log.path),
+                ),
+            )
             completed = 0
             try:
                 with OpenCodeBackend(
-                    config.runtime, config.opencode, log, tmp_dir
+                    config.runtime,
+                    config.opencode,
+                    log,
+                    tmp_dir,
+                    observer,
                 ) as backend:
+                    setattr(backend, "observer", observer)
                     completed = run_loop(
                         config,
                         log,
@@ -624,6 +650,22 @@ def main(argv: list[str] | None = None) -> int:
                         message=error.message(),
                     ).log_message()
                 )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="session_finished",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="interrupted",
+                        failure_category="interrupted",
+                        failure_message=error.message(),
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                        ),
+                    ),
+                )
                 raise
             except KeyboardInterrupt as error:
                 manifest.mark_finished(
@@ -638,6 +680,38 @@ def main(argv: list[str] | None = None) -> int:
                         message="interrupted",
                     ).log_message()
                 )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="interruption",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="interrupted",
+                        failure_category="interrupted",
+                        failure_message="interrupted",
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                        ),
+                    ),
+                )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="session_finished",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="interrupted",
+                        failure_category="interrupted",
+                        failure_message="interrupted",
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                        ),
+                    ),
+                )
                 raise InterruptedRunError() from error
             except JeevesExit as error:
                 manifest.mark_finished(
@@ -645,6 +719,40 @@ def main(argv: list[str] | None = None) -> int:
                     completed_iterations=completed,
                     failure_category=error.details.classification,
                     failure_message=error.details.message,
+                )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="failure",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="failed",
+                        failure_category=error.details.classification,
+                        failure_message=error.details.message,
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                            *error.details.artifact_paths,
+                        ),
+                    ),
+                )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="session_finished",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="failed",
+                        failure_category=error.details.classification,
+                        failure_message=error.details.message,
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                            *error.details.artifact_paths,
+                        ),
+                    ),
                 )
                 raise
             except Exception as error:
@@ -659,6 +767,38 @@ def main(argv: list[str] | None = None) -> int:
                     failure_message=details.message,
                 )
                 log.line(details.log_message())
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="failure",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="failed",
+                        failure_category=details.classification,
+                        failure_message=details.message,
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                        ),
+                    ),
+                )
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="session_finished",
+                        timestamp=utc_timestamp(),
+                        run_id=manifest.run_id,
+                        status="failed",
+                        failure_category=details.classification,
+                        failure_message=details.message,
+                        artifact_paths=(
+                            manifest.path,
+                            manifest.timeline_path,
+                            log.path,
+                        ),
+                    ),
+                )
                 die(details.message, classification=details.classification)
             except BaseException:
                 manifest.mark_finished(status="failed", completed_iterations=completed)
@@ -669,6 +809,21 @@ def main(argv: list[str] | None = None) -> int:
                 completed_iterations=completed,
             )
             log.line(f"Completed iterations: {completed}")
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="session_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    status="completed",
+                    artifact_paths=(manifest.path, manifest.timeline_path, log.path),
+                ),
+            )
     except InterruptedRunError as error:
         die(error.message(), classification="interrupted")
+    except Exception as error:
+        die(
+            f"internal harness error: {error}",
+            classification="internal_error",
+        )
     return 0

@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Protocol
+
+HarnessEventType = Literal[
+    "session_started",
+    "planned_task_snapshot_available",
+    "issue_selected",
+    "issue_state_changed",
+    "stage_started",
+    "stage_finished",
+    "budget_checked",
+    "failure",
+    "interruption",
+    "session_finished",
+]
+
+
+def utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class PlannedTaskObserverEntry:
+    issue_file: Path
+    issue_title: str
+    status: str | None
+    source_order: int
+    acceptance_completed: int
+    acceptance_total: int
+
+
+@dataclass(frozen=True)
+class HarnessEvent:
+    event_type: HarnessEventType
+    timestamp: str
+    run_id: str | None = None
+    iteration_number: int | None = None
+    issue_file: Path | None = None
+    issue_title: str | None = None
+    stage_name: str | None = None
+    status: str | None = None
+    artifact_paths: tuple[Path, ...] = ()
+    failure_category: str | None = None
+    failure_message: str | None = None
+    budget_timing: str | None = None
+    budget_scope: str | None = None
+    budget_metric: str | None = None
+    budget_observed: int | float | None = None
+    budget_limit: int | float | None = None
+    planned_tasks: tuple[PlannedTaskObserverEntry, ...] = ()
+
+
+class HarnessObserver(Protocol):
+    def on_event(self, event: HarnessEvent) -> None: ...
+
+
+class NoOpHarnessObserver:
+    def on_event(self, event: HarnessEvent) -> None:
+        del event
+
+
+NO_OP_HARNESS_OBSERVER: HarnessObserver = NoOpHarnessObserver()
+
+
+class ObserverDispatchError(RuntimeError):
+    def __init__(
+        self, event_type: str, issue_title: str | None, stage_name: str | None
+    ) -> None:
+        self.event_type = event_type
+        self.issue_title = issue_title
+        self.stage_name = stage_name
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        parts = [f"observer callback failed for event {self.event_type}"]
+        if self.issue_title is not None:
+            parts.append(f"issue {self.issue_title!r}")
+        if self.stage_name is not None:
+            parts.append(f"stage {self.stage_name}")
+        return " while handling ".join(parts)
+
+
+def emit_observer_event(observer: HarnessObserver, event: HarnessEvent) -> None:
+    try:
+        observer.on_event(event)
+    except Exception as error:  # pragma: no cover - caller tests classification path
+        raise ObserverDispatchError(
+            event_type=event.event_type,
+            issue_title=event.issue_title,
+            stage_name=event.stage_name,
+        ) from error
