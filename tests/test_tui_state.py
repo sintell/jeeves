@@ -331,6 +331,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     )
     store.on_event(make_event("backend_text", message="first live line"))
     store.on_event(make_event("backend_step_finished", step_reason="plan"))
+    store.on_event(make_event("backend_thought", message="thinking through edit"))
     store.on_event(
         make_event(
             "backend_tokens_updated",
@@ -492,9 +493,10 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     assert store.state.run_usage_totals.total_tokens == 6
     assert store.state.current_task_usage_totals.total_tokens == 6
     assert [entry.message for entry in task.progress_log] == [
-        task.implementation_report_text,
-        task.review_report_text,
+        "Backend started: http://127.0.0.1:1234",
+        "thinking through edit",
     ]
+    assert task.current_llm_response_text == task.review_report_text
 
     store.on_event(
         make_event(
@@ -873,12 +875,19 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
     store.on_event(make_event("backend_text", message="visible assistant update"))
     store.on_event(
         make_event(
+            "backend_thought",
+            message="thinking step",
+        )
+    )
+    store.on_event(
+        make_event(
             "backend_tool_use",
             tool_name="bash",
             tool_title="Bash",
             tool_status="completed",
         )
     )
+    store.on_event(make_event("backend_step_started"))
     store.on_event(make_event("backend_step_finished", step_reason="plan"))
     store.on_event(
         make_event(
@@ -891,15 +900,16 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
     task = store.state.tasks[0]
 
     assert [entry.message for entry in task.progress_log] == [
-        "visible assistant update",
+        "Backend started: http://127.0.0.1:1234",
+        "thinking step",
         "Tool: Bash (bash) [completed]",
-        "Step finished: plan",
         "raw line summary",
     ]
+    assert task.current_llm_response_text == "visible assistant update"
     assert [entry.event_type for entry in task.progress_log] == [
-        "backend_text",
+        "backend_started",
+        "backend_thought",
         "backend_tool_use",
-        "backend_step_finished",
         "backend_debug",
     ]
 

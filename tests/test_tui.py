@@ -24,6 +24,10 @@ from jeeves_core.tui_state import (
 )
 
 
+def render_text(widget: Static) -> str:
+    return str(widget.render())
+
+
 def make_task(
     issue_number: int,
     title: str,
@@ -36,6 +40,7 @@ def make_task(
     current_stage_name: str | None = None,
     implementation_report_text: str | None = None,
     review_report_text: str | None = None,
+    current_llm_response_text: str | None = None,
     failure_category: str | None = None,
     failure_message: str | None = None,
 ) -> TuiTaskState:
@@ -50,6 +55,7 @@ def make_task(
         current_stage_name=current_stage_name,
         implementation_report_text=implementation_report_text,
         review_report_text=review_report_text,
+        current_llm_response_text=current_llm_response_text,
         failure_category=failure_category,
         failure_message=failure_message,
     )
@@ -98,13 +104,13 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
             assert task_column.has_class("panel")
             assert detail_column.has_class("panel")
             assert not columns.has_class("compact")
-            assert str(empty_state.renderable) == (
+            assert render_text(empty_state) == (
                 "No planned tasks yet.\nWaiting for planner snapshot."
             )
-            assert str(detail_placeholder.renderable) == (
+            assert render_text(detail_placeholder) == (
                 "Task details and live progress will render here once work starts."
             )
-            assert str(footer.renderable) == (
+            assert render_text(footer) == (
                 "Status: idle | Tasks: 0 | Total runtime: 00:00:00 | "
                 "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
@@ -125,10 +131,10 @@ def test_running_state_placeholder_renders_before_first_task_starts() -> None:
             detail_placeholder = app.query_one("#detail-placeholder", Static)
             footer = app.query_one("#harness-footer", Static)
 
-            assert str(detail_placeholder.renderable) == (
+            assert render_text(detail_placeholder) == (
                 "Harness running.\nWaiting for first task to start."
             )
-            assert str(footer.renderable) == (
+            assert render_text(footer) == (
                 "Status: running | Tasks: 0 | Total runtime: 00:00:00 | "
                 "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
@@ -174,7 +180,7 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
             ]
 
             assert len(task_cards) == 1
-            assert str(task_cards[0].renderable) == (
+            assert render_text(task_cards[0]) == (
                 "Build Textual two-column layout\n"
                 "Task 1 | Iteration 3\n"
                 "TODO | Acceptance 2/5"
@@ -205,7 +211,7 @@ def test_task_cards_distinguish_status_labels() -> None:
                 if widget.has_class("task-card")
             ]
 
-            assert [str(card.renderable).splitlines()[-1] for card in task_cards] == [
+            assert [render_text(card).splitlines()[-1] for card in task_cards] == [
                 "TODO | Acceptance 0/0",
                 "IN PROGRESS | Acceptance 0/0",
                 "COMPLETED | Acceptance 0/0",
@@ -248,19 +254,19 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
             footer = app.query_one("#harness-footer", Static)
 
             assert len(task_cards) == 1
-            assert str(task_cards[0].renderable) == (
+            assert render_text(task_cards[0]) == (
                 "Build Textual two-column layout\n"
                 "Task 1\n"
                 "IN PROGRESS | Acceptance 3/5"
             )
-            assert str(detail_summary.renderable) == (
+            assert render_text(detail_summary) == (
                 "File: /tmp/issues/041.md\n"
                 "Status: IN PROGRESS\n"
                 "Acceptance: 3/5\n"
                 "Current stage: building\n"
                 "View: live progress (press Tab for details)"
             )
-            assert str(footer.renderable) == (
+            assert render_text(footer) == (
                 "Status: running | Tasks: 1 | Total runtime: 00:00:00 | "
                 "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
@@ -311,7 +317,7 @@ def test_footer_shows_runtime_and_token_totals_for_current_task(
         async with app.run_test(size=(120, 32)):
             footer = app.query_one("#harness-footer", Static)
 
-            assert str(footer.renderable) == (
+            assert render_text(footer) == (
                 "Status: running | Tasks: 1 | Total runtime: 00:00:10 | "
                 "Task runtime: 00:00:06 | Total tokens: 17 (i:11 o:6 r:1 c:2/3) | "
                 "Task tokens: 7 (i:4 o:2 r:1 c:1/0)"
@@ -350,7 +356,7 @@ def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
 
         async with app.run_test(size=(120, 32)) as pilot:
             footer = app.query_one("#harness-footer", Static)
-            assert "Task runtime: 00:00:03" in str(footer.renderable)
+            assert "Task runtime: 00:00:03" in render_text(footer)
 
             store.state.status = "running"
             current_time = current_time + timedelta(seconds=2)
@@ -363,8 +369,8 @@ def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
             await pilot.pause()
 
             footer = app.query_one("#harness-footer", Static)
-            assert "Task runtime: 00:00:00" in str(footer.renderable)
-            assert "Task tokens: 0 (i:0 o:0 r:0 c:0/0)" in str(footer.renderable)
+            assert "Task runtime: 00:00:00" in render_text(footer)
+            assert "Task tokens: 0 (i:0 o:0 r:0 c:0/0)" in render_text(footer)
 
     asyncio.run(run())
 
@@ -400,8 +406,8 @@ def test_footer_shows_selected_completed_task_metrics(monkeypatch) -> None:
         async with app.run_test(size=(120, 32)):
             footer = app.query_one("#harness-footer", Static)
 
-            assert "Task runtime: 00:00:06" in str(footer.renderable)
-            assert "Task tokens: 7 (i:0 o:0 r:0 c:0/0)" in str(footer.renderable)
+            assert "Task runtime: 00:00:06" in render_text(footer)
+            assert "Task tokens: 7 (i:0 o:0 r:0 c:0/0)" in render_text(footer)
 
     asyncio.run(run())
 
@@ -424,13 +430,13 @@ def test_footer_timer_refreshes_without_backend_events(monkeypatch) -> None:
 
         async with app.run_test(size=(120, 32)) as pilot:
             footer = app.query_one("#harness-footer", Static)
-            assert "Total runtime: 00:00:01" in str(footer.renderable)
+            assert "Total runtime: 00:00:01" in render_text(footer)
 
             current_time = current_time + timedelta(seconds=1)
             await pilot.pause(1.1)
 
             footer = app.query_one("#harness-footer", Static)
-            assert "Total runtime: 00:00:02" in str(footer.renderable)
+            assert "Total runtime: 00:00:02" in render_text(footer)
 
     asyncio.run(run())
 
@@ -556,14 +562,14 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
 
         async with app.run_test(size=(120, 32)) as pilot:
             assert (
-                str(app.query_one("#detail-task-title", Static).renderable)
+                render_text(app.query_one("#detail-task-title", Static))
                 == "First task"
             )
 
             await pilot.press("down")
 
             assert (
-                str(app.query_one("#detail-task-title", Static).renderable)
+                render_text(app.query_one("#detail-task-title", Static))
                 == "Second task"
             )
             assert app.query_one("#task-card-1", Static).has_class("is-selected")
@@ -571,7 +577,7 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
             await pilot.press("up")
 
             assert (
-                str(app.query_one("#detail-task-title", Static).renderable)
+                render_text(app.query_one("#detail-task-title", Static))
                 == "First task"
             )
             assert app.query_one("#task-card-0", Static).has_class("is-selected")
@@ -594,7 +600,7 @@ def test_mouse_click_selects_task_card() -> None:
             await pilot.click("#task-card-1", offset=(1, 1))
 
             assert (
-                str(app.query_one("#detail-task-title", Static).renderable)
+                render_text(app.query_one("#detail-task-title", Static))
                 == "Second task"
             )
             assert app.query_one("#task-card-1", Static).has_class("is-selected")
@@ -674,14 +680,16 @@ def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
             review_report = app.query_one("#detail-review-report", Static)
 
             assert isinstance(detail_column, VerticalScroll)
-            assert "Implemented issue: Example" in str(implementation_report.renderable)
-            assert "Reviewed issue: Example" in str(review_report.renderable)
+            assert "Implemented issue: Example" in render_text(implementation_report)
+            assert "Reviewed issue: Example" in render_text(review_report)
 
             app.action_toggle_detail_view()
             await pilot.pause()
 
+            current_response = app.query_one("#detail-current-response", Static)
             progress_log = app.query_one("#detail-progress-log", Static)
-            assert "No progress messages yet." in str(progress_log.renderable)
+            assert "No assistant response yet." in render_text(current_response)
+            assert "No activity yet." in render_text(progress_log)
 
             app.action_toggle_detail_view()
             await pilot.pause()
@@ -689,9 +697,9 @@ def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
             await pilot.press("down")
 
             failure = app.query_one("#detail-failure", Static)
-            assert "Category: agent_error" in str(failure.renderable)
-            assert "Message: backend exited non-zero" in str(failure.renderable)
-            assert "/tmp/artifacts/review.txt" in str(failure.renderable)
+            assert "Category: agent_error" in render_text(failure)
+            assert "Message: backend exited non-zero" in render_text(failure)
+            assert "/tmp/artifacts/review.txt" in render_text(failure)
 
     asyncio.run(run())
 
@@ -708,6 +716,7 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
             acceptance_total=11,
             current_stage_name="implementation",
             implementation_report_text="Implemented issue: Example",
+            current_llm_response_text="Working through task",
         )
         task.progress_log.extend(
             [
@@ -719,26 +728,14 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
                 ),
                 TuiLogEntry(
                     timestamp="2026-07-26T12:00:01Z",
-                    event_type="backend_text",
-                    message="Working through task",
+                    event_type="backend_thought",
+                    message="Need to inspect the diff",
                     stage_name="implementation",
                 ),
                 TuiLogEntry(
                     timestamp="2026-07-26T12:00:02Z",
                     event_type="backend_tool_use",
                     message="Tool: Bash (bash) [completed]",
-                    stage_name="implementation",
-                ),
-                TuiLogEntry(
-                    timestamp="2026-07-26T12:00:03Z",
-                    event_type="backend_step_started",
-                    message="Step started",
-                    stage_name="implementation",
-                ),
-                TuiLogEntry(
-                    timestamp="2026-07-26T12:00:04Z",
-                    event_type="backend_step_finished",
-                    message="Step finished: plan",
                     stage_name="implementation",
                 ),
                 TuiLogEntry(
@@ -756,25 +753,28 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
         app = build_harness_app(store)
 
         async with app.run_test(size=(80, 12)) as pilot:
+            current_response = app.query_one("#detail-current-response", Static)
             progress_log = app.query_one("#detail-progress-log", Static)
 
-            assert "Working through task" in str(progress_log.renderable)
+            assert "Current LLM response\nWorking through task" == render_text(
+                current_response
+            )
             assert (
                 "implementation | backend: Backend started: http://127.0.0.1:1234"
-                in str(progress_log.renderable)
+                in render_text(progress_log)
             )
-            assert "implementation | tool: Tool: Bash (bash) [completed]" in str(
-                progress_log.renderable
+            assert "implementation | thought: Need to inspect the diff" in render_text(
+                progress_log
             )
-            assert "implementation | step: Step started" in str(
-                progress_log.renderable
+            assert (
+                "implementation | tool: Tool: Bash (bash) [completed]"
+                in render_text(progress_log)
             )
-            assert "implementation | step: Step finished: plan" in str(
-                progress_log.renderable
+            assert "implementation | debug: raw event payload" in render_text(
+                progress_log
             )
-            assert "implementation | debug: raw event payload" in str(
-                progress_log.renderable
-            )
+            assert "Step started" not in render_text(progress_log)
+            assert "Step finished: plan" not in render_text(progress_log)
 
             app.action_toggle_detail_view()
             await pilot.pause()
@@ -783,8 +783,8 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
             implementation_report = app.query_one(
                 "#detail-implementation-report", Static
             )
-            assert "View: details" in str(detail_summary.renderable)
-            assert "Implemented issue: Example" in str(implementation_report.renderable)
+            assert "View: details" in render_text(detail_summary)
+            assert "Implemented issue: Example" in render_text(implementation_report)
 
     asyncio.run(run())
 
@@ -799,6 +799,7 @@ def test_tab_key_toggles_detail_view_in_live_session() -> None:
             status="in_progress",
             current_stage_name="implementation",
             implementation_report_text="Implemented issue: Example",
+            current_llm_response_text="Current response",
         )
         store.state.tasks = [task]
         store.state.selected_task_index = 0
@@ -808,7 +809,7 @@ def test_tab_key_toggles_detail_view_in_live_session() -> None:
 
         async with app.run_test(size=(80, 12)) as pilot:
             detail_summary = app.query_one("#detail-summary", Static)
-            assert "View: live progress" in str(detail_summary.renderable)
+            assert "View: live progress" in render_text(detail_summary)
 
             await pilot.press("tab")
             await pilot.pause()
@@ -817,8 +818,36 @@ def test_tab_key_toggles_detail_view_in_live_session() -> None:
             implementation_report = app.query_one(
                 "#detail-implementation-report", Static
             )
-            assert "View: details" in str(detail_summary.renderable)
-            assert "Implemented issue: Example" in str(implementation_report.renderable)
+            assert "View: details" in render_text(detail_summary)
+            assert "Implemented issue: Example" in render_text(implementation_report)
+
+    asyncio.run(run())
+
+
+def test_progress_view_shows_empty_response_and_activity_placeholders() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            47,
+            "Split TUI progress response, thoughts, and activity",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(80, 12)):
+            current_response = app.query_one("#detail-current-response", Static)
+            progress_log = app.query_one("#detail-progress-log", Static)
+
+            assert render_text(current_response) == (
+                "Current LLM response\nNo assistant response yet."
+            )
+            assert render_text(progress_log) == "Activity\nNo activity yet."
 
     asyncio.run(run())
 

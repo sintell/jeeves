@@ -17,6 +17,7 @@ from jeeves_core.agent.events import (
     event_live_message,
     event_report,
     event_step_reason,
+    event_thought_message,
     event_title,
     event_tokens,
     event_tool,
@@ -115,6 +116,7 @@ class RunCollector:
 
         report = event_report(event, self.report_prefixes)
         live_message = event_live_message(event)
+        thought_message = event_thought_message(event)
         if report is not None:
             self.report = report
         if live_message is not None:
@@ -125,6 +127,14 @@ class RunCollector:
                     event_type="backend_text",
                     timestamp=utc_timestamp(),
                     message=live_message,
+                )
+            )
+        if thought_message is not None:
+            self._emit(
+                HarnessEvent(
+                    event_type="backend_thought",
+                    timestamp=utc_timestamp(),
+                    message=thought_message,
                 )
             )
 

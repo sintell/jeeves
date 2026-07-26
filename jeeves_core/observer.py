@@ -17,6 +17,7 @@ HarnessEventType = Literal[
     "budget_checked",
     "backend_started",
     "backend_text",
+    "backend_thought",
     "backend_tool_use",
     "backend_step_started",
     "backend_step_finished",

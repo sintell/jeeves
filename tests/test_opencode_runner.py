@@ -97,6 +97,12 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
     text_event = json.dumps(
         {"type": "text", "part": {"type": "text", "text": report_text}}
     )
+    thought_event = json.dumps(
+        {
+            "type": "text",
+            "part": {"type": "thinking", "text": "quiet reasoning"},
+        }
+    )
     step_finish_event = json.dumps(
         {
             "type": "step_finish",
@@ -133,6 +139,7 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
             report_prefixes=("Implemented issue",),
             event_callback=callback_events.append,
         )
+        collector.handle_line(f"{thought_event}\n")
         collector.handle_line(f"{text_event}\n")
         collector.handle_line(f"{tool_use_event}\n")
         collector.handle_line(f"{step_finish_event}\n")
@@ -154,26 +161,30 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
     assert collector.usage.cache_write_tokens == 3
     assert collector.usage.cache_read_tokens == 2
     assert [event.event_type for event in callback_events] == [
+        "backend_thought",
         "backend_text",
         "backend_tool_use",
         "backend_step_finished",
         "backend_tokens_updated",
     ]
-    assert callback_events[1].tool_name == "bash"
-    assert callback_events[1].tool_title == "Run tests"
-    assert callback_events[1].tool_status == "completed"
-    assert callback_events[2].step_reason == "done"
-    assert callback_events[2].stage_usage is not None
-    assert callback_events[2].stage_usage.total_tokens == 23
-    assert callback_events[2].total_usage is not None
-    assert callback_events[2].total_usage.total_tokens == 23
+    assert callback_events[0].message == "quiet reasoning"
+    assert callback_events[2].tool_name == "bash"
+    assert callback_events[2].tool_title == "Run tests"
+    assert callback_events[2].tool_status == "completed"
+    assert callback_events[3].step_reason == "done"
     assert callback_events[3].stage_usage is not None
-    assert callback_events[3].stage_usage.input_tokens == 11
-    assert callback_events[3].stage_usage.output_tokens == 7
-    assert callback_events[3].stage_usage.reasoning_tokens == 5
-    assert callback_events[3].stage_usage.cache_write_tokens == 3
-    assert callback_events[3].stage_usage.cache_read_tokens == 2
+    assert callback_events[3].stage_usage.total_tokens == 23
+    assert callback_events[3].total_usage is not None
+    assert callback_events[3].total_usage.total_tokens == 23
+    assert callback_events[4].stage_usage is not None
+    assert callback_events[4].stage_usage.input_tokens == 11
+    assert callback_events[4].stage_usage.output_tokens == 7
+    assert callback_events[4].stage_usage.reasoning_tokens == 5
+    assert callback_events[4].stage_usage.cache_write_tokens == 3
+    assert callback_events[4].stage_usage.cache_read_tokens == 2
     assert log_path.read_text(encoding="utf-8") == (
+        "[text]\n"
+        "quiet reasoning\n"
         "[text]\n"
         "Implemented issue: Clean up runner process lifecycle\n"
         "Branch: test\n"

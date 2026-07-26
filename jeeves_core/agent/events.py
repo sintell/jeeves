@@ -111,6 +111,14 @@ def event_live_message(event: OpenCodeEvent) -> str | None:
     return text
 
 
+def event_thought_message(event: OpenCodeEvent) -> str | None:
+    if not is_text_event(event) or not is_thinking_event(event):
+        return None
+
+    text = event_text(event)
+    return text or None
+
+
 def log_opencode_event(
     log: LogWriter, event: OpenCodeEvent, usage: UsageTotals
 ) -> None:

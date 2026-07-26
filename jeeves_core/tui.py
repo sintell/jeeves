@@ -72,10 +72,10 @@ def _format_failure_summary(
 
 def _format_log_entry(entry: TuiLogEntry) -> str:
     prefix = ""
-    if entry.event_type == "backend_tool_use":
+    if entry.event_type == "backend_thought":
+        prefix = "thought: "
+    elif entry.event_type == "backend_tool_use":
         prefix = "tool: "
-    elif entry.event_type in {"backend_step_started", "backend_step_finished"}:
-        prefix = "step: "
     elif entry.event_type == "backend_started":
         prefix = "backend: "
     elif entry.event_type == "backend_debug":
@@ -526,12 +526,15 @@ class JeevesHarnessApp(App[None]):
             f"Current stage: {task.current_stage_name or 'none'}",
             "View: live progress (press Tab for details)",
         ]
+        current_response_text = (
+            task.current_llm_response_text or "No assistant response yet."
+        )
         if task.progress_log:
             progress_text = "\n\n".join(
                 _format_log_entry(entry) for entry in task.progress_log
             )
         else:
-            progress_text = "No progress messages yet."
+            progress_text = "No activity yet."
 
         return [
             Static(
@@ -545,7 +548,13 @@ class JeevesHarnessApp(App[None]):
                 classes="detail-block",
             ),
             Static(
-                progress_text,
+                "Current LLM response\n" + current_response_text,
+                id="detail-current-response",
+                classes="detail-block",
+                markup=False,
+            ),
+            Static(
+                "Activity\n" + progress_text,
                 id="detail-progress-log",
                 classes="detail-block",
                 markup=False,
@@ -578,6 +587,7 @@ class JeevesHarnessApp(App[None]):
             task.acceptance_completed,
             task.acceptance_total,
             task.current_stage_name,
+            task.current_llm_response_text,
             log_signature,
             task.implementation_report_text,
             task.review_report_text,

@@ -1,21 +1,22 @@
 # Issue 47: Split TUI progress response, thoughts, and activity
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 39, Issue 40, Issue 43, Issue 45
 - **Related issues**: Extends live backend progress events from Issue 39 and the current progress log view from Issue 43.
 - **Problem**: The TUI progress pane currently shows a flat stream of backend messages. Users need the main area to make the current LLM task response prominent, with thoughts and tool calls below it, while avoiding low-value step boundary noise.
 - **What to build**: Add a dedicated thought event path for OpenCode thinking/reasoning text, keep the latest visible assistant text as the current LLM response, and render a split progress view with activity underneath.
-- **Action plan**: Add `backend_thought` to observer event types, emit it from OpenCode thinking/reasoning text without changing plain terminal live output, update TUI state to store latest text response separately from activity, hide step start/finish events from TUI rendering only, and update TUI tests for the new layout.
+- **Action plan**: Add `backend_thought` to harness observer events and emit it from OpenCode thinking/reasoning text while keeping `event_live_message` and terminal output filtering unchanged. Update TUI session state to track the latest visible `backend_text` separately from activity entries, render a split progress view with a `Current LLM response` block above activity, ignore step start/finish events only in TUI progress rendering, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `backend_thought` observer events for OpenCode thinking/reasoning text, kept plain terminal live output filtering unchanged, split TUI progress state into current response plus activity, hid backend step boundary events from TUI rendering only, and updated OpenCode/TUI tests. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] OpenCode thinking/reasoning text emits `backend_thought` observer events.
-  - [ ] Plain terminal live output still filters thoughts exactly as before.
-  - [ ] The progress view shows the latest `backend_text` in a top `Current LLM response` block.
-  - [ ] The progress view shows thoughts, tool calls, backend start messages, and debug diagnostics below the current response.
-  - [ ] `backend_step_started` and `backend_step_finished` are hidden from the TUI progress view.
-  - [ ] Step events still remain in `jeeves.log` and still drive token accounting through existing backend token events.
-  - [ ] Tests cover thought emission, latest-response capture, activity rendering, and hidden step events.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] OpenCode thinking/reasoning text emits `backend_thought` observer events.
+  - [x] Plain terminal live output still filters thoughts exactly as before.
+  - [x] The progress view shows the latest `backend_text` in a top `Current LLM response` block.
+  - [x] The progress view shows thoughts, tool calls, backend start messages, and debug diagnostics below the current response.
+  - [x] `backend_step_started` and `backend_step_finished` are hidden from the TUI progress view.
+  - [x] Step events still remain in `jeeves.log` and still drive token accounting through existing backend token events.
+  - [x] Tests cover thought emission, latest-response capture, activity rendering, and hidden step events.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not expose thoughts in plain terminal output. Do not remove step events from logs, manifests, or backend accounting.

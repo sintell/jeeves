@@ -145,6 +145,7 @@ class TuiTaskState:
     current_stage_name: str | None = None
     implementation_report_text: str | None = None
     review_report_text: str | None = None
+    current_llm_response_text: str | None = None
     progress_log: list[TuiLogEntry] = field(default_factory=list)
     usage_totals: UsageTotals = field(default_factory=UsageTotals)
     failure_category: str | None = None
@@ -366,9 +367,8 @@ class TuiSessionStateStore:
             if event.event_type in {
                 "backend_started",
                 "backend_text",
+                "backend_thought",
                 "backend_tool_use",
-                "backend_step_started",
-                "backend_step_finished",
                 "backend_debug",
             }:
                 self._append_log_entry(event)
@@ -608,6 +608,13 @@ class TuiSessionStateStore:
         message = self._log_message(event)
         if message is None:
             return
+        task.last_updated_at = event.timestamp
+
+        if event.event_type == "backend_text":
+            task.current_llm_response_text = message
+            self._capture_report_text(task, message)
+            return
+
         task.progress_log.append(
             TuiLogEntry(
                 timestamp=event.timestamp,
@@ -618,10 +625,6 @@ class TuiSessionStateStore:
         )
         if len(task.progress_log) > self.max_live_messages:
             task.progress_log = task.progress_log[-self.max_live_messages :]
-        task.last_updated_at = event.timestamp
-
-        if event.event_type == "backend_text":
-            self._capture_report_text(task, message)
 
     def _capture_report_text(self, task: TuiTaskState, message: str) -> None:
         implementation_report = extract_report_block(
@@ -638,16 +641,13 @@ class TuiSessionStateStore:
             return f"Backend started: {event.backend_url}"
         if event.event_type == "backend_text":
             return event.message
+        if event.event_type == "backend_thought":
+            return event.message
         if event.event_type == "backend_tool_use":
             tool_name = event.tool_name or "unknown"
             title = event.tool_title or tool_name
             status = f" [{event.tool_status}]" if event.tool_status else ""
             return f"Tool: {title} ({tool_name}){status}"
-        if event.event_type == "backend_step_started":
-            return "Step started"
-        if event.event_type == "backend_step_finished":
-            reason = event.step_reason or "unknown"
-            return f"Step finished: {reason}"
         if event.event_type == "backend_debug":
             return event.message or event.raw_line
         return None

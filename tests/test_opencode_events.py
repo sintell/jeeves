@@ -10,6 +10,7 @@ from jeeves_core.agent.events import (
     event_part_type,
     event_report,
     event_text,
+    event_thought_message,
     event_title,
     event_tool,
     is_text_event,
@@ -122,6 +123,29 @@ def test_event_live_message_filters_thinking_and_reasoning_parts(
     event = OpenCodeEvent(event_type="text", part=part, json_line="{}")
 
     assert event_live_message(event) == expected
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [
+        ({"type": "text", "text": "show this"}, None),
+        ({"type": "thinking", "text": "hide this"}, "hide this"),
+        (
+            {
+                "type": "text",
+                "text": "hide reasoning",
+                "metadata": {"openai": {"phase": "reasoning"}},
+            },
+            "hide reasoning",
+        ),
+    ],
+)
+def test_event_thought_message_only_returns_thinking_and_reasoning_parts(
+    part: dict[str, object], expected: str | None
+) -> None:
+    event = OpenCodeEvent(event_type="text", part=part, json_line="{}")
+
+    assert event_thought_message(event) == expected
 
 
 def test_usage_totals_add_event_tracks_cache_tokens() -> None:
