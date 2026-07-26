@@ -382,34 +382,88 @@ class OpenCodeRunner:
                 if session is not None:
                     session.stop()
                 raise
+            except Exception:
+                elapsed_seconds = time.monotonic() - started_at
+                self._emit_backend_completed(
+                    request.observer or NO_OP_HARNESS_OBSERVER,
+                    output_path=request.output_file,
+                    returncode=returncode,
+                    elapsed_seconds=elapsed_seconds,
+                    final_report_present=collector.report is not None,
+                    total_usage=collector._snapshot_usage(),
+                    status="failed",
+                    suppress_errors=True,
+                )
+                raise
             finally:
                 if session is not None:
                     session.close()
 
         elapsed_seconds = time.monotonic() - started_at
         result = collector.result(returncode, elapsed_seconds)
-        emit_observer_event(
+        self._emit_backend_completed(
             request.observer or NO_OP_HARNESS_OBSERVER,
+            output_path=request.output_file,
+            returncode=returncode,
+            elapsed_seconds=elapsed_seconds,
+            final_report_present=result.report is not None,
+            total_usage=UsageTotals(
+                input_tokens=result.usage.input_tokens,
+                output_tokens=result.usage.output_tokens,
+                reasoning_tokens=result.usage.reasoning_tokens,
+                total_tokens=result.usage.total_tokens,
+                cache_write_tokens=result.usage.cache_write_tokens,
+                cache_read_tokens=result.usage.cache_read_tokens,
+            ),
+            status="completed" if returncode == 0 else "failed",
+            suppress_errors=False,
+        )
+        return result
+
+    def _emit_backend_completed(
+        self,
+        observer: HarnessObserver,
+        *,
+        output_path: Path,
+        returncode: int,
+        elapsed_seconds: float,
+        final_report_present: bool,
+        total_usage: UsageTotals,
+        status: str,
+        suppress_errors: bool,
+    ) -> None:
+        if suppress_errors:
+            with contextlib.suppress(Exception):
+                emit_observer_event(
+                    observer,
+                    HarnessEvent(
+                        event_type="backend_completed",
+                        timestamp=utc_timestamp(),
+                        status=status,
+                        output_path=output_path,
+                        artifact_paths=(output_path,),
+                        returncode=returncode,
+                        elapsed_seconds=elapsed_seconds,
+                        final_report_present=final_report_present,
+                        total_usage=total_usage,
+                    ),
+                )
+            return
+
+        emit_observer_event(
+            observer,
             HarnessEvent(
                 event_type="backend_completed",
                 timestamp=utc_timestamp(),
-                status="completed" if returncode == 0 else "failed",
-                output_path=request.output_file,
-                artifact_paths=(request.output_file,),
+                status=status,
+                output_path=output_path,
+                artifact_paths=(output_path,),
                 returncode=returncode,
                 elapsed_seconds=elapsed_seconds,
-                final_report_present=result.report is not None,
-                total_usage=UsageTotals(
-                    input_tokens=result.usage.input_tokens,
-                    output_tokens=result.usage.output_tokens,
-                    reasoning_tokens=result.usage.reasoning_tokens,
-                    total_tokens=result.usage.total_tokens,
-                    cache_write_tokens=result.usage.cache_write_tokens,
-                    cache_read_tokens=result.usage.cache_read_tokens,
-                ),
+                final_report_present=final_report_present,
+                total_usage=total_usage,
             ),
         )
-        return result
 
     def _command(self, prompt: str, cwd: Path) -> list[str]:
         return build_opencode_command(

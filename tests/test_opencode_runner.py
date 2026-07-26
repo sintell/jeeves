@@ -285,6 +285,7 @@ def test_runner_closes_session_on_stream_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     close_events: list[str] = []
+    observer = CollectingObserver()
 
     class FakeSession:
         def stream_output(self, _on_line: object, _output_file: Path) -> None:
@@ -323,10 +324,88 @@ def test_runner_closes_session_on_stream_failure(
                     prompt="prompt",
                     report_prefixes=("Implemented issue",),
                     output_file=tmp_path / "output.log",
+                    observer=observer,
                 )
             )
 
     assert close_events == ["close"]
+    assert observer.events[-1].event_type == "backend_completed"
+    assert observer.events[-1].status == "failed"
+    assert observer.events[-1].returncode == 1
+    assert observer.events[-1].final_report_present is False
+
+
+def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
+                '\"text\":\"Implemented issue: Done\"}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            pass
+
+    class RaisingObserver:
+        def __init__(self) -> None:
+            self.events: list[HarnessEvent] = []
+
+        def on_event(self, event: HarnessEvent) -> None:
+            self.events.append(event)
+            if event.event_type == "backend_text":
+                raise RuntimeError("observer boom")
+            if event.event_type == "backend_completed":
+                raise RuntimeError("completion boom")
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        lambda _command: FakeSession(),
+    )
+
+    observer = RaisingObserver()
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                instruction_file=tmp_path / "instructions.md",
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(
+            RuntimeError,
+            match="observer callback failed for event backend_text",
+        ):
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    observer=observer,
+                )
+            )
+
+    assert [event.event_type for event in observer.events] == [
+        "backend_text",
+        "backend_completed",
+    ]
+    assert observer.events[-1].status == "failed"
+    assert observer.events[-1].returncode == 1
+    assert observer.events[-1].final_report_present is True
 
 
 def test_runner_emits_backend_completion_event(
