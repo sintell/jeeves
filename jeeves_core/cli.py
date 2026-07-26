@@ -623,6 +623,8 @@ def run_with_tui(
     if worker_thread is not None:
         worker_thread.join()
 
+    if app_error is not None:
+        raise app_error
     if worker_result.error is not None:
         if isinstance(worker_result.error, JeevesExit):
             details = worker_result.error.details
@@ -634,8 +636,6 @@ def run_with_tui(
                 artifact_paths=details.artifact_paths,
             )
         raise worker_result.error
-    if app_error is not None:
-        raise app_error
     return worker_result.exit_code or 0
 
 
