@@ -91,6 +91,34 @@ def format_path(path: Path) -> str:
         return str(resolved)
 
 
+def emit_top_level_failure_event(
+    *,
+    observer: HarnessObserver,
+    manifest: RunManifest,
+    log_path: Path,
+    details: FailureDetails,
+) -> None:
+    if details.issue_title is not None or details.stage is not None:
+        return
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="failure",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            status="failed",
+            failure_category=details.classification,
+            failure_message=details.message,
+            artifact_paths=(
+                manifest.path,
+                manifest.timeline_path,
+                log_path,
+                *details.artifact_paths,
+            ),
+        ),
+    )
+
+
 def in_git_repository(cwd: Path) -> bool:
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
@@ -607,7 +635,39 @@ def main(
                 try:
                     resume_plan = validate_resume_plan(config, manifest)
                 except ResumeValidationError as error:
-                    die(error.detail, classification=error.classification)
+                    details = FailureDetails(
+                        classification=error.classification,
+                        message=error.detail,
+                    )
+                    manifest.mark_finished(
+                        status="failed",
+                        completed_iterations=manifest.completed_iterations,
+                        failure_category=details.classification,
+                        failure_message=details.message,
+                    )
+                    emit_top_level_failure_event(
+                        observer=observer,
+                        manifest=manifest,
+                        log_path=log.path,
+                        details=details,
+                    )
+                    emit_observer_event(
+                        observer,
+                        HarnessEvent(
+                            event_type="session_finished",
+                            timestamp=utc_timestamp(),
+                            run_id=manifest.run_id,
+                            status="failed",
+                            failure_category=details.classification,
+                            failure_message=details.message,
+                            artifact_paths=(
+                                manifest.path,
+                                manifest.timeline_path,
+                                log.path,
+                            ),
+                        ),
+                    )
+                    die(details.message, classification=details.classification)
                 manifest.mark_running()
             emit_observer_event(
                 observer,
@@ -720,6 +780,12 @@ def main(
                     failure_category=error.details.classification,
                     failure_message=error.details.message,
                 )
+                emit_top_level_failure_event(
+                    observer=observer,
+                    manifest=manifest,
+                    log_path=log.path,
+                    details=error.details,
+                )
                 emit_observer_event(
                     observer,
                     HarnessEvent(
@@ -750,6 +816,12 @@ def main(
                     failure_message=details.message,
                 )
                 log.line(details.log_message())
+                emit_top_level_failure_event(
+                    observer=observer,
+                    manifest=manifest,
+                    log_path=log.path,
+                    details=details,
+                )
                 emit_observer_event(
                     observer,
                     HarnessEvent(

@@ -2708,6 +2708,100 @@ def test_main_emits_single_failure_event_for_loop_failure(
     assert observer.events[-1].status == "failed"
 
 
+def test_main_emits_top_level_failure_event_for_resume_validation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+
+    def fake_validate_resume_plan(_config: Config, _manifest: RunManifest) -> object:
+        raise loop_module.ResumeValidationError(
+            "resume_lock_conflict",
+            "resume lock conflict",
+        )
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.validate_resume_plan", fake_validate_resume_plan
+    )
+
+    with pytest.raises(SystemExit):
+        main(["--resume", str(manifest.path)], observer=observer)
+
+    assert [event.event_type for event in observer.events] == [
+        "failure",
+        "session_finished",
+    ]
+    failure_event = observer.events[0]
+    assert failure_event.stage_name is None
+    assert failure_event.failure_category == "resume_lock_conflict"
+    assert failure_event.failure_message == "resume lock conflict"
+    assert observer.events[-1].status == "failed"
+
+
+def test_main_emits_top_level_failure_event_for_backend_startup_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    observer = CollectingObserver()
+
+    class FailingBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def __enter__(self) -> "FailingBackendContext":
+            raise RuntimeError("backend startup failed")
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackendContext)
+
+    with pytest.raises(SystemExit):
+        main(
+            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            observer=observer,
+        )
+
+    assert [event.event_type for event in observer.events] == [
+        "session_started",
+        "failure",
+        "session_finished",
+    ]
+    failure_event = observer.events[1]
+    assert failure_event.stage_name is None
+    assert failure_event.failure_category == "internal_error"
+    assert failure_event.failure_message == (
+        "internal harness error: backend startup failed"
+    )
+    assert observer.events[-1].status == "failed"
+
+
 def test_run_iteration_emits_interruption_event_without_opencode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
