@@ -1,0 +1,23 @@
+# Issue 79: Cancel TUI backend off Textual thread
+
+- **Type**: Harness TUI runtime
+- **Status**: Open
+- **Priority**: High
+- **Blocked by**: Issue 78
+- **Related issues**: Completes the user-visible `Ctrl+Q` responsiveness fix started by Issue 78. Builds on Issue 21's runner lifecycle cleanup, Issue 45's cooperative backend cancellation hooks, Issue 50's explicit quit behavior, and Issue 62's idempotent TUI teardown. Related to Issue 73 because idle-loop cancellation must remain prompt, but this issue focuses on active backend/server process teardown.
+- **Problem**: Even after the worker join is removed from the Textual quit handler, `cleanup_after_tui_exit()` can still call `BackendCancellationHandle.cancel()` from the UI thread. That method can invoke `OpenCodeBackend.cancel()`, `OpenCodeRunner.cancel()`, `PtyProcessSession.stop()`, or `OpenCodeServer.stop()`. Those paths call `process.terminate()`, `process.wait(timeout=10)`, `process.kill()`, and reader-thread joins. Pressing `Ctrl+Q` can therefore freeze the TUI for seconds, or longer if a subprocess teardown path wedges, before `self.exit()` gets a chance to run.
+- **What to build**: Make `Ctrl+Q` cancellation request immediate from the Textual thread and perform blocking backend/server process termination from a non-UI teardown thread. The quit callback should synchronously mark cancellation requested so loop-level polling sees it, then return. The teardown worker should perform the existing backend cancel call exactly once and let `run_with_tui()` wait for final worker completion after `app.run()` returns.
+- **Action plan**: Add a small non-blocking cancellation request path around `BackendCancellationHandle` or `run_with_tui()` teardown state. Keep `cancellation_handle.requested` true immediately on `Ctrl+Q`, but move the potentially blocking `backend.cancel()` invocation out of the Textual app thread. Preserve the existing cleanup lock/idempotency behavior so explicit `Ctrl+Q`, normal app exit, and app exceptions all share one cancel request. Add a test where backend cancel deliberately blocks and assert the fake app receives `exit()` before backend cancel completes.
+- **Acceptance criteria**:
+  - [ ] Pressing `Ctrl+Q` sets the shared cancellation flag synchronously, so `wait_for_issue_source_poll()` and other cancellation checks can observe teardown promptly.
+  - [ ] Pressing `Ctrl+Q` does not run `OpenCodeBackend.cancel()`, `OpenCodeRunner.cancel()`, `PtyProcessSession.stop()`, `OpenCodeServer.stop()`, `process.wait(...)`, or process-reader thread joins on the Textual app thread.
+  - [ ] Backend cancellation is still requested exactly once across explicit `Ctrl+Q`, app-exit cleanup, and app-exception cleanup.
+  - [ ] `run_with_tui()` still waits for the backend cancellation path and worker shutdown after `app.run()` returns.
+  - [ ] If backend cancellation raises unexpectedly, the error is surfaced or preserved according to the existing Issue 62 app-error and worker-error precedence rules.
+  - [ ] Startup recovery cancellation from Issue 71 still cancels only the active recovery and does not advance to later queued recoveries after `Ctrl+Q`.
+  - [ ] Tests cover a deliberately blocking backend cancel path and prove TUI exit is not delayed by that block.
+  - [ ] Tests cover duplicate cleanup after explicit `Ctrl+Q` and verify cancellation is still called once.
+  - [ ] `poetry run pytest tests/test_cli.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy jeeves_core/cli.py tests/test_cli.py` passes.
+- **Non-goals**: Do not remove graceful process termination or shorten existing process wait timeouts in this issue. Do not change OpenCode command construction. Do not change the worker join that happens after `app.run()` returns. Do not change quality-gate subprocess cancellation; that is covered by Issue 80.

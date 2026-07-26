@@ -1,0 +1,23 @@
+# Issue 78: Do not join TUI worker inside Ctrl+Q handler
+
+- **Type**: Harness TUI runtime
+- **Status**: Open
+- **Priority**: High
+- **Blocked by**: Issue 45, Issue 50, Issue 62
+- **Related issues**: Fixes the shutdown deadlock left by Issue 50's explicit `Ctrl+Q` lifetime behavior and Issue 62's shared TUI teardown path. Builds on Issue 45's background worker integration, Issue 38's observer-to-TUI bridge, and Issue 73's requirement that TUI quit stop long-lived idle runs promptly. This issue is intentionally narrower than Issue 79: it removes the worker join from the Textual event handler but does not move backend process termination off the UI thread.
+- **Problem**: `JeevesHarnessApp.action_request_quit()` calls the CLI `on_quit_requested` callback before `self.exit()`. In `run_with_tui()`, that callback is `cleanup_after_tui_exit()`, which calls `worker_done.wait()` while still running on the Textual app thread. During cancellation cleanup the worker can emit observer events through `TuiObserverBridge`, which calls `app.call_from_thread(...)`. Textual's `call_from_thread()` blocks the worker until the UI loop runs the callback. The UI loop is blocked waiting for `worker_done`, so pressing `Ctrl+Q` can deadlock before the TUI exits.
+- **What to build**: Split TUI teardown into a non-blocking quit request and a post-`app.run()` wait. The `Ctrl+Q` path must request teardown and let `JeevesHarnessApp.action_request_quit()` call `self.exit()` without waiting for `worker_done` or joining the worker thread. `run_with_tui()` must still wait for the worker after `app.run()` returns so manifest updates, interrupted status, and failure propagation remain deterministic.
+- **Action plan**: Refactor `run_with_tui()` so the callback passed as `on_quit_requested` only marks teardown requested and starts cancellation work that does not wait for worker completion. Keep the existing idempotent cleanup path for the `finally` block after `app.run()`, where blocking `worker_done.wait()` and thread joins are allowed. Update CLI tests that currently assert explicit quit waits before app exit, and add a regression test with a fake Textual app whose `call_from_thread()` blocks until the app thread can process callbacks.
+- **Acceptance criteria**:
+  - [ ] `JeevesHarnessApp.action_request_quit()` is able to reach `self.exit()` immediately after invoking the quit callback.
+  - [ ] The callback passed as `on_quit_requested` from `run_with_tui()` does not call `worker_done.wait()`, `Thread.join()`, or any helper that waits for the worker to finish.
+  - [ ] If the worker emits `stage_finished`, `interruption`, `session_finished`, or similar observer events while handling a `Ctrl+Q` cancellation, the TUI event loop remains free to service `app.call_from_thread(...)` callbacks and does not deadlock.
+  - [ ] `run_with_tui()` still waits for the worker after `app.run()` returns, preserving Issue 62's guarantee that the backend cannot continue after the TUI is gone.
+  - [ ] Worker `JeevesExit`, `InterruptedRunError`, `KeyboardInterrupt`, and unexpected exceptions still surface after TUI exit with the same precedence rules introduced by Issue 62.
+  - [ ] Explicit `Ctrl+Q` after the worker has already completed exits immediately and does not convert a completed run to interrupted.
+  - [ ] Normal app exit without the quit callback still requests cancellation and waits for the worker after `app.run()` returns.
+  - [ ] Tests model real Textual `call_from_thread()` blocking semantics closely enough to catch a UI-thread `worker_done.wait()` regression.
+  - [ ] `poetry run pytest tests/test_cli.py tests/test_tui.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy jeeves_core/cli.py jeeves_core/tui.py tests/test_cli.py tests/test_tui.py` passes.
+- **Non-goals**: Do not change the quit keybinding. Do not make the TUI auto-exit when the worker completes; Issue 50 intentionally keeps terminal screens visible until explicit `Ctrl+Q`. Do not change OpenCode process termination behavior in this issue; that is covered by Issue 79. Do not change plain `--no-tui` interrupt behavior.

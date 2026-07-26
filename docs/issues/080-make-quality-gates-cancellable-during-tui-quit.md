@@ -1,0 +1,25 @@
+# Issue 80: Make quality gates cancellable during TUI quit
+
+- **Type**: Harness control
+- **Status**: Open
+- **Priority**: High
+- **Blocked by**: Issue 27, Issue 62
+- **Related issues**: Extends Issue 27's harness-owned quality gates with the cancellation contract established by Issue 16 and Issue 62. Related to Issue 38 because quality-gate interruption must emit the same observer failure/interruption state consumed by the TUI, Issue 50 because `Ctrl+Q` should interrupt active work, Issue 73 because long-lived runs must remain stoppable, and Issue 78/Issue 79 because those issues keep the TUI responsive while this one makes the active quality-gate work actually stop.
+- **Problem**: `run_quality_gates()` currently executes each configured command with plain `subprocess.run(..., shell=True, capture_output=True, text=True, cwd=manifest.execution_cwd)`. While that subprocess is running, `BackendCancellationHandle.cancel()` cannot stop it because there is no active OpenCode backend runner. `run_loop()` only observes `cancellation_handle.requested` after `subprocess.run()` returns. If `Ctrl+Q` is pressed during a long-running or hung quality gate, the TUI teardown can wait indefinitely for the gate process instead of interrupting promptly.
+- **What to build**: Replace quality-gate execution with a cancellation-aware subprocess helper. The helper must start the gate process, collect stdout/stderr artifacts, poll for completion, and terminate the process when the teardown predicate reports cancellation. Cancellation should surface through the existing `KeyboardInterrupt` or `InterruptedRunError` handling so the selected issue is marked interrupted during `quality_gates`, review does not start, and resume reruns the interrupted gate instead of treating it as completed.
+- **Action plan**: Thread `interruption_is_teardown_caused` or an equivalent cancellation predicate into `run_quality_gates()` from both normal post-implementation execution and resumed pre-review gate execution. Replace `subprocess.run()` with `subprocess.Popen()` plus polling and bounded termination/kill cleanup. Capture stdout/stderr to the same artifact paths currently used by completed gates. Update manifest recording so only completed gate results are resumable; an interrupted gate must not be recorded as `completed`. Add tests that use a controllable fake subprocess or helper seam to simulate `Ctrl+Q` cancellation while a gate is running.
+- **Acceptance criteria**:
+  - [ ] A cancellation request during a running quality gate terminates the gate subprocess promptly without waiting for natural command completion.
+  - [ ] Gate stdout and stderr produced before cancellation are preserved in the existing quality-gate artifact files when available.
+  - [ ] Interrupted gates are not recorded as completed quality-gate results in the manifest.
+  - [ ] If one gate completed before cancellation and the next gate is interrupted, resume skips the completed gate and reruns the interrupted gate, preserving Issue 27's resumability behavior.
+  - [ ] The selected issue final/current state becomes `interrupted` with `failure_category="interrupted"` and `failure_message="interrupted during quality_gates"`.
+  - [ ] Observer events include the same `interruption` metadata for normal and resumed quality-gate interruption paths.
+  - [ ] Review does not start after a quality-gate cancellation.
+  - [ ] Failed gates without cancellation still produce the existing `validation_failed` behavior and record stdout/stderr, exit code, elapsed time, and failed status.
+  - [ ] Plain `Ctrl+C` during quality gates still maps to the same interrupted quality-gate state.
+  - [ ] Tests cover cancellation during the first gate, cancellation during a later gate after prior completed gates, resumed cancellation before review, and non-cancel gate failure.
+  - [ ] `poetry run pytest tests/test_cli.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy jeeves_core/loop.py tests/test_cli.py` passes.
+- **Non-goals**: Do not change how quality-gate commands are configured. Do not add per-gate user-configurable timeouts. Do not change the shell execution contract unless required for safe process-tree termination. Do not alter OpenCode backend cancellation in this issue.
