@@ -1372,20 +1372,20 @@ def main(
     observer: HarnessObserver = NO_OP_HARNESS_OBSERVER,
 ) -> int:
     config = parse_args(argv)
-    validate_config(config)
-    repository_root = git_repository_root(Path.cwd())
-    if config.runtime.resume_manifest is None:
-        audit_startup_issue_locks(repository_root, observer=observer)
-    if config.runtime.dry_run:
-        print_dry_run_plan(config)
-        return 0
-
-    display_mode = config.runtime.resolved_display_mode(
-        stdout_isatty=sys.stdout.isatty()
-    )
-    command_line_inputs = list(sys.argv[1:] if argv is None else argv)
-
     try:
+        validate_config(config)
+        repository_root = git_repository_root(Path.cwd())
+        if config.runtime.resume_manifest is None:
+            audit_startup_issue_locks(repository_root, observer=observer)
+        if config.runtime.dry_run:
+            print_dry_run_plan(config)
+            return 0
+
+        display_mode = config.runtime.resolved_display_mode(
+            stdout_isatty=sys.stdout.isatty()
+        )
+        command_line_inputs = list(sys.argv[1:] if argv is None else argv)
+
         if display_mode == "tui":
             try:
                 return run_with_tui(

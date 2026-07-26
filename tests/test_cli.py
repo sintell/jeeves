@@ -5045,6 +5045,71 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
     )
 
 
+def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "038-issue.md"
+    issue_file.write_text(
+        "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    artifact_path = tmp_path / "artifacts" / "run-stale"
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    stale_lock = manager.lock_path_for_issue(issue_file, "Explode during stale audit")
+    stale_lock.parent.mkdir(parents=True, exist_ok=True)
+    stale_lock.write_text(
+        json.dumps(
+            {
+                "issue_id": issue_identity_key(
+                    issue_file,
+                    "Explode during stale audit",
+                ),
+                "issue_file": str(issue_file.resolve()),
+                "issue_title": "Explode during stale audit",
+                "run_id": "run-stale",
+                "process_id": 999999,
+                "hostname": socket.gethostname(),
+                "started_at": "2026-07-26T00:00:00+00:00",
+                "artifact_path": str(artifact_path.resolve()),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    class ExplodingObserver:
+        def on_event(self, _event: HarnessEvent) -> None:
+            raise RuntimeError("boom")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--issues-file",
+                str(issue_file),
+                "--dry-run",
+                str(instruction_file),
+                "1",
+            ],
+            observer=ExplodingObserver(),
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: internal_error: internal harness error: observer callback failed "
+        "for event failure" in capsys.readouterr().err
+    )
+
+
 def test_run_loop_releases_issue_lock_after_completed_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
