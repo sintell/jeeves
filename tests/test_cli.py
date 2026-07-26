@@ -4019,6 +4019,63 @@ def test_run_with_tui_preserves_app_error_over_teardown_worker_interrupt(
         )
 
 
+def test_run_with_tui_preserves_real_worker_error_over_app_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_failed = threading.Event()
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store, on_quit_requested
+
+        def run_after_worker_failure(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_failed.wait(timeout=5)
+            raise RuntimeError("app boom")
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            run_callback=run_after_worker_failure,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del observer, command_line_inputs, cancellation_handle
+        worker_failed.set()
+        raise RuntimeError("worker boom")
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+
 def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
