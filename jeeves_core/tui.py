@@ -315,9 +315,9 @@ class JeevesHarnessApp(App[None]):
         self._task_region_signature: tuple[object, ...] | None = None
         self._detail_region_signature: tuple[object, ...] | None = None
         self._footer_region_signature: str | None = None
-        self._detail_view_overrides: dict[Path, str] = {}
-        self._report_return_views: dict[Path, str] = {}
-        self._detail_scroll_context: tuple[Path, str] | None = None
+        self._detail_view_overrides: dict[str, str] = {}
+        self._report_return_views: dict[str, str] = {}
+        self._detail_scroll_context: tuple[str, str] | None = None
         self._commit_report_cache: dict[
             tuple[Path, int | None, Path | None, int | None, Path | None, str | None],
             str,
@@ -367,37 +367,39 @@ class JeevesHarnessApp(App[None]):
         task = self._selected_task()
         if task is None:
             return
+        task_key = task.stable_key
         current_view = self._effective_detail_view(task)
         if current_view == REPORT_VIEW:
             current_view = self._report_return_views.get(
-                task.issue_file, self._default_detail_view(task)
+                task_key, self._default_detail_view(task)
             )
         next_view = DETAIL_VIEW if current_view == PROGRESS_VIEW else PROGRESS_VIEW
-        self._report_return_views.pop(task.issue_file, None)
+        self._report_return_views.pop(task_key, None)
         if next_view == self._default_detail_view(task):
-            self._detail_view_overrides.pop(task.issue_file, None)
+            self._detail_view_overrides.pop(task_key, None)
         else:
-            self._detail_view_overrides[task.issue_file] = next_view
+            self._detail_view_overrides[task_key] = next_view
         self._queue_state_refresh()
 
     def action_toggle_report_view(self) -> None:
         task = self._selected_task()
         if task is None:
             return
+        task_key = task.stable_key
         current_view = self._effective_detail_view(task)
         if current_view == REPORT_VIEW:
             return_view = self._report_return_views.pop(
-                task.issue_file, self._default_detail_view(task)
+                task_key, self._default_detail_view(task)
             )
             if return_view == self._default_detail_view(task):
-                self._detail_view_overrides.pop(task.issue_file, None)
+                self._detail_view_overrides.pop(task_key, None)
             else:
-                self._detail_view_overrides[task.issue_file] = return_view
+                self._detail_view_overrides[task_key] = return_view
             self._queue_state_refresh()
             return
 
-        self._report_return_views[task.issue_file] = current_view
-        self._detail_view_overrides[task.issue_file] = REPORT_VIEW
+        self._report_return_views[task_key] = current_view
+        self._detail_view_overrides[task_key] = REPORT_VIEW
         self._queue_state_refresh()
 
     def action_request_quit(self) -> None:
@@ -482,6 +484,7 @@ class JeevesHarnessApp(App[None]):
         return tuple(
             (
                 task.issue_file,
+                task.stable_key,
                 task.issue_title,
                 task.source_order,
                 task.iteration_number,
@@ -795,8 +798,8 @@ class JeevesHarnessApp(App[None]):
         if current_task is None:
             return DETAIL_VIEW
         if (
-            selected_task.issue_file == task.issue_file
-            and current_task.issue_file == task.issue_file
+            selected_task.stable_key == task.stable_key
+            and current_task.stable_key == task.stable_key
             and task.status == "in_progress"
         ):
             return PROGRESS_VIEW
@@ -804,7 +807,7 @@ class JeevesHarnessApp(App[None]):
 
     def _effective_detail_view(self, task: TuiTaskState) -> str:
         return self._detail_view_overrides.get(
-            task.issue_file, self._default_detail_view(task)
+            task.stable_key, self._default_detail_view(task)
         )
 
     def _current_task(self) -> TuiTaskState | None:
@@ -815,11 +818,11 @@ class JeevesHarnessApp(App[None]):
             return None
         return state.tasks[state.current_task_index]
 
-    def _detail_scroll_key(self) -> tuple[Path, str] | None:
+    def _detail_scroll_key(self) -> tuple[str, str] | None:
         task = self._selected_task()
         if task is None:
             return None
-        return (task.issue_file, self._effective_detail_view(task))
+        return (task.stable_key, self._effective_detail_view(task))
 
     def _should_auto_follow_progress(self, detail_column: VerticalScroll) -> bool:
         return detail_column.max_scroll_y - detail_column.scroll_y <= 1
@@ -893,7 +896,7 @@ class JeevesHarnessApp(App[None]):
         if (
             current_task is not None
             and footer_task is not None
-            and current_task.issue_file == footer_task.issue_file
+            and current_task.stable_key == footer_task.stable_key
         ):
             task_usage = state.current_task_usage_totals
         else:

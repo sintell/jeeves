@@ -40,6 +40,8 @@ def make_task(
     issue_number: int,
     title: str,
     *,
+    issue_file: Path | None = None,
+    issue_heading: str | None = None,
     source_order: int = 0,
     status: str = "todo",
     acceptance_completed: int = 0,
@@ -53,8 +55,9 @@ def make_task(
     failure_message: str | None = None,
 ) -> TuiTaskState:
     return TuiTaskState(
-        issue_file=Path(f"/tmp/issues/{issue_number:03d}.md"),
+        issue_file=issue_file or Path(f"/tmp/issues/{issue_number:03d}.md"),
         issue_title=title,
+        issue_heading=issue_heading,
         source_order=source_order,
         acceptance_completed=acceptance_completed,
         acceptance_total=acceptance_total,
@@ -576,6 +579,77 @@ def test_footer_shows_selected_completed_task_metrics(monkeypatch) -> None:
             assert "Task tokens: 7 (i:0 o:0 r:0 c:0/0)" in render_text(footer)
 
     asyncio.run(run())
+
+
+def test_same_file_selected_task_does_not_default_to_current_task_progress() -> None:
+    shared_issue_file = Path("/tmp/issues/048.md")
+    current_task = make_task(
+        48,
+        "First section",
+        issue_file=shared_issue_file,
+        issue_heading="# Issue 48: First section",
+        status="in_progress",
+        current_stage_name="implementation",
+    )
+    selected_task = make_task(
+        49,
+        "Second section",
+        issue_file=shared_issue_file,
+        issue_heading="# Issue 49: Second section",
+        source_order=1,
+        status="todo",
+    )
+    store = TuiSessionStateStore()
+    store.state.tasks = [current_task, selected_task]
+    store.state.current_task_index = 0
+    store.state.selected_task_index = 1
+
+    app = build_harness_app(store)
+
+    assert app._default_detail_view(selected_task) == "detail"
+    assert app._default_detail_view(current_task) == "detail"
+
+
+def test_footer_same_file_selected_task_uses_selected_identity_not_current(
+    monkeypatch,
+) -> None:
+    now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+    shared_issue_file = Path("/tmp/issues/048.md")
+
+    current_task = make_task(
+        48,
+        "First section",
+        issue_file=shared_issue_file,
+        issue_heading="# Issue 48: First section",
+        status="in_progress",
+    )
+    current_task.started_at = "2026-07-26T12:00:04+00:00"
+    current_task.usage_totals = UsageTotals(total_tokens=3)
+    selected_task = make_task(
+        49,
+        "Second section",
+        issue_file=shared_issue_file,
+        issue_heading="# Issue 49: Second section",
+        source_order=1,
+        status="completed",
+    )
+    selected_task.started_at = "2026-07-26T12:00:01+00:00"
+    selected_task.finished_at = "2026-07-26T12:00:09+00:00"
+    selected_task.usage_totals = UsageTotals(total_tokens=7)
+
+    store = TuiSessionStateStore()
+    store.state.status = "running"
+    store.state.started_at = "2026-07-26T12:00:00+00:00"
+    store.state.run_usage_totals = UsageTotals(total_tokens=10)
+    store.state.current_task_usage_totals = UsageTotals(total_tokens=3)
+    store.state.tasks = [current_task, selected_task]
+    store.state.current_task_index = 0
+    store.state.selected_task_index = 1
+
+    app = build_harness_app(store)
+
+    assert "Task tokens: 7 (i:0 o:0 r:0 c:0/0)" in app._footer_text()
 
 
 def test_footer_timer_refreshes_without_backend_events(monkeypatch) -> None:
@@ -1293,7 +1367,7 @@ def test_report_view_scroll_position_persists_for_long_report() -> None:
             assert isinstance(detail_column, VerticalScroll)
             assert "Subject 19" in render_text(commit_entry)
             assert len(commit_entries) == 20
-            assert app._detail_scroll_key() == (task.issue_file, "report")
+            assert app._detail_scroll_key() == (task.stable_key, "report")
 
     asyncio.run(run())
 

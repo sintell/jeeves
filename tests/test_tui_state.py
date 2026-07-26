@@ -189,6 +189,169 @@ def test_selection_noop_keeps_auto_follow_enabled() -> None:
     assert store.state.selected_task_index == 1
 
 
+def test_planned_refresh_insertion_before_current_preserves_current_identity() -> None:
+    store = TuiSessionStateStore()
+    current_issue = Path("/tmp/issues/041.md")
+    trailing_issue = Path("/tmp/issues/042.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=current_issue,
+                    issue_title="Current issue",
+                    issue_heading="# Issue 41: Current issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=trailing_issue,
+                    issue_title="Trailing issue",
+                    issue_heading="# Issue 42: Trailing issue",
+                    status="Open",
+                    source_order=2,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=current_issue,
+            issue_title="Current issue",
+            issue_heading="# Issue 41: Current issue",
+            status="selected",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/040.md"),
+                    issue_title="Inserted issue",
+                    issue_heading="# Issue 40: Inserted issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=current_issue,
+                    issue_title="Current issue",
+                    issue_heading="# Issue 41: Current issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=trailing_issue,
+                    issue_title="Trailing issue",
+                    issue_heading="# Issue 42: Trailing issue",
+                    status="Open",
+                    source_order=2,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    assert store.state.current_task_index == 1
+    assert store.state.selected_task_index == 1
+    assert store.state.tasks[1].issue_file == current_issue
+    assert store.state.tasks[1].issue_heading == "# Issue 41: Current issue"
+
+
+def test_planned_refresh_insertion_before_selected_preserves_manual_selection() -> None:
+    store = TuiSessionStateStore()
+    current_issue = Path("/tmp/issues/041.md")
+    selected_issue = Path("/tmp/issues/042.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=current_issue,
+                    issue_title="Current issue",
+                    issue_heading="# Issue 41: Current issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=selected_issue,
+                    issue_title="Selected issue",
+                    issue_heading="# Issue 42: Selected issue",
+                    status="Open",
+                    source_order=2,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=current_issue,
+            issue_title="Current issue",
+            issue_heading="# Issue 41: Current issue",
+            status="selected",
+        )
+    )
+    assert store.select_task_by_index(1) is True
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/040.md"),
+                    issue_title="Inserted issue",
+                    issue_heading="# Issue 40: Inserted issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=current_issue,
+                    issue_title="Current issue",
+                    issue_heading="# Issue 41: Current issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=selected_issue,
+                    issue_title="Selected issue",
+                    issue_heading="# Issue 42: Selected issue",
+                    status="Open",
+                    source_order=2,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    assert store.state.current_task_index == 1
+    assert store.state.selected_task_index == 2
+    assert store.state.tasks[2].issue_file == selected_issue
+    assert store.state.tasks[2].issue_heading == "# Issue 42: Selected issue"
+
+
 def test_worktree_live_events_merge_into_existing_planned_task() -> None:
     store = TuiSessionStateStore()
     original_issue = Path("/tmp/issues/055.md")
@@ -244,6 +407,52 @@ def test_worktree_live_events_merge_into_existing_planned_task() -> None:
     assert task.acceptance_criteria_items == acceptance_items
     assert task.acceptance_completed == 0
     assert task.acceptance_total == 1
+
+
+def test_same_file_sections_stay_distinct_when_live_events_arrive() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/048.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="First section",
+                    issue_heading="# Issue 48: First section",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Second section",
+                    issue_heading="# Issue 49: Second section",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Second section",
+            issue_heading="# Issue 49: Second section",
+            status="selected",
+        )
+    )
+
+    assert len(store.state.tasks) == 2
+    assert store.state.current_task_index == 1
+    assert store.state.tasks[0].status == "todo"
+    assert store.state.tasks[1].status == "in_progress"
+    assert store.state.tasks[1].issue_heading == "# Issue 49: Second section"
 
 
 def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -> None:

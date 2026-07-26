@@ -1,0 +1,24 @@
+# Issue 66: Preserve TUI current task across planned refreshes
+
+- **Type**: Harness TUI state
+- **Status**: Done
+- **Priority**: Next
+- **Blocked by**: Issue 40, Issue 45, Issue 53
+- **Related issues**: Builds on the TUI state store from Issue 40, runtime current-task events from Issue 45, and folder refresh behavior from Issue 53. Complements stable path alias handling from Issue 55 and exact issue-section refresh behavior from Issue 57. Visible `Task N` label rendering is tracked separately by Issue 54.
+- **Problem**: When new issues are added while the TUI is running, planned-task snapshots can insert or reorder cards before the active issue. `TuiSessionStateStore` stores selected and current tasks as list indexes, so a list rebuild can make the old index point at a different issue. The left task column can then mark the wrong issue as current or selected, and events for multiple issue sections in one file can merge through file-only lookup.
+- **What to build**: Preserve current and selected TUI tasks by stable issue identity whenever planned tasks are refreshed, sorted, or reindexed.
+- **Action plan**: Add stable TUI task identity from canonical issue-file alias plus exact heading, falling back to title when heading is missing. Use identity lookup when merging planned snapshots and live events, capture current/selected task identity before task-list rebuilds, and restore `current_task_index` plus `selected_task_index` after sorting. Keep file-only lookup only for legacy events with no heading and no title. Update detail/footer view state keys to use stable task identity. Run `poetry run pytest tests/test_tui_state.py tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added stable TUI task identity keyed by canonical issue path plus heading-or-title, used it to merge planned snapshots and live events, restored current/selected indexes after refresh by identity, and moved detail/report/footer comparisons off issue-file-only equality. Added regressions for planned insertion before current and selected tasks, same-file multi-section tasks, and same-file footer/detail behavior. Passed `poetry run pytest tests/test_tui_state.py tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Adding a new planned issue before the current task does not move the current highlight to another issue.
+  - [x] Adding a new planned issue before a manually selected non-current task preserves that manual selection.
+  - [x] Planned snapshot refreshes restore `current_task_index` and `selected_task_index` by stable issue identity after sorting.
+  - [x] Multiple actionable issue sections in the same markdown file remain distinct TUI tasks and do not overwrite each other's current or selected state.
+  - [x] Live runtime events still merge with their planned task when original and execution issue-file aliases differ.
+  - [x] TUI detail/progress defaults and footer current-task usage comparisons use stable task identity instead of issue-file-only equality.
+  - [x] Existing keyboard and mouse selection behavior remains unchanged for the currently rendered task list.
+  - [x] Tests cover planned refresh insertion before current, planned refresh insertion before selected, same-file multiple issue sections, and worktree alias merging.
+  - [x] `poetry run pytest tests/test_tui_state.py tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change issue selection order or issue parser syntax. Do not renumber issue files. Do not change visible task-card `Task N` labels beyond what Issue 54 covers.

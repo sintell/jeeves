@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from jeeves_core.issue_identity import normalized_issue_file
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
     find_issue_section_by_heading,
@@ -64,6 +65,35 @@ def _resolve_manifest_path(artifact_dir: Path, value: object) -> Path | None:
     if path.is_absolute():
         return path
     return artifact_dir / path
+
+
+def _task_identity_key(
+    issue_file: Path,
+    *,
+    issue_heading: str | None = None,
+    issue_title: str | None = None,
+) -> str:
+    if issue_heading:
+        suffix = f"heading\0{issue_heading}"
+    elif issue_title:
+        suffix = f"title\0{issue_title}"
+    else:
+        suffix = "file"
+    return f"{normalized_issue_file(issue_file)}\0{suffix}"
+
+
+def _task_identity_candidates(
+    issue_files: tuple[Path, ...],
+    *,
+    issue_heading: str | None = None,
+    issue_title: str | None = None,
+) -> tuple[str, ...]:
+    return tuple(
+        _task_identity_key(
+            issue_file, issue_heading=issue_heading, issue_title=issue_title
+        )
+        for issue_file in issue_files
+    )
 
 
 def _manifest_issue_file_candidates(
@@ -206,6 +236,14 @@ class TuiTaskState:
     finished_at: str | None = None
     last_updated_at: str | None = None
 
+    @property
+    def stable_key(self) -> str:
+        return _task_identity_key(
+            self.issue_file,
+            issue_heading=self.issue_heading,
+            issue_title=self.issue_title,
+        )
+
 
 @dataclass
 class TuiSessionState:
@@ -226,6 +264,7 @@ class TuiSessionStateStore:
     def __init__(self, *, max_live_messages: int = 200) -> None:
         self.max_live_messages = max_live_messages
         self.state = TuiSessionState()
+        self._task_index_by_identity: dict[str, int] = {}
         self._task_index_by_file: dict[Path, int] = {}
         self._listeners: list[Callable[[], None]] = []
         self._selection_follows_current = True
@@ -307,7 +346,7 @@ class TuiSessionStateStore:
                 task.machine_state = event.status
                 task.started_at = task.started_at or event.timestamp
                 task.last_updated_at = event.timestamp
-                self._set_current_task(task.issue_file)
+                self._set_current_task(task)
                 self.state.current_stage_name = None
                 self.state.current_task_usage_totals = UsageTotals()
                 self._refresh_consumed_iterations()
@@ -328,7 +367,7 @@ class TuiSessionStateStore:
                 task.last_updated_at = event.timestamp
                 if task.status in {"completed", "failed", "interrupted"}:
                     task.finished_at = event.timestamp
-                self._set_current_task(task.issue_file)
+                self._set_current_task(task)
                 if (
                     task.status in {"failed", "interrupted", "completed"}
                     and event.stage_name is not None
@@ -371,7 +410,7 @@ class TuiSessionStateStore:
                     and event.final_report_text is not None
                 ):
                     self._capture_report_text(stage_task, event.final_report_text)
-                self._set_current_task(stage_task.issue_file)
+                self._set_current_task(stage_task)
                 self.state.current_stage_name = event.stage_name
                 state_changed = True
                 return
@@ -691,10 +730,12 @@ class TuiSessionStateStore:
     def _apply_planned_tasks(
         self, planned_tasks: tuple[PlannedTaskObserverEntry, ...]
     ) -> None:
+        current_task_key = self._indexed_task_key(self.state.current_task_index)
+        selected_task_key = self._indexed_task_key(self.state.selected_task_index)
         preserved_task_ids: set[int] = set()
         tasks: list[TuiTaskState] = []
         for entry in sorted(planned_tasks, key=lambda item: item.source_order):
-            task = self._task_for_issue_file(entry.issue_file)
+            task = self._task_for_planned_entry(entry)
             if task is None:
                 task = TuiTaskState(
                     issue_file=entry.issue_file,
@@ -727,7 +768,10 @@ class TuiSessionStateStore:
 
         self.state.tasks = tasks
         self._refresh_consumed_iterations()
-        self._reindex_tasks()
+        self._reindex_tasks(
+            current_task_key=current_task_key,
+            selected_task_key=selected_task_key,
+        )
         if not self.state.tasks:
             self.state.selected_task_index = None
             self.state.current_task_index = None
@@ -845,10 +889,8 @@ class TuiSessionStateStore:
             return current_task
 
         preferred_issue_file = self._preferred_event_issue_file(event, issue_files)
-        for issue_file in issue_files:
-            task = self._task_for_issue_file(issue_file)
-            if task is None:
-                continue
+        task = self._task_for_event(event, issue_files)
+        if task is not None:
             self._register_task_aliases(task, issue_files)
             if preferred_issue_file is not None:
                 self._set_task_issue_file(task, preferred_issue_file)
@@ -916,6 +958,83 @@ class TuiSessionStateStore:
         if task_index is None:
             return None
         return self.state.tasks[task_index]
+
+    def _task_for_planned_entry(
+        self, entry: PlannedTaskObserverEntry
+    ) -> TuiTaskState | None:
+        task = self._task_for_identity_candidates(
+            (entry.issue_file,),
+            issue_heading=entry.issue_heading,
+            issue_title=entry.issue_title,
+        )
+        if task is not None:
+            return task
+        if entry.issue_heading is None:
+            return self._task_for_unique_issue_title(
+                (entry.issue_file,), issue_title=entry.issue_title
+            )
+        return None
+
+    def _task_for_event(
+        self, event: HarnessEvent, issue_files: tuple[Path, ...]
+    ) -> TuiTaskState | None:
+        task = self._task_for_identity_candidates(
+            issue_files,
+            issue_heading=event.issue_heading,
+            issue_title=event.issue_title,
+        )
+        if task is not None:
+            return task
+        if event.issue_heading is None and event.issue_title is not None:
+            task = self._task_for_unique_issue_title(
+                issue_files, issue_title=event.issue_title
+            )
+            if task is not None:
+                return task
+        if event.issue_heading is not None or event.issue_title is not None:
+            return None
+        for issue_file in issue_files:
+            task = self._task_for_issue_file(issue_file)
+            if task is not None:
+                return task
+        return None
+
+    def _task_for_identity_candidates(
+        self,
+        issue_files: tuple[Path, ...],
+        *,
+        issue_heading: str | None = None,
+        issue_title: str | None = None,
+    ) -> TuiTaskState | None:
+        for identity_key in _task_identity_candidates(
+            issue_files,
+            issue_heading=issue_heading,
+            issue_title=issue_title,
+        ):
+            task_index = self._task_index_by_identity.get(identity_key)
+            if task_index is None:
+                continue
+            return self.state.tasks[task_index]
+        return None
+
+    def _task_for_unique_issue_title(
+        self, issue_files: tuple[Path, ...], *, issue_title: str
+    ) -> TuiTaskState | None:
+        matches: list[TuiTaskState] = []
+        seen_task_ids: set[int] = set()
+        for issue_file in issue_files:
+            for task in self.state.tasks:
+                if id(task) in seen_task_ids:
+                    continue
+                if issue_title != task.issue_title:
+                    continue
+                if issue_file not in self._task_issue_files(task):
+                    continue
+                matches.append(task)
+                seen_task_ids.add(id(task))
+        if len(matches) == 1:
+            return matches[0]
+        return None
 
     def _register_task_aliases(
         self, task: TuiTaskState, issue_files: tuple[Path, ...]
@@ -1005,8 +1124,8 @@ class TuiSessionStateStore:
         with self._consumed_iterations_lock:
             self._consumed_iterations = consumed_iterations
 
-    def _set_current_task(self, issue_file: Path) -> None:
-        task_index = self._task_index_by_file[issue_file]
+    def _set_current_task(self, task: TuiTaskState) -> None:
+        task_index = self._task_index_by_identity[task.stable_key]
         self.state.current_task_index = task_index
         if self._selection_follows_current or self.state.selected_task_index is None:
             self.state.selected_task_index = task_index
@@ -1048,36 +1167,38 @@ class TuiSessionStateStore:
             return None
         return self.state.tasks[self.state.current_task_index]
 
-    def _reindex_tasks(self) -> None:
-        current_issue_file = None
-        selected_issue_file = None
-        if (
-            self.state.current_task_index is not None
-            and self.state.current_task_index < len(self.state.tasks)
-        ):
-            current_issue_file = self.state.tasks[
-                self.state.current_task_index
-            ].issue_file
-        if (
-            self.state.selected_task_index is not None
-            and self.state.selected_task_index < len(self.state.tasks)
-        ):
-            selected_issue_file = self.state.tasks[
-                self.state.selected_task_index
-            ].issue_file
+    def _indexed_task_key(self, index: int | None) -> str | None:
+        if index is None or not 0 <= index < len(self.state.tasks):
+            return None
+        return self.state.tasks[index].stable_key
+
+    def _reindex_tasks(
+        self,
+        *,
+        current_task_key: str | None = None,
+        selected_task_key: str | None = None,
+    ) -> None:
+        if current_task_key is None:
+            current_task_key = self._indexed_task_key(self.state.current_task_index)
+        if selected_task_key is None:
+            selected_task_key = self._indexed_task_key(self.state.selected_task_index)
         self.state.tasks.sort(key=lambda task: task.source_order)
+        self._task_index_by_identity = {}
         self._task_index_by_file = {}
         for index, task in enumerate(self.state.tasks):
+            self._task_index_by_identity[task.stable_key] = index
             for issue_file in self._task_issue_files(task):
                 self._task_index_by_file[issue_file] = index
-        if current_issue_file is not None:
-            self.state.current_task_index = self._task_index_by_file[current_issue_file]
+        if current_task_key is not None:
+            self.state.current_task_index = self._task_index_by_identity.get(
+                current_task_key
+            )
         elif not self.state.tasks:
             self.state.current_task_index = None
-        if selected_issue_file is not None:
-            self.state.selected_task_index = self._task_index_by_file[
-                selected_issue_file
-            ]
+        if selected_task_key is not None:
+            self.state.selected_task_index = self._task_index_by_identity.get(
+                selected_task_key
+            )
         elif self.state.tasks:
             self.state.selected_task_index = 0
         else:
