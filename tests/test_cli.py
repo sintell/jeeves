@@ -3351,6 +3351,71 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
     assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
 
 
+def test_tui_worker_suppression_does_not_swallow_main_thread_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store
+
+        def run_while_worker_active(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_started.wait(timeout=5)
+            print("main thread output should remain visible")
+            release_worker.set()
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_while_worker_active,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del observer, command_line_inputs, cancellation_handle
+        print("worker stdout should stay off the TUI screen")
+        print("worker stderr should stay off the TUI screen", file=sys.stderr)
+        worker_started.set()
+        assert release_worker.wait(timeout=5)
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    main(["ignored"])
+
+    output = capsys.readouterr()
+    assert "main thread output should remain visible" in output.out
+    assert "worker stdout should stay off the TUI screen" not in output.out
+    assert "worker stderr should stay off the TUI screen" not in output.err
+
+
 def test_run_iteration_emits_failure_event_when_quality_gate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

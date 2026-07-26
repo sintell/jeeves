@@ -7,6 +7,7 @@ import sys
 import textwrap
 import threading
 from contextlib import contextmanager
+from typing import TextIO
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
@@ -15,8 +16,103 @@ ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _TERMINAL_OUTPUT_STATE = threading.local()
 
 
+class ThreadScopedStreamProxy:
+    def __init__(self, stream: TextIO) -> None:
+        self._default_stream = stream
+        self._local = threading.local()
+
+    def set_default_stream(self, stream: TextIO) -> None:
+        self._default_stream = stream
+
+    def push_stream(self, stream: TextIO) -> None:
+        stack = list(getattr(self._local, "stack", ()))
+        stack.append(stream)
+        self._local.stack = stack
+
+    def pop_stream(self) -> None:
+        stack = list(getattr(self._local, "stack", ()))
+        if not stack:
+            return
+        stack.pop()
+        self._local.stack = stack
+
+    @property
+    def _stream(self) -> TextIO:
+        stack = getattr(self._local, "stack", None)
+        if stack:
+            return stack[-1]
+        return self._default_stream
+
+    def write(self, data: str) -> int:
+        return self._stream.write(data)
+
+    def writelines(self, lines: list[str]) -> None:
+        self._stream.writelines(lines)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return self._stream.isatty()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+
+_STDOUT_PROXY: ThreadScopedStreamProxy | None = None
+_STDERR_PROXY: ThreadScopedStreamProxy | None = None
+_THREAD_STREAM_PROXY_LOCK = threading.Lock()
+_THREAD_STREAM_PROXY_DEPTH = 0
+
+
 def terminal_output_suppressed() -> bool:
     return bool(getattr(_TERMINAL_OUTPUT_STATE, "suppressed", False))
+
+
+def _ensure_thread_scoped_stream_proxies() -> tuple[
+    ThreadScopedStreamProxy, ThreadScopedStreamProxy
+]:
+    global _STDOUT_PROXY, _STDERR_PROXY
+    if _STDOUT_PROXY is None:
+        _STDOUT_PROXY = ThreadScopedStreamProxy(sys.stdout)
+    else:
+        _STDOUT_PROXY.set_default_stream(sys.stdout)
+    if _STDERR_PROXY is None:
+        _STDERR_PROXY = ThreadScopedStreamProxy(sys.stderr)
+    else:
+        _STDERR_PROXY.set_default_stream(sys.stderr)
+    return _STDOUT_PROXY, _STDERR_PROXY
+
+
+@contextmanager
+def capture_current_thread_output(
+    stdout: TextIO, stderr: TextIO | None = None
+):
+    global _THREAD_STREAM_PROXY_DEPTH
+    stderr = stderr or stdout
+    stdout_proxy, stderr_proxy = _ensure_thread_scoped_stream_proxies()
+    original_stdout = sys.stdout
+    original_stderr = sys.stderr
+    with _THREAD_STREAM_PROXY_LOCK:
+        if _THREAD_STREAM_PROXY_DEPTH == 0:
+            sys.stdout = stdout_proxy
+            sys.stderr = stderr_proxy
+        _THREAD_STREAM_PROXY_DEPTH += 1
+    stdout_proxy.push_stream(stdout)
+    stderr_proxy.push_stream(stderr)
+    try:
+        yield
+    finally:
+        stdout_proxy.pop_stream()
+        stderr_proxy.pop_stream()
+        with _THREAD_STREAM_PROXY_LOCK:
+            _THREAD_STREAM_PROXY_DEPTH -= 1
+            if _THREAD_STREAM_PROXY_DEPTH == 0:
+                sys.stdout = original_stdout
+                sys.stderr = original_stderr
 
 
 @contextmanager

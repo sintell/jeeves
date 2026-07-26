@@ -1,13 +1,13 @@
 # Issue 52: Suppress plain output while TUI is active
 
 - **Type**: Harness TUI runtime
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 36, Issue 45
 - **Related issues**: Builds on the TUI runtime integration from Issue 45 and complements the live progress rendering work in Issue 47.
 - **Problem**: Plain CLI output can still appear above or over the Textual screen while TUI mode is active, making the interface visually noisy and hard to read.
 - **What to build**: Ensure stdout/stderr produced by the harness and backend while the TUI is running does not leak onto the terminal screen.
-- **Action plan**: Add a TUI-only terminal output suppression context around the background worker, route backend URL/debug/live updates through observer events instead of direct prints, keep worker stdout/stderr captured without changing plain mode artifacts, and verify with pytest plus `poetry run ruff check .` and `poetry run mypy`.
-- **Results**: Added a TUI-thread terminal suppression guard used by the background worker, stopped OpenCode live/debug/web-url prints from writing to the terminal while TUI mode is active, kept plain mode output unchanged, and added coverage for successful TUI runs, failed TUI runs, backend startup output suppression, and suppressed live renderer/debug behavior. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Replace the TUI worker's process-global stdio redirection with thread-scoped capture layered on the existing terminal suppression guard, prove main-thread output still reaches the active TUI while worker prints stay hidden, and verify with `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added thread-scoped stdout/stderr proxy capture for the TUI worker so worker prints stay off the terminal without swallowing main-thread or Textual writes, kept the earlier observer-based TUI rendering behavior intact, and added regression coverage that main-thread output still passes through while worker output is suppressed. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] No plain CLI output appears above or inside the Textual screen while TUI mode is active.
   - [x] Backend web URL, assistant text, thoughts, tool calls, debug diagnostics, and failures remain visible through TUI state instead of direct terminal output.
@@ -18,4 +18,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Replace the TUI worker's process-global `redirect_stdout`/`redirect_stderr` wrapper with worker-scoped suppression/capture so main-thread or Textual writes from other threads cannot be swallowed while the TUI is active.
 - **Non-goals**: Do not hide final CLI errors after the TUI exits. Do not change non-TUI terminal rendering.

@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -56,7 +56,7 @@ from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
-from jeeves_core.terminal import suppress_terminal_output
+from jeeves_core.terminal import capture_current_thread_output, suppress_terminal_output
 from jeeves_core.tui_state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
@@ -435,8 +435,7 @@ def run_with_tui(
             try:
                 with (
                     suppress_terminal_output(),
-                    redirect_stdout(suppressed_output),
-                    redirect_stderr(suppressed_output),
+                    capture_current_thread_output(suppressed_output),
                 ):
                     worker_result.exit_code = _run_configured_main(
                         config,
