@@ -180,6 +180,15 @@ class JeevesHarnessApp(App[None]):
     BINDINGS = [
         Binding("up", "select_previous_task", "Previous task"),
         Binding("down", "select_next_task", "Next task"),
+        Binding("pageup", "scroll_detail_page_up", "Main pane up", priority=True),
+        Binding(
+            "pagedown",
+            "scroll_detail_page_down",
+            "Main pane down",
+            priority=True,
+        ),
+        Binding("home", "scroll_detail_home", "Main pane top", priority=True),
+        Binding("end", "scroll_detail_end", "Main pane bottom", priority=True),
         Binding("ctrl+q", "request_quit", "Quit"),
         Binding(
             "tab",
@@ -228,11 +237,19 @@ class JeevesHarnessApp(App[None]):
 
     #harness-columns.compact .panel {
         width: 100%;
-        height: auto;
         min-height: 8;
     }
 
+    #harness-columns.compact #task-column {
+        height: 1fr;
+    }
+
+    #harness-columns.compact #detail-column {
+        height: 1fr;
+    }
+
     .panel-title {
+        height: auto;
         margin-bottom: 1;
         text-style: bold;
         color: $accent;
@@ -276,14 +293,21 @@ class JeevesHarnessApp(App[None]):
 
     .detail-block {
         width: 100%;
+        height: auto;
         margin-bottom: 1;
         padding-bottom: 1;
         border-bottom: solid $panel;
     }
 
     .detail-heading {
+        height: auto;
         text-style: bold;
         color: $text;
+    }
+
+    #detail-body {
+        width: 100%;
+        height: auto;
     }
 
     #harness-footer {
@@ -318,6 +342,7 @@ class JeevesHarnessApp(App[None]):
         self._detail_view_overrides: dict[str, str] = {}
         self._report_return_views: dict[str, str] = {}
         self._detail_scroll_context: tuple[str, str] | None = None
+        self._detail_scroll_restore_token = 0
         self._commit_report_cache: dict[
             tuple[Path, int | None, Path | None, int | None, Path | None, str | None],
             str,
@@ -359,6 +384,18 @@ class JeevesHarnessApp(App[None]):
 
     def action_select_previous_task(self) -> None:
         self.state_store.select_previous_task()
+
+    def action_scroll_detail_page_up(self) -> None:
+        self._detail_column().scroll_page_up(animate=False)
+
+    def action_scroll_detail_page_down(self) -> None:
+        self._detail_column().scroll_page_down(animate=False)
+
+    def action_scroll_detail_home(self) -> None:
+        self._detail_column().scroll_home(animate=False, immediate=True, y_axis=True)
+
+    def action_scroll_detail_end(self) -> None:
+        self._detail_column().scroll_end(animate=False, immediate=True, y_axis=True)
 
     def select_task(self, task_index: int) -> None:
         self.state_store.select_task_by_index(task_index)
@@ -429,25 +466,17 @@ class JeevesHarnessApp(App[None]):
                 scroll_y = detail_column.scroll_y
                 auto_follow_progress = self._should_auto_follow_progress(detail_column)
                 detail_context = self._detail_scroll_key()
+                previous_context = self._detail_scroll_context
                 await detail_body.remove_children()
                 await detail_body.mount_all(self._detail_widgets())
                 self._detail_region_signature = detail_signature
-                if detail_context != self._detail_scroll_context:
-                    if (
-                        detail_context is not None
-                        and detail_context[1] == PROGRESS_VIEW
-                    ):
-                        detail_column.scroll_end(animate=False)
-                    else:
-                        detail_column.scroll_to(y=0, animate=False)
-                elif detail_context is not None and detail_context[1] == PROGRESS_VIEW:
-                    if auto_follow_progress:
-                        detail_column.scroll_end(animate=False)
-                    else:
-                        detail_column.scroll_to(y=scroll_y, animate=False)
-                else:
-                    detail_column.scroll_to(y=scroll_y, animate=False)
                 self._detail_scroll_context = detail_context
+                self._schedule_detail_scroll_restore(
+                    detail_context=detail_context,
+                    previous_context=previous_context,
+                    scroll_y=scroll_y,
+                    auto_follow_progress=auto_follow_progress,
+                )
 
             footer_signature = self._footer_text()
             if footer_signature != self._footer_region_signature:
@@ -534,6 +563,43 @@ class JeevesHarnessApp(App[None]):
             return
 
         task_column.scroll_to_widget(task_card, animate=False, immediate=True)
+
+    def _detail_column(self) -> VerticalScroll:
+        return self.query_one("#detail-column", VerticalScroll)
+
+    def _schedule_detail_scroll_restore(
+        self,
+        *,
+        detail_context: tuple[str, str] | None,
+        previous_context: tuple[str, str] | None,
+        scroll_y: float,
+        auto_follow_progress: bool,
+    ) -> None:
+        self._detail_scroll_restore_token += 1
+        restore_token = self._detail_scroll_restore_token
+
+        def restore() -> None:
+            if (
+                restore_token != self._detail_scroll_restore_token
+                or not self.is_attached
+            ):
+                return
+            detail_column = self._detail_column()
+            if detail_context != previous_context:
+                if detail_context is not None and detail_context[1] == PROGRESS_VIEW:
+                    detail_column.scroll_end(animate=False, immediate=True, y_axis=True)
+                else:
+                    detail_column.scroll_to(y=0, animate=False, immediate=True)
+                return
+            if detail_context is not None and detail_context[1] == PROGRESS_VIEW:
+                if auto_follow_progress:
+                    detail_column.scroll_end(animate=False, immediate=True, y_axis=True)
+                else:
+                    detail_column.scroll_to(y=scroll_y, animate=False, immediate=True)
+                return
+            detail_column.scroll_to(y=scroll_y, animate=False, immediate=True)
+
+        self.call_after_refresh(restore)
 
     def _detail_widgets(self) -> list[Widget]:
         task = self._selected_task()

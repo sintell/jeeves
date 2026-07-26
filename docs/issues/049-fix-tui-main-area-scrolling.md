@@ -1,21 +1,22 @@
 # Issue 49: Fix TUI main area scrolling
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 41, Issue 43, Issue 45
 - **Related issues**: Fixes the live progress scrolling behavior introduced in Issue 43.
 - **Problem**: Long logs in the main detail/progress area can become inaccessible once they reach the screen edge, especially in compact layouts and after frequent live refreshes.
 - **What to build**: Make the main area reliably scrollable, keep auto-follow behavior for live progress, and add keyboard bindings for scrolling the main pane.
-- **Action plan**: Constrain the detail pane height in normal and compact layouts, preserve the existing `VerticalScroll` container, add app-level `PageUp`, `PageDown`, `Home`, and `End` bindings for the main pane, and defer auto-follow scrolling until after Textual has recalculated layout.
+- **Action plan**: Keep `#detail-column` as the main `VerticalScroll` container, constrain stacked compact-panel heights so the main pane keeps a real viewport, add app-level `PageUp`/`PageDown`/`Home`/`End` bindings that target the detail pane, defer detail scroll restoration until after refresh/layout settles, and cover normal-layout scroll, compact-layout scroll, keyboard bindings, and progress auto-follow with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Kept the main detail pane on `#detail-column` and fixed its scroll sizing by making `#detail-body` expand to content while keeping the pane viewport-constrained in normal and compact layouts. Added app-level `PageUp`, `PageDown`, `Home`, and `End` bindings for the main pane, deferred detail-scroll restore/auto-follow until after refresh layout settles, and added TUI regressions for normal-layout scrolling, compact-layout scrolling, keyboard scrolling, and live auto-follow behavior. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] The detail/progress column remains height-constrained and scrollable in normal layout.
-  - [ ] The detail/progress panel remains height-constrained and scrollable in compact layout.
-  - [ ] Long progress logs can be scrolled manually after they exceed visible height.
-  - [ ] Live progress auto-follows new entries while the user is already at the bottom.
-  - [ ] Auto-follow stops when the user scrolls away from the bottom.
-  - [ ] `PageUp`, `PageDown`, `Home`, and `End` scroll the main detail/progress area.
-  - [ ] Tests cover long log scrolling, compact layout scrolling, keyboard bindings, and auto-follow after refresh.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The detail/progress column remains height-constrained and scrollable in normal layout.
+  - [x] The detail/progress panel remains height-constrained and scrollable in compact layout.
+  - [x] Long progress logs can be scrolled manually after they exceed visible height.
+  - [x] Live progress auto-follows new entries while the user is already at the bottom.
+  - [x] Auto-follow stops when the user scrolls away from the bottom.
+  - [x] `PageUp`, `PageDown`, `Home`, and `End` scroll the main detail/progress area.
+  - [x] Tests cover long log scrolling, compact layout scrolling, keyboard bindings, and auto-follow after refresh.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not replace the two-column layout. Do not add mouse-only controls.

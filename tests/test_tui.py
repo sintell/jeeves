@@ -184,6 +184,46 @@ def test_small_terminal_switches_to_stacked_compact_layout() -> None:
     asyncio.run(run())
 
 
+def test_detail_column_stays_scrollable_in_normal_layout() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            49,
+            "Fix TUI main area scrolling",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        for index in range(30):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+
+            assert detail_column.size.height < app.size.height
+            assert detail_column.max_scroll_y > 0
+
+            detail_column.scroll_page_down(animate=False)
+            await pilot.pause()
+
+            assert detail_column.scroll_y > 0
+
+    asyncio.run(run())
+
+
 def test_planned_tasks_render_in_left_column_when_available() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -831,6 +871,48 @@ def test_completed_task_cards_keep_completed_class_in_compact_layout() -> None:
             assert completed_card.has_class("is-completed")
             assert completed_card.has_class("is-selected")
             assert current_card.has_class("is-current")
+
+    asyncio.run(run())
+
+
+def test_detail_column_stays_scrollable_in_compact_layout() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            49,
+            "Fix TUI main area scrolling",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        for index in range(30):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 12)) as pilot:
+            columns = app.query_one("#harness-columns", Horizontal)
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+
+            assert columns.has_class("compact")
+            assert detail_column.size.height < app.size.height
+            assert detail_column.max_scroll_y > 0
+
+            detail_column.scroll_page_down(animate=False)
+            await pilot.pause()
+
+            assert detail_column.scroll_y > 0
 
     asyncio.run(run())
 
@@ -1508,6 +1590,112 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
             await pilot.pause()
 
             assert detail_column.scroll_y == detail_column.max_scroll_y
+
+    asyncio.run(run())
+
+
+def test_live_progress_auto_scroll_follows_after_refresh_when_at_bottom() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            49,
+            "Fix TUI main area scrolling",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        for index in range(20):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 10)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:01:00Z",
+                    event_type="backend_text",
+                    message="line 20",
+                    stage_name="implementation",
+                )
+            )
+            store.notify_changed()
+            await pilot.pause()
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+    asyncio.run(run())
+
+
+def test_page_keys_scroll_main_detail_pane() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            49,
+            "Fix TUI main area scrolling",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        for index in range(30):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+
+            await pilot.press("home")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == 0
+
+            await pilot.press("pagedown")
+            await pilot.pause()
+
+            assert detail_column.scroll_y > 0
+
+            await pilot.press("end")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+            await pilot.press("pageup")
+            await pilot.pause()
+
+            assert detail_column.scroll_y < detail_column.max_scroll_y
+
+            await pilot.press("home")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == 0
 
     asyncio.run(run())
 
