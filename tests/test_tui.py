@@ -593,6 +593,40 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
     asyncio.run(run())
 
 
+def test_tab_key_toggles_detail_view_in_live_session() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            43,
+            "Show current task progress log",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            implementation_report_text="Implemented issue: Example",
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(80, 12)) as pilot:
+            detail_summary = app.query_one("#detail-summary", Static)
+            assert "View: live progress" in str(detail_summary.renderable)
+
+            await pilot.press("tab")
+            await pilot.pause()
+
+            detail_summary = app.query_one("#detail-summary", Static)
+            implementation_report = app.query_one(
+                "#detail-implementation-report", Static
+            )
+            assert "View: details" in str(detail_summary.renderable)
+            assert "Implemented issue: Example" in str(implementation_report.renderable)
+
+    asyncio.run(run())
+
+
 def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
