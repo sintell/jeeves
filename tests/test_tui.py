@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.widgets import Static
@@ -139,16 +139,18 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
         async with app.run_test(size=(120, 32)) as pilot:
             screen = app.query_one("#harness-screen")
             columns = app.query_one("#harness-columns", Horizontal)
-            task_column = app.query_one("#task-column", VerticalScroll)
+            task_panel = app.query_one("#task-column-panel", Vertical)
             detail_column = app.query_one("#detail-column", VerticalScroll)
+            completed_count = app.query_one("#task-completed-count", Static)
             footer = app.query_one("#harness-footer", Static)
             empty_state = app.query_one("#task-empty-state", Static)
             detail_placeholder = app.query_one("#detail-placeholder", Static)
 
             assert screen.id == "harness-screen"
-            assert task_column.has_class("panel")
+            assert task_panel.has_class("panel")
             assert detail_column.has_class("panel")
             assert not columns.has_class("compact")
+            assert render_text(completed_count) == "0 completed"
             assert render_text(empty_state) == (
                 "No planned tasks yet.\nWatching issue source for changes."
             )
@@ -380,10 +382,12 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 for widget in app.query(Static)
                 if widget.has_class("task-card")
             ]
+            completed_count = app.query_one("#task-completed-count", Static)
             detail_summary = app.query_one("#detail-summary", Static)
             footer = app.query_one("#harness-footer", Static)
 
             assert len(task_cards) == 1
+            assert render_text(completed_count) == "0 completed"
             assert render_text(task_cards[0]) == (
                 "Build Textual two-column layout\n"
                 "Task 1\n"
@@ -401,6 +405,121 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
             )
+
+    asyncio.run(run())
+
+
+def test_completed_count_tracks_current_anchor_and_skips_non_completed_tasks() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(70, "Done 1", source_order=0, status="completed"),
+            make_task(71, "Failed", source_order=1, status="failed"),
+            make_task(72, "Done 2", source_order=2, status="completed"),
+            make_task(73, "Interrupted", source_order=3, status="interrupted"),
+            make_task(74, "Todo", source_order=4, status="todo"),
+            make_task(75, "Current", source_order=5, status="in_progress"),
+        ]
+        store.state.selected_task_index = 5
+        store.state.current_task_index = 5
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            completed_count = app.query_one("#task-completed-count", Static)
+            await pilot.pause()
+
+            assert render_text(completed_count) == "2 completed"
+
+            task_column.scroll_end(animate=False, immediate=True)
+            await pilot.pause()
+
+            assert render_text(completed_count) == "2 completed"
+
+    asyncio.run(run())
+
+
+def test_completed_count_supports_singular_value() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(80, "Done", source_order=0, status="completed"),
+            make_task(81, "Current", source_order=1, status="in_progress"),
+        ]
+        store.state.selected_task_index = 1
+        store.state.current_task_index = 1
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            completed_count = app.query_one("#task-completed-count", Static)
+
+            assert render_text(completed_count) == "1 completed"
+
+    asyncio.run(run())
+
+
+def test_completed_count_falls_back_to_selected_task_without_current_anchor() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(90, "Done 1", source_order=0, status="completed"),
+            make_task(91, "Failed", source_order=1, status="failed"),
+            make_task(92, "Done 2", source_order=2, status="completed"),
+            make_task(93, "Selected", source_order=3, status="todo"),
+        ]
+        store.state.selected_task_index = 3
+        store.state.current_task_index = None
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            completed_count = app.query_one("#task-completed-count", Static)
+
+            assert render_text(completed_count) == "2 completed"
+
+    asyncio.run(run())
+
+
+def test_completed_count_updates_after_execution_advances_and_task_refreshes() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(100, "Task 0", source_order=0, status="in_progress"),
+            make_task(101, "Task 1", source_order=1, status="todo"),
+            make_task(102, "Task 2", source_order=2, status="todo"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            completed_count = app.query_one("#task-completed-count", Static)
+
+            assert render_text(completed_count) == "0 completed"
+
+            store.state.tasks[0].status = "completed"
+            store.state.tasks[1].status = "in_progress"
+            store.state.selected_task_index = 1
+            store.state.current_task_index = 1
+            store.notify_changed()
+            await pilot.pause()
+
+            assert render_text(completed_count) == "1 completed"
+
+            store.state.tasks = [
+                make_task(110, "Done 1", source_order=0, status="completed"),
+                make_task(111, "Done 2", source_order=1, status="completed"),
+                make_task(112, "Selected", source_order=2, status="todo"),
+            ]
+            store.state.selected_task_index = 2
+            store.state.current_task_index = None
+            store.notify_changed()
+            await pilot.pause()
+
+            assert render_text(completed_count) == "2 completed"
 
     asyncio.run(run())
 
@@ -1558,9 +1677,11 @@ def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout(
 
         async with app.run_test(size=(70, 12)) as pilot:
             columns = app.query_one("#harness-columns", Horizontal)
+            completed_count = app.query_one("#task-completed-count", Static)
             await pilot.pause()
 
             assert columns.has_class("compact")
+            assert render_text(completed_count) == "10 completed"
             assert ("task-card-10", False, True, True) in scroll_calls
 
     asyncio.run(run())

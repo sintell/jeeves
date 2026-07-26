@@ -322,9 +322,21 @@ class JeevesHarnessApp(App[None]):
         background: $boost;
     }
 
-    #task-column {
+    #task-column-panel {
         width: 32;
         min-width: 24;
+    }
+
+    #task-completed-count {
+        height: auto;
+        margin-bottom: 1;
+        color: $text-muted;
+    }
+
+    #task-column {
+        width: 100%;
+        height: 1fr;
+        background: transparent;
     }
 
     #detail-column {
@@ -336,7 +348,7 @@ class JeevesHarnessApp(App[None]):
         min-height: 8;
     }
 
-    #harness-columns.compact #task-column {
+    #harness-columns.compact #task-column-panel {
         height: 1fr;
     }
 
@@ -448,10 +460,15 @@ class JeevesHarnessApp(App[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="harness-screen"):
             with Horizontal(id="harness-columns"):
-                with VerticalScroll(id="task-column", classes="panel"):
+                with Vertical(id="task-column-panel", classes="panel"):
                     yield Static("Planned Tasks", classes="panel-title")
-                    with Vertical(id="task-list"):
-                        yield from self._task_widgets()
+                    yield Static(
+                        self._completed_count_text(),
+                        id="task-completed-count",
+                    )
+                    with VerticalScroll(id="task-column"):
+                        with Vertical(id="task-list"):
+                            yield from self._task_widgets()
                 with VerticalScroll(id="detail-column", classes="panel"):
                     yield Static("Detail & Progress", classes="panel-title")
                     with Vertical(id="detail-body"):
@@ -569,9 +586,12 @@ class JeevesHarnessApp(App[None]):
                 return
 
             task_list = self.query_one("#task-list", Vertical)
+            completed_count = self.query_one("#task-completed-count", Static)
             detail_body = self.query_one("#detail-body", Vertical)
             detail_column = self.query_one("#detail-column", VerticalScroll)
             footer = self.query_one("#harness-footer", Static)
+
+            completed_count.update(self._completed_count_text())
 
             task_signature = self._build_task_region_signature()
             if task_signature != self._task_region_signature:
@@ -644,6 +664,34 @@ class JeevesHarnessApp(App[None]):
             )
             for index, task in enumerate(state.tasks)
         )
+
+    def _task_list_anchor_index(self) -> int:
+        state = self.state_store.state
+        tasks = state.tasks
+        if not tasks:
+            return 0
+
+        current_task_index = state.current_task_index
+        if (
+            current_task_index is not None
+            and 0 <= current_task_index < len(tasks)
+            and tasks[current_task_index].status == "in_progress"
+        ):
+            return current_task_index
+
+        selected_task_index = state.selected_task_index
+        if selected_task_index is not None and 0 <= selected_task_index < len(tasks):
+            return selected_task_index
+
+        return 0
+
+    def _completed_count_text(self) -> str:
+        tasks = self.state_store.state.tasks
+        anchor_index = self._task_list_anchor_index()
+        completed_count = sum(
+            1 for task in tasks[:anchor_index] if task.status == "completed"
+        )
+        return f"{completed_count} completed"
 
     def _task_widgets(self) -> list[Widget]:
         state = self.state_store.state
