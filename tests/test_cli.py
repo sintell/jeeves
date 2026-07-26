@@ -45,7 +45,7 @@ from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import suppress_terminal_output
-from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
+from jeeves_core.tui_state import TuiSessionStateStore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -1594,15 +1594,15 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
         poll_seconds=0.01,
     )
 
-    state_store.state.tasks = [
-        TuiTaskState(
+    state_store.on_event(
+        HarnessEvent(
+            event_type="issue_state_changed",
+            timestamp="2026-07-26T00:00:00Z",
             issue_file=tmp_path / "052-completed.md",
             issue_title="Completed",
-            source_order=0,
-            status="completed",
-            machine_state="review_done",
+            status="review_done",
         )
-    ]
+    )
     fourth_issue.write_text(
         "# Issue 56: Fourth\n"
         "- **Status**: Open\n"
@@ -1614,6 +1614,75 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
     assert refresher.poll_once() is True
     assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
         "First"
+    ]
+
+
+def test_tui_planned_task_refresher_reads_consumed_iterations_from_snapshot(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    first_issue = issues_dir / "053-first.md"
+    second_issue = issues_dir / "054-second.md"
+    third_issue = issues_dir / "055-third.md"
+    observer = CollectingObserver()
+    state_store = TuiSessionStateStore()
+
+    for issue_file, title in (
+        (first_issue, "First"),
+        (second_issue, "Second"),
+        (third_issue, "Third"),
+    ):
+        issue_file.write_text(
+            f"# Issue {issue_file.stem.split('-')[0]}: {title}\n"
+            "- **Status**: Open\n"
+            "- **Acceptance criteria**:\n"
+            f"  - [ ] {title} task\n",
+            encoding="utf-8",
+        )
+
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=3,
+        display_mode="tui",
+    )
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=state_store,
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    state_store.on_event(
+        HarnessEvent(
+            event_type="issue_selected",
+            timestamp="2026-07-26T00:00:00Z",
+            issue_file=tmp_path / "052-active.md",
+            issue_title="Active",
+            status="selected",
+        )
+    )
+    third_issue.write_text(
+        "# Issue 55: Third\n"
+        "- **Status**: Open\n"
+        "- **Problem**: Changed body only\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Third task\n",
+        encoding="utf-8",
+    )
+
+    state_store.state.tasks = []
+
+    assert refresher.poll_once() is True
+    assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
+        "First",
+        "Second",
     ]
 
 

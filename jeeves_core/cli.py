@@ -451,9 +451,7 @@ class TuiPlannedTaskRefresher:
             self._last_snapshot_signature = ()
 
     def _remaining_iterations(self) -> int:
-        consumed_iterations = sum(
-            1 for task in self._state_store.state.tasks if task.status != "todo"
-        )
+        consumed_iterations = self._state_store.consumed_iterations_snapshot()
         return max(
             self._config.runtime.iterations
             - max(self._completed_iterations, consumed_iterations),

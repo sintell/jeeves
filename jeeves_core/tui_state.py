@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -207,6 +208,12 @@ class TuiSessionStateStore:
         self._task_index_by_file: dict[Path, int] = {}
         self._listeners: list[Callable[[], None]] = []
         self._selection_follows_current = True
+        self._consumed_iterations = 0
+        self._consumed_iterations_lock = threading.Lock()
+
+    def consumed_iterations_snapshot(self) -> int:
+        with self._consumed_iterations_lock:
+            return self._consumed_iterations
 
     def add_listener(self, listener: Callable[[], None]) -> None:
         if listener in self._listeners:
@@ -282,6 +289,7 @@ class TuiSessionStateStore:
                 self._set_current_task(task.issue_file)
                 self.state.current_stage_name = None
                 self.state.current_task_usage_totals = UsageTotals()
+                self._refresh_consumed_iterations()
                 state_changed = True
                 return
             if event.event_type == "issue_state_changed":
@@ -314,6 +322,7 @@ class TuiSessionStateStore:
                 if task.status in {"completed", "failed", "interrupted"}:
                     self.state.current_stage_name = None
                 self._refresh_usage_totals()
+                self._refresh_consumed_iterations()
                 state_changed = True
                 return
             if event.event_type == "stage_started":
@@ -365,6 +374,7 @@ class TuiSessionStateStore:
                 if self.state.current_stage_name == event.stage_name:
                     self.state.current_stage_name = None
                 self._refresh_usage_totals()
+                self._refresh_consumed_iterations()
                 state_changed = True
                 return
             if event.event_type == "backend_completed":
@@ -437,6 +447,7 @@ class TuiSessionStateStore:
                         failed_task.current_stage_name = None
                 self.state.current_stage_name = None
                 self._refresh_usage_totals()
+                self._refresh_consumed_iterations()
                 state_changed = True
         finally:
             if state_changed:
@@ -614,6 +625,7 @@ class TuiSessionStateStore:
             current_task.current_stage_name if current_task is not None else None
         )
         self._refresh_usage_totals()
+        self._refresh_consumed_iterations()
         self.notify_changed()
 
     def _apply_planned_tasks(
@@ -651,6 +663,7 @@ class TuiSessionStateStore:
             tasks.append(task)
 
         self.state.tasks = tasks
+        self._refresh_consumed_iterations()
         self._reindex_tasks()
         if not self.state.tasks:
             self.state.selected_task_index = None
@@ -835,6 +848,13 @@ class TuiSessionStateStore:
             if current_task is not None
             else UsageTotals()
         ) or UsageTotals()
+
+    def _refresh_consumed_iterations(self) -> None:
+        consumed_iterations = sum(
+            1 for task in self.state.tasks if task.status != "todo"
+        )
+        with self._consumed_iterations_lock:
+            self._consumed_iterations = consumed_iterations
 
     def _set_current_task(self, issue_file: Path) -> None:
         task_index = self._task_index_by_file[issue_file]
