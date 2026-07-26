@@ -1,0 +1,22 @@
+# Issue 59: Keep selected TUI task card visible
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 40, Issue 41, Issue 42, Issue 45
+- **Related issues**: Builds on the TUI session state from Issue 40, the two-column Textual layout from Issue 41, selectable task cards from Issue 42, and runtime TUI integration from Issue 45. Complements Issue 49, which fixes scrolling in the main detail/progress pane, by applying the same usability expectation to the left task list. Should remain compatible with task-label ordering from Issue 54, stable task identity from Issue 55, acceptance refresh behavior from Issues 56 and 57, and completed-card styling from Issue 58.
+- **Problem**: The left task column can contain more planned issues than fit on screen. When keyboard navigation, mouse selection, or execution auto-follow selects a task below the visible viewport, the detail pane updates but the selected task card can remain off-screen. This makes it hard to understand which issue is active in the left column during long runs.
+- **What to build**: Automatically scroll the left task list so the selected task card is visible whenever selection changes or the task list is re-rendered.
+- **Action plan**: Keep existing `VerticalScroll` task column, add focused `JeevesHarnessApp` helper that resolves `#task-card-{index}` for current `selected_task_index`, call `scroll_to_widget(..., animate=False, immediate=True)` after task-list remounts and selection/current-task refreshes, keep state-store selection semantics unchanged, and verify with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `_scroll_selected_task_card_into_view()` in `jeeves_core.tui.JeevesHarnessApp` and call it after task-list remounts so selected/current task cards stay visible during keyboard navigation and execution auto-follow without changing selection semantics. Added TUI tests for long task lists, helper no-op cases, and execution auto-follow scrolling. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] The left task column remains height-constrained and scrollable when planned task cards exceed the visible terminal height.
+  - [x] Pressing `down` to select a task below the current left-column viewport scrolls that selected task card into view.
+  - [x] Pressing `up` to select a task above the current left-column viewport scrolls that selected task card into view.
+  - [x] When execution advances and selection is still following the current task, the newly selected/current task card is scrolled into view.
+  - [x] The task-list scroll helper is a no-op when there are no tasks, no selected task index, or no mounted card for the selected index.
+  - [x] The existing detail/progress pane scroll preservation and progress auto-follow behavior from Issue 49 remain unchanged.
+  - [x] Tests cover long left-column task lists, keyboard navigation to off-screen cards, and execution auto-follow scrolling.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not add new navigation keybindings in this issue. Do not change task ordering, task numbering, card text, detail/progress rendering, or selection-follow-current state semantics.

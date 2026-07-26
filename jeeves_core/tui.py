@@ -9,6 +9,7 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.events import Resize
 from textual.timer import Timer
 from textual.widget import Widget
@@ -419,6 +420,7 @@ class JeevesHarnessApp(App[None]):
                 await task_list.remove_children()
                 await task_list.mount_all(self._task_widgets())
                 self._task_region_signature = task_signature
+                self._scroll_selected_task_card_into_view()
 
             detail_signature = self._build_detail_region_signature()
             if detail_signature != self._detail_region_signature:
@@ -514,6 +516,21 @@ class JeevesHarnessApp(App[None]):
                 classes += " is-current"
             widgets.append(TaskCard(index, task, classes=classes))
         return widgets
+
+    def _scroll_selected_task_card_into_view(self) -> None:
+        state = self.state_store.state
+        if not state.tasks or state.selected_task_index is None:
+            return
+
+        try:
+            task_column = self.query_one("#task-column", VerticalScroll)
+            task_card = self.query_one(
+                f"#task-card-{state.selected_task_index}", TaskCard
+            )
+        except NoMatches:
+            return
+
+        task_column.scroll_to_widget(task_card, animate=False, immediate=True)
 
     def _detail_widgets(self) -> list[Widget]:
         task = self._selected_task()

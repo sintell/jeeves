@@ -838,6 +838,83 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
     asyncio.run(run())
 
 
+def test_task_list_stays_scrollable_and_scrolls_selected_card_into_view(
+    monkeypatch,
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(100 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            scroll_calls: list[tuple[str | None, bool | None, bool | None]] = []
+
+            def spy_scroll_to_widget(widget, *args, **kwargs):
+                scroll_calls.append(
+                    (widget.id, kwargs.get("animate"), kwargs.get("immediate"))
+                )
+
+            monkeypatch.setattr(task_column, "scroll_to_widget", spy_scroll_to_widget)
+
+            await pilot.pause()
+            scroll_calls.clear()
+
+            assert isinstance(task_column, VerticalScroll)
+            assert len(app.query(".task-card")) == 20
+
+            for _ in range(12):
+                await pilot.press("down")
+            await pilot.pause()
+
+            assert store.state.selected_task_index == 12
+            assert scroll_calls[-1] == ("task-card-12", False, True)
+
+            for _ in range(12):
+                await pilot.press("up")
+            await pilot.pause()
+
+            assert store.state.selected_task_index == 0
+            assert scroll_calls[-1] == ("task-card-0", False, True)
+
+    asyncio.run(run())
+
+
+def test_task_list_scroll_helper_is_noop_without_selected_mounted_card(
+    monkeypatch,
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(80, 20)):
+            task_column = app.query_one("#task-column", VerticalScroll)
+            scroll_calls: list[str | None] = []
+
+            def spy_scroll_to_widget(widget, *args, **kwargs):
+                scroll_calls.append(widget.id)
+
+            monkeypatch.setattr(task_column, "scroll_to_widget", spy_scroll_to_widget)
+
+            app._scroll_selected_task_card_into_view()
+
+            store.state.tasks = [make_task(41, "Only task")]
+            store.state.selected_task_index = None
+            app._scroll_selected_task_card_into_view()
+
+            store.state.selected_task_index = 3
+            app._scroll_selected_task_card_into_view()
+
+            assert scroll_calls == []
+
+    asyncio.run(run())
+
+
 def test_mouse_click_selects_task_card() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -857,6 +934,47 @@ def test_mouse_click_selects_task_card() -> None:
                 == "Second task"
             )
             assert app.query_one("#task-card-1", Static).has_class("is-selected")
+
+    asyncio.run(run())
+
+
+def test_execution_auto_follow_scrolls_new_current_task_card_into_view(
+    monkeypatch,
+) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(200 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        store.state.tasks[0].status = "in_progress"
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            scroll_calls: list[tuple[str | None, bool | None, bool | None]] = []
+
+            def spy_scroll_to_widget(widget, *args, **kwargs):
+                scroll_calls.append(
+                    (widget.id, kwargs.get("animate"), kwargs.get("immediate"))
+                )
+
+            monkeypatch.setattr(task_column, "scroll_to_widget", spy_scroll_to_widget)
+
+            await pilot.pause()
+            scroll_calls.clear()
+
+            store.state.tasks[0].status = "completed"
+            store.state.tasks[12].status = "in_progress"
+            store.state.current_task_index = 12
+            store.state.selected_task_index = 12
+            store.notify_changed()
+            await pilot.pause()
+
+            assert scroll_calls[-1] == ("task-card-12", False, True)
 
     asyncio.run(run())
 
