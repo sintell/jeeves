@@ -37,8 +37,8 @@ issues end-to-end.
 - `opencode` installed and available on `PATH`.
 - A git repository for the target project.
 
-No Python package installation is required. Jeeves uses only the Python standard
-library.
+Install Jeeves runtime dependencies before use. Jeeves now includes the
+`textual` TUI runtime dependency in addition to the Python standard library.
 
 ## Usage
 
@@ -332,5 +332,6 @@ poetry run mypy
 poetry run python jeeves.py --help
 ```
 
-The project keeps runtime dependencies standard-library-only while Poetry manages
-development tooling and packages the shared `jeeves_core` module.
+Poetry manages both development tooling and runtime packaging for the shared
+`jeeves_core` module, including the `textual` dependency used for upcoming TUI
+work.
