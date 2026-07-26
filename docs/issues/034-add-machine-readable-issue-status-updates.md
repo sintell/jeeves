@@ -1,13 +1,13 @@
 # Issue 34: Add machine-readable issue status updates
 
 - **Type**: Harness reliability
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 17, Issue 22, Issue 23
 - **Related issues**: Builds on parsed issue sections from Issue 17, state tracking from Issue 22, and manifests from Issue 23. Complements issue locking in Issue 30 and resumable runs in Issue 24.
 - **Problem**: Jeeves infers issue state from Markdown text only. That keeps the issue files human-friendly, but it makes it difficult to correlate selected issues with run state, manifests, locks, and resumed stages without fragile text matching.
 - **What to build**: Add machine-readable issue/run correlation metadata while preserving the human-authored Markdown issue format as the source of truth.
-- **Action plan**: Switch manifest issue identity derivation to original repository issue paths when worktree execution remaps files, validate resume against same original-path identity, add worktree regression coverage for manifest/resume behavior, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added original-path-aware `issue_id` derivation so worktree manifest entries now reuse lock-stable issue identity, updated resume validation to compare against original repository issue paths when present, added worktree regression coverage for manifest and resume behavior, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Finish review-note fix by validating resumed worktree issue title/section against recorded `original_issue_file` when present, keep `execution_issue_file` for resumed execution state, add regression coverage for original-issue title changes after interruption, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added original-path-aware `issue_id` derivation so worktree manifest entries now reuse lock-stable issue identity, updated resume validation to compare against original repository issue paths when present, added worktree regression coverage for manifest and resume behavior, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review fix: worktree resume now validates title/section presence against recorded `original_issue_file` when available, still resumes execution in worktree copy, and rejects resume after source issue title changes.
 - **Acceptance criteria**:
   - [x] Each run can correlate an issue file and issue title with a stable manifest issue entry.
   - [x] Machine-readable status lives in the manifest or a sidecar file unless a hidden Markdown metadata block is explicitly justified.
@@ -21,4 +21,5 @@
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
   - [x] [Review note] Derive manifest `issue_id` from the original repository issue path, not the worktree-local mapped path, so worktree runs reuse the same identity as issue locks and keep lock/manifest correlation stable; add a regression test for worktree mode.
+  - [x] [Review note] Validate resume title/section matching against the configured original issue file when `original_issue_file` is recorded, not only the worktree execution copy, so source issue edits cannot slip past worktree resume checks; add a regression test that changes the original issue title after interruption and expects resume refusal.
 - **Non-goals**: Do not replace Markdown issues with a database. Do not require authors to maintain generated metadata manually.

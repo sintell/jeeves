@@ -577,6 +577,7 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
 
     original_issue_value = issue_entry.get("original_issue_file")
     identity_issue_file = issue_file
+    validation_issue_file = issue_file
     if isinstance(original_issue_value, str) and original_issue_value:
         configured_issue_files = [
             path.resolve() for path in config.issue_source.issue_files()
@@ -591,10 +592,11 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "configured issue file does not match manifest selected issue file",
             )
         identity_issue_file = original_issue_file
+        validation_issue_file = original_issue_file
 
     issue_heading: str | None = None
     issue_text: str | None = None
-    for section in parse_issue_sections(issue_file):
+    for section in parse_issue_sections(validation_issue_file):
         section_heading, section_title = issue_heading_title(section.text)
         if section_title == issue_title_value:
             issue_heading = section_heading
