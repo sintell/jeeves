@@ -948,6 +948,8 @@ def run_with_tui(
     refresh_thread: threading.Thread | None = None
     cleanup_lock = threading.Lock()
     cancellation_requested = False
+    cancellation_thread: threading.Thread | None = None
+    cancellation_error: BaseException | None = None
 
     def start_worker(app: Any) -> None:
         nonlocal refresh_thread, worker_thread
@@ -1037,7 +1039,7 @@ def run_with_tui(
         worker_thread.start()
 
     def request_tui_teardown() -> None:
-        nonlocal cancellation_requested
+        nonlocal cancellation_requested, cancellation_thread, cancellation_error
         with cleanup_lock:
             refresh_stop.set()
             if (
@@ -1046,7 +1048,19 @@ def run_with_tui(
                 and not cancellation_requested
             ):
                 cancellation_requested = True
-                cancellation_handle.cancel()
+
+                def cancel_backend() -> None:
+                    nonlocal cancellation_error
+                    try:
+                        cancellation_handle.cancel()
+                    except BaseException as error:
+                        cancellation_error = error
+
+                cancellation_thread = threading.Thread(
+                    target=cancel_backend,
+                    daemon=True,
+                )
+                cancellation_thread.start()
 
     def cleanup_after_tui_exit() -> None:
         request_tui_teardown()
@@ -1072,6 +1086,8 @@ def run_with_tui(
         refresh_thread.join()
     if worker_thread is not None:
         worker_thread.join()
+    if cancellation_thread is not None:
+        cancellation_thread.join()
 
     if worker_result.error is not None:
         if (
@@ -1090,6 +1106,8 @@ def run_with_tui(
                 artifact_paths=details.artifact_paths,
             )
         raise worker_result.error
+    if cancellation_error is not None:
+        raise cancellation_error
     if app_error is not None:
         raise app_error
     return worker_result.exit_code or 0
