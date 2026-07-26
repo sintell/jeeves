@@ -2737,6 +2737,67 @@ def test_compact_layout_keeps_live_progress_panels_usable() -> None:
     asyncio.run(run())
 
 
+def test_live_progress_issue_and_response_panels_grow_to_show_content() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            67,
+            "Split TUI live progress into panels with enough room for metadata",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            current_llm_response_text=(
+                "Line one of the assistant response.\n"
+                "Line two stays visible.\n"
+                "Line three stays visible."
+            ),
+        )
+        task.issue_file = (
+            Path("docs/issues/")
+            / "067-split-tui-live-progress-into-panels-with-extra-summary.md"
+        )
+        task.acceptance_completed = 12
+        task.acceptance_total = 14
+        for index in range(20):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(90, 18)) as pilot:
+            await pilot.pause()
+            issue_panel = app.query_one("#detail-progress-issue-panel", Vertical)
+            response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            activity_scroll = app.query_one(
+                "#detail-progress-activity-scroll", VerticalScroll
+            )
+            detail_summary = app.query_one("#detail-summary", Static)
+            current_response = app.query_one("#detail-current-response", Static)
+
+            assert "Acceptance: 12/14" in render_text(detail_summary)
+            assert "Current stage: implementation" in render_text(detail_summary)
+            assert render_text(current_response).splitlines() == [
+                "Line one of the assistant response.",
+                "Line two stays visible.",
+                "Line three stays visible.",
+            ]
+            assert issue_panel.region.height > 5
+            assert response_panel.region.height > 3
+            assert activity_scroll.region.height > 0
+            assert activity_scroll.max_scroll_y > 0
+
+    asyncio.run(run())
+
+
 def test_terminal_states_remain_visible_until_ctrl_q() -> None:
     async def run_case(task_status: str) -> None:
         store = TuiSessionStateStore()

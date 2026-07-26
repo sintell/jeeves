@@ -536,15 +536,7 @@ class JeevesHarnessApp(App[None]):
 
     #detail-progress-issue-panel,
     #detail-progress-response-panel {
-        overflow: hidden;
-    }
-
-    #detail-progress-issue-panel {
-        height: 5;
-    }
-
-    #detail-progress-response-panel {
-        height: 3;
+        height: auto;
     }
 
     #detail-progress-activity-panel {
