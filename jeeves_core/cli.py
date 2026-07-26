@@ -371,6 +371,7 @@ class BackendCancellationHandle:
 class TuiWorkerResult:
     exit_code: int | None = None
     error: BaseException | None = None
+    teardown_interrupt_requested: bool = False
 
 
 class TuiObserverBridge:
@@ -536,6 +537,7 @@ def run_with_tui(
     refresh_thread: threading.Thread | None = None
     cleanup_lock = threading.Lock()
     cancellation_requested = False
+    teardown_interrupt_requested = threading.Event()
 
     def start_worker(app: Any) -> None:
         nonlocal refresh_thread, worker_thread
@@ -565,6 +567,11 @@ def run_with_tui(
                         command_line_inputs=command_line_inputs,
                         cancellation_handle=cancellation_handle,
                     )
+            except (InterruptedRunError, KeyboardInterrupt) as error:
+                worker_result.error = error
+                worker_result.teardown_interrupt_requested = (
+                    teardown_interrupt_requested.is_set()
+                )
             except BaseException as error:
                 worker_result.error = error
             finally:
@@ -600,6 +607,7 @@ def run_with_tui(
                 and not cancellation_requested
             ):
                 cancellation_requested = True
+                teardown_interrupt_requested.set()
                 cancellation_handle.cancel()
             if worker_started.is_set():
                 worker_done.wait()
@@ -626,7 +634,7 @@ def run_with_tui(
     if worker_result.error is not None:
         if (
             app_error is not None
-            and cancellation_requested
+            and worker_result.teardown_interrupt_requested
             and isinstance(worker_result.error, InterruptedRunError)
         ):
             raise app_error
