@@ -74,6 +74,7 @@ class TuiStageState:
     status: StageStatus = "todo"
     artifact_paths: tuple[Path, ...] = ()
     elapsed_seconds: float | None = None
+    previous_attempt_usage_totals: UsageTotals = field(default_factory=UsageTotals)
     token_usage: UsageTotals | None = None
     returncode: int | None = None
     final_report_present: bool | None = None
@@ -169,6 +170,10 @@ class TuiSessionStateStore:
             mapped_status = _task_status_for_issue_state(event.status)
             if mapped_status is not None:
                 task.status = mapped_status
+            if task.status == "in_progress":
+                task.failure_category = None
+                task.failure_message = None
+                task.finished_at = None
             task.last_updated_at = event.timestamp
             if task.status in {"completed", "failed", "interrupted"}:
                 task.finished_at = event.timestamp
@@ -193,6 +198,7 @@ class TuiSessionStateStore:
             if stage_task is None or event.stage_name is None:
                 return
             stage = self._ensure_stage(stage_task, event.stage_name)
+            self._reset_stage_for_retry(stage)
             stage.status = "in_progress"
             stage.started_at = event.timestamp
             stage.artifact_paths = _merge_paths(
@@ -403,7 +409,9 @@ class TuiSessionStateStore:
 
     def _refresh_usage_totals(self) -> None:
         for task in self.state.tasks:
-            task.usage_totals = _sum_usage([stage.token_usage for stage in task.stages])
+            task.usage_totals = _sum_usage(
+                [self._stage_usage_totals(stage) for stage in task.stages]
+            )
         self.state.run_usage_totals = _sum_usage(
             [task.usage_totals for task in self.state.tasks]
         )
@@ -418,6 +426,32 @@ class TuiSessionStateStore:
         task_index = self._task_index_by_file[issue_file]
         self.state.current_task_index = task_index
         self.state.selected_task_index = task_index
+
+    def _reset_stage_for_retry(self, stage: TuiStageState) -> None:
+        if (
+            stage.started_at is None
+            and stage.finished_at is None
+            and stage.token_usage is None
+        ):
+            return
+        if stage.status not in {"completed", "failed", "interrupted"}:
+            return
+        if stage.token_usage is not None:
+            stage.previous_attempt_usage_totals = (
+                stage.previous_attempt_usage_totals + stage.token_usage
+            )
+        stage.elapsed_seconds = None
+        stage.token_usage = None
+        stage.returncode = None
+        stage.final_report_present = None
+        stage.failure_category = None
+        stage.failure_message = None
+        stage.finished_at = None
+
+    def _stage_usage_totals(self, stage: TuiStageState) -> UsageTotals:
+        return stage.previous_attempt_usage_totals + (
+            stage.token_usage or UsageTotals()
+        )
 
     def _current_task(self) -> TuiTaskState | None:
         if self.state.current_task_index is None:

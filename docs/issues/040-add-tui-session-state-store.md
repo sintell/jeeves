@@ -6,8 +6,8 @@
 - **Related issues**: Consumes planning snapshots from Issue 37, loop observer events from Issue 38, and backend progress/usage events from Issue 39. Supplies stable state to the Textual layout in Issue 41 and detail/progress views in Issue 42 and Issue 43.
 - **Problem**: Textual widgets should render from a small UI state model, not directly from manifests, OpenCode JSON, or scattered callback payloads.
 - **What to build**: Add a TUI session state store that reduces observer events into task cards, selected task details, logs, reports, usage totals, and timing metadata.
-- **Action plan**: Add pure-Python TUI session state reducer module that consumes `HarnessEvent` snapshots/live events into ordered task, stage, log, report, timing, and usage view models; wire tests against planning, running, completed, failed, interrupted, and resumed-stage sequences; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added pure-Python `TuiSessionStateStore` reducer with ordered task/stage/report/log/usage state derived from observer events, including bounded live logs, separate implementation/review report capture, resumed-stage handling, and task/run usage aggregation without step-finish double counting. Added reducer tests for planned, completed, failed, interrupted, and resumed flows. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Fix resumed-stage reducer behavior in `jeeves_core.tui_state` by carrying prior interrupted attempt usage forward into aggregated task/run totals, clearing stale terminal stage metadata before retry, extending reducer tests for resumed implementation/review flows, and rerunning `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added pure-Python `TuiSessionStateStore` reducer with ordered task/stage/report/log/usage state derived from observer events, including bounded live logs, separate implementation/review report capture, resumed-stage handling, and task/run usage aggregation without step-finish double counting. Added reducer tests for planned, completed, failed, interrupted, and resumed flows. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review follow-up: resumed stages now preserve prior-attempt token spend in aggregated task/run usage totals and clear stale terminal stage metadata before retry; added assertions for interrupted-resumed usage accumulation and metadata reset, and reran `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] State store can be updated by observer events without importing Textual.
   - [x] Planned tasks initialize with `todo` status and preserve issue order from the planning snapshot.
@@ -21,4 +21,6 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Preserve token spend from interrupted/resumed stage attempts in `run_usage_totals` and `current_task_usage_totals` instead of overwriting the earlier attempt with the latest retry's `token_usage`.
+  - [x] [Review note] Clear stale terminal metadata when a stage resumes so a later successful retry does not keep the old `failure_category`, `failure_message`, `finished_at`, `elapsed_seconds`, or `returncode` from the interrupted attempt.
 - **Non-goals**: Do not render Textual widgets or run the harness inside the TUI in this issue.

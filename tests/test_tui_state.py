@@ -368,6 +368,17 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     )
     store.on_event(
         make_event(
+            "backend_completed",
+            status="interrupted",
+            output_path=artifact,
+            returncode=130,
+            elapsed_seconds=3.0,
+            final_report_present=False,
+            total_usage=UsageTotals(total_tokens=4),
+        )
+    )
+    store.on_event(
+        make_event(
             "interruption",
             issue_file=issue_file,
             issue_title="Add TUI session state store",
@@ -393,6 +404,8 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     assert interrupted_task.status == "interrupted"
     assert interrupted_task.stages[0].status == "interrupted"
     assert interrupted_task.usage_totals.total_tokens == 4
+    assert interrupted_task.stages[0].returncode == 130
+    assert interrupted_task.stages[0].elapsed_seconds == 3.0
 
     store.on_event(
         make_event(
@@ -414,6 +427,22 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
             timestamp="2026-07-26T12:10:01+00:00",
         )
     )
+
+    resumed_stage = store.state.tasks[0].stages[0]
+
+    assert store.state.tasks[0].status == "in_progress"
+    assert store.state.tasks[0].failure_category is None
+    assert store.state.tasks[0].failure_message is None
+    assert store.state.tasks[0].finished_at is None
+    assert resumed_stage.status == "in_progress"
+    assert resumed_stage.failure_category is None
+    assert resumed_stage.failure_message is None
+    assert resumed_stage.finished_at is None
+    assert resumed_stage.elapsed_seconds is None
+    assert resumed_stage.returncode is None
+    assert resumed_stage.token_usage is None
+    assert resumed_stage.previous_attempt_usage_totals.total_tokens == 4
+
     store.on_event(
         make_event(
             "backend_tokens_updated",
@@ -422,6 +451,10 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
             timestamp="2026-07-26T12:10:02+00:00",
         )
     )
+
+    assert store.state.run_usage_totals.total_tokens == 11
+    assert store.state.current_task_usage_totals.total_tokens == 11
+
     store.on_event(
         make_event(
             "backend_completed",
@@ -507,9 +540,14 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     assert task.stages[0].status == "completed"
     assert task.stages[0].token_usage is not None
     assert task.stages[0].token_usage.total_tokens == 7
+    assert task.stages[0].previous_attempt_usage_totals.total_tokens == 4
+    assert task.stages[0].failure_category is None
+    assert task.stages[0].failure_message is None
+    assert task.stages[0].returncode == 0
+    assert task.stages[0].elapsed_seconds == 9.0
     assert task.stages[1].stage_name == "review"
     assert task.stages[1].status == "failed"
     assert task.failure_category == "validation_failed"
     assert task.failure_message == "quality gate failed"
-    assert store.state.run_usage_totals.total_tokens == 7
-    assert store.state.current_task_usage_totals.total_tokens == 7
+    assert store.state.run_usage_totals.total_tokens == 11
+    assert store.state.current_task_usage_totals.total_tokens == 11
