@@ -95,6 +95,16 @@ def make_task(
     )
 
 
+def make_acceptance_criteria_items(count: int) -> tuple[AcceptanceCriterionItem, ...]:
+    return tuple(
+        AcceptanceCriterionItem(
+            text=f"Acceptance criterion {index}: " + "detail content " * 3,
+            checked=index % 2 == 0,
+        )
+        for index in range(count)
+    )
+
+
 def _git(repository_root: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", *args],
@@ -1362,6 +1372,65 @@ def test_detail_column_stays_scrollable_in_compact_layout() -> None:
     asyncio.run(run())
 
 
+def test_detail_view_hides_scrollbars_in_normal_and_compact_layout() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            77,
+            "Hide TUI detail progress scrollbars",
+            source_order=0,
+            status="completed",
+            acceptance_completed=20,
+            acceptance_total=40,
+            implementation_report_text="\n".join(
+                f"Implementation line {index}" for index in range(20)
+            ),
+            review_report_text="\n".join(f"Review line {index}" for index in range(12)),
+        )
+        task.acceptance_criteria_items = make_acceptance_criteria_items(40)
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            await pilot.pause()
+            columns = app.query_one("#harness-columns", Horizontal)
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
+
+            assert not columns.has_class("compact")
+            assert detail_column.styles.scrollbar_size_vertical == 0
+            assert detail_column.styles.scrollbar_size_horizontal == 0
+            assert detail_column.max_scroll_y > 0
+
+            await pilot.press("end")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+            await pilot.press("pageup")
+            await pilot.pause()
+
+            assert detail_column.scroll_y < detail_column.max_scroll_y
+
+            await pilot.press("home")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == 0
+
+            await pilot.resize_terminal(70, 12)
+            await pilot.pause()
+            columns = app.query_one("#harness-columns", Horizontal)
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
+
+            assert columns.has_class("compact")
+            assert detail_column.styles.scrollbar_size_vertical == 0
+            assert detail_column.styles.scrollbar_size_horizontal == 0
+            assert detail_column.max_scroll_y > 0
+
+    asyncio.run(run())
+
+
 def test_completed_task_card_styles_keep_selected_and_current_priority() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -2287,6 +2356,62 @@ def test_r_key_toggles_commit_report_and_returns_to_prior_view() -> None:
             current_response = app.query_one("#detail-current-response", Static)
             assert "View: live progress" in render_text(detail_summary)
             assert "Current response" in render_text(current_response)
+
+    asyncio.run(run())
+
+
+def test_commit_report_view_hides_scrollbars_and_keeps_keyboard_scrolling() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.manifest_path = Path("/tmp/run-manifest.json")
+        task = make_task(77, "Commit report scroll", source_order=0, status="completed")
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 10)) as pilot:
+            app._commit_report_cache = {
+                app._commit_report_cache_key(task, store.state.manifest_path): (
+                    "Commit report\nScope: task commit history\n\n"
+                    + "\n\n".join(
+                        f"abc12{index} Subject {index}\nbody line {index}"
+                        for index in range(20)
+                    )
+                )
+            }
+
+            await pilot.press("r")
+            await pilot.pause()
+            await pilot.pause()
+
+            detail_column = app.query_one("#detail-view-panel", VerticalScroll)
+
+            assert detail_column.styles.scrollbar_size_vertical == 0
+            assert detail_column.styles.scrollbar_size_horizontal == 0
+            assert detail_column.max_scroll_y > 0
+            assert app._detail_scroll_target() is detail_column
+            assert app._detail_scroll_key() == (task.stable_key, "report")
+
+            await pilot.press("home")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == 0
+
+            await pilot.press("pagedown")
+            await pilot.pause()
+
+            assert detail_column.scroll_y > 0
+
+            await pilot.press("end")
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+            await pilot.press("pageup")
+            await pilot.pause()
+
+            assert detail_column.scroll_y < detail_column.max_scroll_y
 
     asyncio.run(run())
 

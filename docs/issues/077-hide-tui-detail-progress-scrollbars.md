@@ -1,0 +1,25 @@
+# Issue 77: Hide TUI detail/progress scrollbars
+
+- **Type**: Harness TUI rendering
+- **Status**: Done
+- **Related issues**: Refines main detail/progress scrolling from Issue 49 and the split live-progress panels from Issue 67. Should remain compatible with keyboard help from Issue 61, commit-report view from Issue 51, and hidden issue-list scrollbar behavior from Issue 75.
+- **Problem**: The central detail/progress area can still show visible Textual scrollbars in detail and report views, and progress-view scrollbar behavior is only partially covered. These scrollbars add visual noise to the TUI even though scrolling is already discoverable through keyboard bindings and panel content movement.
+- **What to build**: Hide visible scrollbars from the central detail/progress scroll containers while keeping all existing detail, live-progress, and commit-report scrolling behavior intact.
+- **Action plan**: Add `scrollbar-size: 0 0` to `#detail-view-panel` in `jeeves_core/tui.py` so detail and commit-report views hide both scrollbars while keeping that panel as their scroll target. Keep `#detail-progress-activity-scroll` as live-progress scroll target and verify its hidden-scrollbar styling still holds. Extend `tests/test_tui.py` with long-content detail/report/progress cases that assert hidden scrollbar sizes, non-zero scroll range, `PageUp`/`PageDown`/`Home`/`End` behavior against active scroll target, compact-layout usability, and unchanged live-progress auto-follow. Run `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Results**: Added hidden-scrollbar styling to shared `#detail-view-panel` scroll container so detail and commit-report views keep scrolling without visible vertical or horizontal bars. Extended TUI tests to cover hidden scrollbar sizes and retained scrolling for detail, commit-report, and live-progress activity views, including keyboard scroll bindings and compact-layout detail usability. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] The detail view panel does not render a visible vertical scrollbar.
+  - [x] The detail view panel does not render a visible horizontal scrollbar.
+  - [x] The commit-report view does not render visible scrollbars through the shared detail panel.
+  - [x] The live-progress activity panel continues to hide visible scrollbars.
+  - [x] Long detail content remains scrollable when it exceeds the visible panel height.
+  - [x] Long commit-report content remains scrollable when it exceeds the visible panel height.
+  - [x] Long live-progress activity remains scrollable when it exceeds the visible activity viewport.
+  - [x] `PageUp`, `PageDown`, `Home`, and `End` still target the active detail/progress scroll container correctly.
+  - [x] Live-progress auto-follow behavior remains unchanged.
+  - [x] Normal and compact layouts both keep the detail/progress area usable without visible scrollbars.
+  - [x] Tests cover hidden scrollbar styling and retained scroll range for `#detail-view-panel` and `#detail-progress-activity-scroll`.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/tui.py tests/test_tui.py` passes.
+- **Non-goals**: Do not remove scrolling, add custom scroll indicators, redesign the detail/progress layout, change task selection behavior, or alter the content shown in detail, live-progress, or commit-report views.

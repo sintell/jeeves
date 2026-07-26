@@ -540,6 +540,7 @@ class JeevesHarnessApp(App[None]):
         width: 100%;
         height: 100%;
         min-height: 0;
+        scrollbar-size: 0 0;
     }
 
     #detail-progress-layout {
