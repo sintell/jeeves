@@ -1248,6 +1248,7 @@ def run_stage(
             stage_name=spec.name,
             status="started",
             artifact_paths=(prompt_snapshot, output_tmp),
+            reused_backend_result=persisted_result is not None,
         ),
     )
 

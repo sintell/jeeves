@@ -198,7 +198,9 @@ class TuiSessionStateStore:
             if stage_task is None or event.stage_name is None:
                 return
             stage = self._ensure_stage(stage_task, event.stage_name)
-            self._reset_stage_for_retry(stage)
+            self._reset_stage_for_retry(
+                stage, preserve_backend_result=event.reused_backend_result is True
+            )
             stage.status = "in_progress"
             stage.started_at = event.timestamp
             stage.artifact_paths = _merge_paths(
@@ -427,7 +429,9 @@ class TuiSessionStateStore:
         self.state.current_task_index = task_index
         self.state.selected_task_index = task_index
 
-    def _reset_stage_for_retry(self, stage: TuiStageState) -> None:
+    def _reset_stage_for_retry(
+        self, stage: TuiStageState, *, preserve_backend_result: bool = False
+    ) -> None:
         if (
             stage.started_at is None
             and stage.finished_at is None
@@ -436,17 +440,19 @@ class TuiSessionStateStore:
             return
         if stage.status not in {"completed", "failed", "interrupted"}:
             return
-        if stage.token_usage is not None:
+        if stage.token_usage is not None and not preserve_backend_result:
             stage.previous_attempt_usage_totals = (
                 stage.previous_attempt_usage_totals + stage.token_usage
             )
+        stage.failure_category = None
+        stage.failure_message = None
+        stage.finished_at = None
+        if preserve_backend_result:
+            return
         stage.elapsed_seconds = None
         stage.token_usage = None
         stage.returncode = None
         stage.final_report_present = None
-        stage.failure_category = None
-        stage.failure_message = None
-        stage.finished_at = None
 
     def _stage_usage_totals(self, stage: TuiStageState) -> UsageTotals:
         return stage.previous_attempt_usage_totals + (

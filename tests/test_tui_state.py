@@ -551,3 +551,130 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     assert task.failure_message == "quality gate failed"
     assert store.state.run_usage_totals.total_tokens == 11
     assert store.state.current_task_usage_totals.total_tokens == 11
+
+
+def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/040.md")
+    artifact = Path("/tmp/implementation-output.txt")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            iteration_number=1,
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            artifact_paths=(artifact,),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_completed",
+            status="interrupted",
+            output_path=artifact,
+            returncode=130,
+            elapsed_seconds=3.0,
+            final_report_present=True,
+            total_usage=UsageTotals(total_tokens=4),
+        )
+    )
+    store.on_event(
+        make_event(
+            "interruption",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="interrupted",
+            failure_category="interrupted",
+            failure_message="interrupted during implementation",
+            artifact_paths=(artifact,),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="interrupted",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_running",
+            timestamp="2026-07-26T12:10:00+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            artifact_paths=(artifact,),
+            reused_backend_result=True,
+            timestamp="2026-07-26T12:10:01+00:00",
+        )
+    )
+
+    resumed_stage = store.state.tasks[0].stages[0]
+
+    assert resumed_stage.status == "in_progress"
+    assert resumed_stage.failure_category is None
+    assert resumed_stage.failure_message is None
+    assert resumed_stage.finished_at is None
+    assert resumed_stage.token_usage is not None
+    assert resumed_stage.token_usage.total_tokens == 4
+    assert resumed_stage.elapsed_seconds == 3.0
+    assert resumed_stage.returncode == 130
+    assert resumed_stage.final_report_present is True
+    assert resumed_stage.previous_attempt_usage_totals.total_tokens == 0
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="completed",
+            artifact_paths=(artifact,),
+            timestamp="2026-07-26T12:10:02+00:00",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="implementation",
+            status="implementation_done",
+            timestamp="2026-07-26T12:10:03+00:00",
+        )
+    )
+
+    assert store.state.tasks[0].stages[0].status == "completed"
+    assert store.state.run_usage_totals.total_tokens == 4
+    assert store.state.current_task_usage_totals.total_tokens == 4
