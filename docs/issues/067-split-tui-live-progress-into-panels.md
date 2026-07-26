@@ -1,7 +1,7 @@
 # Issue 67: Split TUI live progress into panels
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Related issues**: Refines Issue 47 and Issue 49.
 - **Problem**: The live progress view scrolls the whole detail/progress area, so issue info and the current LLM response move away with the activity log. The visible scrollbar is also visually noisy.
 - **What to build**: Split the live progress view into three stacked panels: issue info at the top, current LLM response in the middle, and activity at the bottom. Keep only the activity panel scrollable, and hide scrollbars instead of adding a new visible one.
