@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import time
@@ -660,6 +661,13 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "implementation state",
             )
 
+    if (
+        resume_state == "selected"
+        and not stages
+        and issue_file != validation_issue_file
+    ):
+        sync_execution_issue_file(validation_issue_file, issue_file)
+
     issue_text_file = issue_file
     if resume_state == "selected" and not stages:
         issue_text_file = validation_issue_file
@@ -682,6 +690,13 @@ def issue_heading_title(issue_text: str) -> tuple[str, str]:
     if ": " not in issue_heading:
         return issue_heading, issue_heading
     return issue_heading, issue_heading.split(": ", 1)[1]
+
+
+def sync_execution_issue_file(
+    source_issue_file: Path, execution_issue_file: Path
+) -> None:
+    execution_issue_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_issue_file, execution_issue_file)
 
 
 def load_resume_issue_text(issue_file: Path, issue_heading: str) -> str:
