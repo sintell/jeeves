@@ -132,7 +132,7 @@ Live runs are long-lived by default. If startup finds no actionable issue, or if
 all current actionable issues finish, Jeeves stays alive, polls the configured
 issue source once per second, and resumes automatically when new actionable work
 appears. Stop that waiting state with normal interruption: `Ctrl+C` in plain
-mode or `q` in the TUI.
+mode or `Ctrl+Q` in the TUI.
 
 Textual TUI example:
 
@@ -264,7 +264,7 @@ For every iteration, Jeeves:
    the left, live progress or detail view for the selected task on the right,
    and footer metrics for run/task runtime plus token totals. Keybindings:
    `Up`/`Down` move task selection, `Tab` toggles progress vs detail for the
-   selected task, and `q` exits the TUI and interrupts the active backend.
+   selected task, and `Ctrl+Q` exits the TUI and interrupts the active backend.
 9. `--no-tui` keeps the existing plain stdout/stderr experience, while TUI mode
    still preserves `jeeves.log`, raw output artifacts, prompt snapshots, and
    run-manifest updates.
