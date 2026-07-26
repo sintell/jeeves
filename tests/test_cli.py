@@ -2011,6 +2011,374 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
     assert not lease.lock_path.exists()
 
 
+def test_main_tui_startup_defers_stale_recovery_to_run_with_tui(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=tmp_path / "071-issue.md",
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    called: list[str] = []
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.audit_startup_issue_locks",
+        lambda *_args, **_kwargs: called.append("audit"),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.auto_resume_startup_issue_locks",
+        lambda *_args, **_kwargs: called.append("plain"),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.run_with_tui",
+        lambda *_args, **_kwargs: 0,
+    )
+
+    assert main(["ignored"]) == 0
+    assert called == []
+
+
+def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    alpha_issue = tmp_path / "071-alpha.md"
+    beta_issue = tmp_path / "071-beta.md"
+    alpha_issue.write_text(
+        "# Issue 71: Alpha recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    beta_issue.write_text(
+        "# Issue 71: Beta recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    alpha_manifest, alpha_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "alpha-run",
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        instruction_file=instruction_file,
+    )
+    beta_manifest, beta_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "beta-run",
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        instruction_file=instruction_file,
+    )
+    alpha_selected_issues = cast(
+        list[dict[str, Any]], alpha_manifest.data["selected_issues"]
+    )
+    beta_selected_issues = cast(
+        list[dict[str, Any]], beta_manifest.data["selected_issues"]
+    )
+    alpha_selected_issues[alpha_index]["issue_heading"] = (
+        "# Issue 71: Alpha recover"
+    )
+    alpha_selected_issues[alpha_index]["acceptance_criteria_items"] = [
+        {"text": "Recover alpha", "checked": False}
+    ]
+    beta_selected_issues[beta_index]["issue_heading"] = (
+        "# Issue 71: Beta recover"
+    )
+    beta_selected_issues[beta_index]["acceptance_criteria_items"] = [
+        {"text": "Recover beta", "checked": False}
+    ]
+    alpha_manifest.path.write_text(
+        json.dumps(alpha_manifest.data, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    beta_manifest.path.write_text(
+        json.dumps(beta_manifest.data, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(alpha_issue, "Alpha recover"),
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        run_id=alpha_manifest.run_id,
+        artifact_path=alpha_manifest.path,
+    )
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(beta_issue, "Beta recover"),
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        run_id=beta_manifest.run_id,
+        artifact_path=beta_manifest.path,
+    )
+    config = make_config(
+        issues_file=alpha_issue,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    observer = CollectingObserver()
+    finished = threading.Event()
+    captured_store: TuiSessionStateStore | None = None
+    pre_mount_snapshot: dict[str, object] = {}
+    resumed_paths: list[Path] = []
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        nonlocal captured_store
+        assert state_store is not None
+        captured_store = state_store
+        pre_mount_snapshot["titles"] = [
+            task.issue_title for task in state_store.state.tasks
+        ]
+        pre_mount_snapshot["heading"] = state_store.state.tasks[0].issue_heading
+        pre_mount_snapshot["status"] = state_store.state.tasks[0].status
+
+        def run_until_finished(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert finished.wait(timeout=5)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_until_finished,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del _config, cancellation_handle
+        assert command_line_inputs is not None
+        if command_line_inputs[:1] == ["--resume"]:
+            manifest_path = Path(command_line_inputs[1])
+            resumed_paths.append(manifest_path)
+            manifest = (
+                alpha_manifest
+                if manifest_path == alpha_manifest.path
+                else beta_manifest
+            )
+            issue_file = (
+                alpha_issue if manifest_path == alpha_manifest.path else beta_issue
+            )
+            issue_title = (
+                "Alpha recover"
+                if manifest_path == alpha_manifest.path
+                else "Beta recover"
+            )
+            issue_heading = (
+                "# Issue 71: Alpha recover"
+                if manifest_path == alpha_manifest.path
+                else "# Issue 71: Beta recover"
+            )
+            cast(Any, observer).on_event(
+                HarnessEvent(
+                    event_type="issue_selected",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=1,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    issue_heading=issue_heading,
+                    status="selected",
+                    artifact_paths=(manifest.path,),
+                )
+            )
+            cast(Any, observer).on_event(
+                HarnessEvent(
+                    event_type="backend_text",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    message=f"Recovering {issue_title}",
+                )
+            )
+            cast(Any, observer).on_event(
+                HarnessEvent(
+                    event_type="issue_state_changed",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=1,
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    issue_heading=issue_heading,
+                    status="review_done",
+                )
+            )
+            cast(Any, observer).on_event(
+                HarnessEvent(
+                    event_type="session_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    status="completed",
+                )
+            )
+            return 0
+        finished.set()
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    assert run_with_tui(config, observer=observer, command_line_inputs=["ignored"]) == 0
+    assert pre_mount_snapshot == {
+        "titles": ["Alpha recover"],
+        "heading": "# Issue 71: Alpha recover",
+        "status": "in_progress",
+    }
+    assert resumed_paths == [alpha_manifest.path, beta_manifest.path]
+    assert captured_store is not None
+    assert [task.issue_title for task in captured_store.state.tasks] == [
+        "Alpha recover",
+        "Beta recover",
+    ]
+    assert [task.status for task in captured_store.state.tasks] == [
+        "completed",
+        "completed",
+    ]
+    assert len(captured_store.state.tasks) == 2
+    assert [event.event_type for event in observer.events].count("backend_text") == 2
+    assert (
+        [event.event_type for event in observer.events].count("session_finished") == 2
+    )
+
+
+def test_run_with_tui_quit_cancels_only_active_startup_recovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    alpha_issue = tmp_path / "071-alpha.md"
+    beta_issue = tmp_path / "071-beta.md"
+    alpha_issue.write_text(
+        "# Issue 71: Alpha recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    beta_issue.write_text(
+        "# Issue 71: Beta recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    alpha_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "alpha-run",
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        instruction_file=instruction_file,
+    )
+    beta_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "beta-run",
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        instruction_file=instruction_file,
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    first_lock = manager.lock_path_for_issue(alpha_issue, "Alpha recover")
+    second_lock = manager.lock_path_for_issue(beta_issue, "Beta recover")
+    write_stale_lock(
+        lock_path=first_lock,
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        run_id=alpha_manifest.run_id,
+        artifact_path=alpha_manifest.path,
+    )
+    write_stale_lock(
+        lock_path=second_lock,
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        run_id=beta_manifest.run_id,
+        artifact_path=beta_manifest.path,
+    )
+    config = make_config(
+        issues_file=alpha_issue,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    recovery_started = threading.Event()
+    resumed_paths: list[Path] = []
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store
+
+        def run_and_quit(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert recovery_started.wait(timeout=5)
+            app.request_quit()
+            assert app._exit_event.wait(timeout=5)
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_and_quit,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del _config, observer
+        assert command_line_inputs is not None
+        assert cancellation_handle is not None
+        if command_line_inputs[:1] != ["--resume"]:
+            raise AssertionError("normal run should not start after quit")
+        resumed_paths.append(Path(command_line_inputs[1]))
+        recovery_started.set()
+        while not cancellation_handle.requested:
+            threading.Event().wait(0.001)
+        raise InterruptedRunError(teardown_caused=True)
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    with pytest.raises(InterruptedRunError):
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+    assert resumed_paths == [alpha_manifest.path]
+    assert first_lock.exists()
+    assert second_lock.exists()
+
+
 def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

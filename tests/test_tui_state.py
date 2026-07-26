@@ -756,6 +756,72 @@ def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate
     assert store.state.tasks[0].status == "in_progress"
 
 
+def test_hydrated_recovery_task_keeps_single_card_when_queued_snapshot_adds_later_tasks(
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/071-alpha.md")
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-071-alpha",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Alpha recover",
+                    "issue_heading": "# Issue 71: Alpha recover",
+                    "iteration_number": 1,
+                    "current_state": "selected",
+                    "acceptance_criteria_items": [
+                        {"text": "Recover alpha", "checked": False}
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=Path("/tmp/artifacts"),
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Alpha recover",
+                    issue_heading="# Issue 71: Alpha recover",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(text="Recover alpha", checked=False),
+                    ),
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/071-beta.md"),
+                    issue_title="Beta recover",
+                    issue_heading="# Issue 71: Beta recover",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    assert [task.issue_title for task in store.state.tasks] == [
+        "Alpha recover",
+        "Beta recover",
+    ]
+    assert len(store.state.tasks) == 2
+    assert store.state.current_task_index == 0
+    assert store.state.tasks[0].status == "in_progress"
+    assert store.state.tasks[1].status == "todo"
+
+
 def test_title_only_live_event_stays_ambiguous_for_same_file_duplicate_titles() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/066.md")

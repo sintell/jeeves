@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
@@ -36,6 +36,7 @@ from jeeves_core.issue_locks import (
     IssueLockOwner,
 )
 from jeeves_core.issues import (
+    AcceptanceCriterionItem,
     find_next_issue_for_planning,
     issue_source_description,
     planned_issue_snapshot,
@@ -193,6 +194,150 @@ class StartupRecoveryEntry:
     lock: InspectedIssueLock
     manifest: RunManifest
     config: Config
+
+
+def _acceptance_items_from_manifest_entry(
+    issue_entry: object,
+) -> tuple[AcceptanceCriterionItem, ...]:
+    if not isinstance(issue_entry, dict):
+        return ()
+    raw_items = issue_entry.get("acceptance_criteria_items")
+    if not isinstance(raw_items, list):
+        return ()
+    items: list[AcceptanceCriterionItem] = []
+    for raw_item in raw_items:
+        if not isinstance(raw_item, dict):
+            continue
+        text = raw_item.get("text")
+        checked = raw_item.get("checked")
+        if not isinstance(text, str) or not isinstance(checked, bool):
+            continue
+        items.append(AcceptanceCriterionItem(text=text, checked=checked))
+    return tuple(items)
+
+
+def _startup_recovery_issue_file(
+    recovery: StartupRecoveryEntry,
+    issue_entry: object,
+) -> Path:
+    if isinstance(issue_entry, dict):
+        for field_name in ("original_issue_file", "issue_file", "execution_issue_file"):
+            raw_value = issue_entry.get(field_name)
+            if not isinstance(raw_value, str) or not raw_value:
+                continue
+            issue_file = Path(raw_value)
+            if not issue_file.is_absolute():
+                issue_file = (recovery.manifest.artifact_dir / issue_file).resolve()
+            return issue_file
+    if recovery.lock.record is not None:
+        return Path(recovery.lock.record.issue_file).resolve()
+    return recovery.lock.lock_path.resolve()
+
+
+def _startup_recovery_planned_entry(
+    recovery: StartupRecoveryEntry,
+    *,
+    source_order: int,
+) -> PlannedTaskObserverEntry:
+    selected_issues = recovery.manifest.data.get("selected_issues")
+    issue_entry = (
+        selected_issues[0]
+        if isinstance(selected_issues, list) and selected_issues
+        else None
+    )
+    acceptance_criteria_items = _acceptance_items_from_manifest_entry(issue_entry)
+    acceptance_completed = sum(1 for item in acceptance_criteria_items if item.checked)
+    issue_heading = None
+    issue_title = None
+    if isinstance(issue_entry, dict):
+        raw_heading = issue_entry.get("issue_heading")
+        if isinstance(raw_heading, str) and raw_heading:
+            issue_heading = raw_heading
+        raw_title = issue_entry.get("issue_title")
+        if isinstance(raw_title, str) and raw_title:
+            issue_title = raw_title
+    if issue_title is None and recovery.lock.record is not None:
+        issue_title = recovery.lock.record.issue_title
+    issue_file = _startup_recovery_issue_file(recovery, issue_entry)
+    return PlannedTaskObserverEntry(
+        issue_file=issue_file,
+        issue_title=issue_title or issue_file.name,
+        issue_heading=issue_heading,
+        status="Open",
+        source_order=source_order,
+        acceptance_completed=acceptance_completed,
+        acceptance_total=len(acceptance_criteria_items),
+        acceptance_criteria_items=acceptance_criteria_items,
+    )
+
+
+def _planned_task_identity(
+    entry: PlannedTaskObserverEntry,
+) -> tuple[str, str, str | None]:
+    return (
+        str(entry.issue_file.resolve()),
+        entry.issue_heading or entry.issue_title,
+        entry.issue_heading,
+    )
+
+
+def _merge_planned_task_entries(
+    prioritized: tuple[PlannedTaskObserverEntry, ...],
+    incoming: tuple[PlannedTaskObserverEntry, ...],
+) -> tuple[PlannedTaskObserverEntry, ...]:
+    merged = list(prioritized)
+    seen = {_planned_task_identity(entry) for entry in prioritized}
+    for entry in incoming:
+        identity = _planned_task_identity(entry)
+        if identity in seen:
+            continue
+        merged.append(entry)
+        seen.add(identity)
+    return tuple(merged)
+
+
+class StartupRecoveryObserver:
+    def __init__(
+        self,
+        observer: HarnessObserver,
+        recoveries: tuple[StartupRecoveryEntry, ...],
+    ) -> None:
+        self._observer = observer
+        self._planned_entries = tuple(
+            _startup_recovery_planned_entry(recovery, source_order=index)
+            for index, recovery in enumerate(recoveries)
+        )
+        self._active_index = 0
+
+    def set_active_index(self, index: int) -> None:
+        self._active_index = index
+
+    def _remaining_planned_entries(self) -> tuple[PlannedTaskObserverEntry, ...]:
+        return self._planned_entries[self._active_index :]
+
+    def emit_remaining_snapshot(self, *, run_id: str | None) -> None:
+        if not self._remaining_planned_entries():
+            return
+        self._observer.on_event(
+            HarnessEvent(
+                event_type="planned_task_snapshot_available",
+                timestamp=utc_timestamp(),
+                run_id=run_id,
+                status="available",
+                planned_tasks=self._remaining_planned_entries(),
+            )
+        )
+
+    def on_event(self, event: HarnessEvent) -> None:
+        if event.event_type == "planned_task_snapshot_available":
+            event = replace(
+                event,
+                planned_tasks=_merge_planned_task_entries(
+                    self._remaining_planned_entries(),
+                    event.planned_tasks,
+                ),
+            )
+        self._observer.on_event(event)
 
 
 class _StoredResumeArgumentParser(argparse.ArgumentParser):
@@ -748,6 +893,19 @@ def run_with_tui(
 ) -> int:
     state_store = TuiSessionStateStore()
     resume_manifest = None
+    startup_recoveries: tuple[StartupRecoveryEntry, ...] = ()
+    if config.runtime.resume_manifest is None:
+        repository_root = git_repository_root(Path.cwd())
+        stale_locks = _stale_startup_issue_locks(repository_root)
+        if any(lock.record is None for lock in stale_locks):
+            audit_startup_issue_locks(repository_root, observer=observer)
+        startup_recoveries = _load_startup_recovery_queue(stale_locks)
+        if startup_recoveries:
+            resume_manifest = startup_recoveries[0].manifest
+            hydrate_tui_state_from_manifest(
+                state_store,
+                resume_manifest,
+            )
     if config.runtime.resume_manifest is not None:
         resume_manifest = load_resume_manifest(config.runtime.resume_manifest)
         hydrate_tui_state_from_manifest(
@@ -780,6 +938,12 @@ def run_with_tui(
             downstream=observer,
             dispatch_to_app=dispatch_to_app,
         )
+        recovery_observer = (
+            StartupRecoveryObserver(bridge, startup_recoveries)
+            if startup_recoveries
+            else None
+        )
+        startup_bridge: HarnessObserver = recovery_observer or bridge
 
         def worker() -> None:
             suppressed_output = io.StringIO()
@@ -788,9 +952,31 @@ def run_with_tui(
                     suppress_terminal_output(),
                     capture_current_thread_output(suppressed_output),
                 ):
+                    if recovery_observer is not None:
+                        recovery_observer.emit_remaining_snapshot(
+                            run_id=state_store.state.run_id,
+                        )
+                        for index, recovery in enumerate(startup_recoveries):
+                            recovery_observer.set_active_index(index)
+                            recovery_observer.emit_remaining_snapshot(
+                                run_id=state_store.state.run_id
+                                or recovery.manifest.run_id,
+                            )
+                            _run_configured_main(
+                                recovery.config,
+                                observer=startup_bridge,
+                                command_line_inputs=[
+                                    "--resume",
+                                    str(recovery.manifest.path),
+                                ],
+                                cancellation_handle=cancellation_handle,
+                            )
+                            recovery_observer.set_active_index(index + 1)
+                            if cancellation_handle.requested:
+                                raise InterruptedRunError(teardown_caused=True)
                     worker_result.exit_code = _run_configured_main(
                         config,
-                        observer=bridge,
+                        observer=startup_bridge,
                         command_line_inputs=command_line_inputs,
                         cancellation_handle=cancellation_handle,
                     )
@@ -809,11 +995,12 @@ def run_with_tui(
             refresher = TuiPlannedTaskRefresher(
                 config=config,
                 state_store=state_store,
-                observer=bridge,
+                observer=startup_bridge,
                 stop_event=refresh_stop,
                 completed_iterations=(
                     resume_manifest.completed_iterations
-                    if resume_manifest is not None
+                    if config.runtime.resume_manifest is not None
+                    and resume_manifest is not None
                     else 0
                 ),
                 repository_root=repository_root,
@@ -1502,9 +1689,9 @@ def main(
             stdout_isatty=sys.stdout.isatty()
         )
         if config.runtime.resume_manifest is None:
-            if config.runtime.dry_run or display_mode == "tui":
+            if config.runtime.dry_run:
                 audit_startup_issue_locks(repository_root, observer=observer)
-            else:
+            elif display_mode != "tui":
                 auto_resume_startup_issue_locks(repository_root, observer=observer)
         if config.runtime.dry_run:
             print_dry_run_plan(config)

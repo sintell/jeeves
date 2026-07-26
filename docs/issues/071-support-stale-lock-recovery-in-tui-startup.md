@@ -1,0 +1,25 @@
+# Issue 71: Support stale-lock recovery in TUI startup
+
+- **Type**: Harness TUI recovery
+- **Status**: Open
+- **Blocked by**: Issue 70
+- **Related issues**: Extends the plain startup recovery flow from Issue 70 into the TUI runtime from Issue 45. Must preserve TUI manifest hydration from Issue 45, current-task stability from Issue 59 and Issue 66, planned-task refresh behavior from Issue 53 and Issue 57, and failure/interruption handling from Issue 62.
+- **Problem**: Plain startup can recover stale locks after Issue 70, but TUI startup has a different lifecycle: it hydrates at most one resume manifest, starts the harness worker in a background thread, and renders planned tasks before live work begins. A multi-lock recovery queue needs explicit TUI handling so stale recovery is visible and does not corrupt task identity or cancellation behavior.
+- **What to build**: Teach TUI startup to run the same stale-lock recovery queue as plain startup, showing each recovered task through the existing observer/state-store path and keeping cancellation, hydration, and planned task refresh behavior predictable.
+- **Action plan**: Extract shared startup-recovery queue helpers for plain and TUI startup, preload first recoverable manifest into TUI state when no explicit `--resume` is set, merge queued recovery tasks into TUI planned-task events while replaying each recovery sequentially with existing observer bridge, verify quit only cancels active recovery and leaves later stale locks untouched, and run `pytest`, `ruff`, and `mypy` on CLI/TUI surfaces.
+- **Results**: Added TUI-owned startup stale-lock recovery queue handling in `jeeves_core/cli.py`, including pre-mount hydration from first recovery manifest, queued planned-task injection through existing TUI observer/state-store flow, and sequential recovery replay that stops after cancelling active recovery without consuming later stale locks. Added TUI state and CLI tests for hydrated recovery identity/order, TUI startup routing, queued recovery replay, and quit-triggered cancellation. Updated `README.md` to document automatic startup recovery in TUI mode. Passed `poetry run pytest tests/test_cli.py tests/test_tui_state.py tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/tui_state.py tests/test_cli.py tests/test_tui_state.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] TUI startup detects the same recoverable stale locks as plain startup.
+  - [x] TUI startup resumes recoverable stale locks sequentially without a new CLI option.
+  - [x] The first active recovery task appears as the current task with hydrated manifest state when a manifest already has selected issue metadata.
+  - [x] Later queued recovery tasks appear in planned-task order without duplicate task cards or title-only alias regressions.
+  - [x] Backend progress, usage, stage reports, failure events, and session-finished events flow through the existing TUI observer bridge.
+  - [x] `Ctrl+Q` or TUI teardown cancels only the active recovery run and does not delete or steal remaining locks.
+  - [x] Explicit `--resume` TUI hydration remains unchanged.
+  - [x] Plain-mode behavior from Issue 70 remains unchanged.
+  - [x] Tests cover TUI recovery hydration, multiple queued recovery task ordering, planned refresh stability, and quit-triggered cancellation.
+  - [x] README documents that automatic startup recovery also applies in TUI mode.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_tui_state.py tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/cli.py jeeves_core/tui_state.py tests/test_cli.py tests/test_tui_state.py tests/test_tui.py` passes.
+- **Non-goals**: Do not redesign the TUI layout. Do not add a recovery-management screen. Do not add a new recovery CLI flag. Do not recover locks that Issue 70 classifies as unsafe.
