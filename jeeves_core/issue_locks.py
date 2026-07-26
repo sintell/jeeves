@@ -185,6 +185,27 @@ class IssueLockManager:
             artifact_path=artifact_path,
         )
 
+    def inspect_conflict(
+        self,
+        *,
+        issue_file: Path,
+        issue_title: str,
+        owner: IssueLockOwner | None = None,
+    ) -> IssueLockConflict | None:
+        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        if not lock_path.exists():
+            return None
+        record = self.read(lock_path)
+        if owner is not None and record is not None and record.run_id == owner.run_id:
+            return None
+        stale_reason = self.stale_reason(record)
+        return IssueLockConflict(
+            lock_path=lock_path,
+            record=record,
+            reason=self._conflict_message(lock_path, record, stale_reason),
+            stale_reason=stale_reason,
+        )
+
     def stale_reason(self, record: IssueLockRecord | None) -> str | None:
         if record is None:
             return "lock file is unreadable or invalid"

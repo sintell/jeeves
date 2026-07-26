@@ -30,12 +30,17 @@ from jeeves_core.config import (
     WorktreeConfig,
 )
 from jeeves_core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.issues import find_next_issue, issue_source_description
+from jeeves_core.issue_locks import ActionableIssueLocksError, IssueLockOwner
+from jeeves_core.issues import (
+    find_next_issue_for_planning,
+    issue_source_description,
+)
 from jeeves_core.loop import (
     InterruptedRunError,
     ResumeValidationError,
     build_stage_artifact_path,
     issue_heading_title,
+    issue_lock_manager,
     run_loop,
     stage_specs,
     validate_resume_plan,
@@ -315,6 +320,8 @@ class DryRunPlan:
     issue_title: str
     stages: tuple[DryRunStagePlan, ...]
     server_command: list[str]
+    iteration_number: int
+    resume_stage: str | None = None
 
 
 class BackendCancellationHandle:
@@ -474,26 +481,57 @@ def run_with_tui(
 
 
 def build_dry_run_plan(config: Config) -> DryRunPlan | None:
-    issue = find_next_issue(config.issue_source)
-    if issue is None:
-        return None
+    iteration_number = 1
+    planned_stage_specs = stage_specs()
+    resume_stage = None
+    if config.runtime.resume_manifest is not None:
+        manifest = load_resume_manifest(config.runtime.resume_manifest)
+        try:
+            resume_plan = validate_resume_plan(config, manifest)
+        except ResumeValidationError as error:
+            die(error.detail, classification=error.classification)
+        issue_file = resume_plan.issue_file
+        issue_title = resume_plan.issue_title
+        iteration_number = resume_plan.iteration_number
+        planned_stage_specs = planned_stage_specs[resume_plan.start_stage_index :]
+        resume_stage = stage_specs()[resume_plan.start_stage_index].name
+    else:
+        try:
+            issue = find_next_issue_for_planning(
+                config.issue_source,
+                lock_manager=issue_lock_manager(git_repository_root(Path.cwd())),
+                owner=IssueLockOwner.for_run(
+                    run_id="dry-run",
+                    artifact_path=Path.cwd() / "run-manifest.json",
+                ),
+            )
+        except ActionableIssueLocksError as error:
+            die(
+                error.conflicts[0].reason,
+                classification="issue_locked",
+                artifact_paths=(error.conflicts[0].lock_path,),
+            )
+        if issue is None:
+            return None
 
-    _issue_heading, issue_title = issue_heading_title(issue.text)
+        issue_file = issue.issue_file
+        _issue_heading, issue_title = issue_heading_title(issue.text)
+
     artifact_dir = config.runtime.dry_run_artifact_dir
     stages: list[DryRunStagePlan] = []
-    for spec in stage_specs():
+    for spec in planned_stage_specs:
         prompt_snapshot = None
         raw_output = None
         if artifact_dir is not None:
             prompt_snapshot = build_stage_artifact_path(
                 artifact_dir,
-                1,
+                iteration_number,
                 spec.artifact_slug,
                 "prompt.md",
             )
             raw_output = build_stage_artifact_path(
                 artifact_dir,
-                1,
+                iteration_number,
                 spec.artifact_slug,
                 "output",
             )
@@ -512,10 +550,12 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
         )
 
     return DryRunPlan(
-        issue_file=issue.issue_file,
+        issue_file=issue_file,
         issue_title=issue_title,
         stages=tuple(stages),
         server_command=build_opencode_server_command(),
+        iteration_number=iteration_number,
+        resume_stage=resume_stage,
     )
 
 
@@ -535,6 +575,9 @@ def print_dry_run_plan(config: Config) -> None:
     print("Dry run: valid plan")
     print(f"Issue file: {format_path(plan.issue_file)}")
     print(f"Issue title: {plan.issue_title}")
+    if plan.resume_stage is not None:
+        print(f"Resume iteration: {plan.iteration_number}")
+        print(f"Resume stage: {plan.resume_stage}")
     print("Stages: " + ", ".join(stage.name for stage in plan.stages))
     if config.runtime.dry_run_artifact_dir is None:
         print(

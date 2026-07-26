@@ -26,6 +26,7 @@ from jeeves_core.config import (
 )
 from jeeves_core.errors import die
 from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
 from jeeves_core.issues import IssueSelection
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -1096,6 +1097,211 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
 
     assert excinfo.value.code == 1
     assert "jeeves: instruction file is not readable:" in capsys.readouterr().err
+
+
+def test_main_dry_run_skips_locked_issue_like_live_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 30: Locked first",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] First task",
+                "",
+                "# Issue 31: Available second",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] Second task",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    manager.acquire(
+        issue_file=issue_file,
+        issue_title="Locked first",
+        owner=IssueLockOwner.for_run(
+            run_id="run-1",
+            artifact_path=tmp_path / "run-1-manifest.json",
+        ),
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    result = main(
+        [
+            "--issues-file",
+            str(issue_file),
+            "--dry-run",
+            str(instruction_file),
+            "1",
+        ]
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert f"Issue file: {issue_file}" in output
+    assert "Issue title: Available second" in output
+
+
+def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 30: Locked first",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] First task",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    manager.acquire(
+        issue_file=issue_file,
+        issue_title="Locked first",
+        owner=IssueLockOwner.for_run(
+            run_id="run-1",
+            artifact_path=tmp_path / "run-1-manifest.json",
+        ),
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--issues-file",
+                str(issue_file),
+                "--dry-run",
+                str(instruction_file),
+                "1",
+            ]
+        )
+
+    assert excinfo.value.code == 1
+    assert "jeeves: issue_locked:" in capsys.readouterr().err
+
+
+def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_text = (
+        "# Issue 24: Add resumable runs\n"
+        "\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume the recorded issue\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda _cwd=None: "issue-24-resume",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "def456"
+    )
+
+    result = main(["--resume", str(manifest.path), "--dry-run"])
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert f"Issue file: {issue_file}" in output
+    assert "Issue title: Add resumable runs" in output
+    assert "Resume iteration: 1" in output
+    assert "Resume stage: review" in output
+    assert "Stages: review" in output
 
 
 class FakeBackend:
