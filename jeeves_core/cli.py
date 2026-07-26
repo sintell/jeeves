@@ -569,9 +569,8 @@ def run_with_tui(
                     )
             except (InterruptedRunError, KeyboardInterrupt) as error:
                 worker_result.error = error
-                worker_result.teardown_interrupt_requested = (
-                    teardown_cancel_started.is_set()
-                    and cancellation_handle.requested
+                worker_result.teardown_interrupt_requested = bool(
+                    isinstance(error, InterruptedRunError) and error.teardown_caused
                 )
             except BaseException as error:
                 worker_result.error = error
@@ -1177,10 +1176,15 @@ def _run_configured_main(
                         ),
                     ),
                 )
-                raise InterruptedRunError() from error
+                raise InterruptedRunError(
+                    teardown_caused=(
+                        cancellation_handle is not None
+                        and cancellation_handle.requested
+                    )
+                ) from error
             except JeevesExit as error:
                 if cancellation_handle is not None and cancellation_handle.requested:
-                    raise InterruptedRunError() from error
+                    raise InterruptedRunError(teardown_caused=True) from error
                 manifest.mark_finished(
                     status="failed",
                     completed_iterations=completed,
@@ -1213,7 +1217,7 @@ def _run_configured_main(
                 raise
             except Exception as error:
                 if cancellation_handle is not None and cancellation_handle.requested:
-                    raise InterruptedRunError() from error
+                    raise InterruptedRunError(teardown_caused=True) from error
                 details = FailureDetails(
                     classification="internal_error",
                     message=f"internal harness error: {error}",

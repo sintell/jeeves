@@ -80,6 +80,7 @@ from jeeves_core.worktree import (
 class InterruptedRunError(Exception):
     issue_heading: str | None = None
     stage: str | None = None
+    teardown_caused: bool = False
 
     def message(self) -> str:
         details: list[str] = []
