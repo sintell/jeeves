@@ -381,8 +381,13 @@ def run_with_tui(
 
     cancellation_handle = BackendCancellationHandle()
     worker_result = TuiWorkerResult()
+    worker_done = threading.Event()
+    worker_started = threading.Event()
+    worker_thread: threading.Thread | None = None
 
     def start_worker(app: Any) -> None:
+        nonlocal worker_thread
+
         def dispatch_to_app(callback: Any, *args: object) -> None:
             try:
                 app.call_from_thread(callback, *args)
@@ -410,16 +415,26 @@ def run_with_tui(
             except BaseException as error:
                 worker_result.error = error
             finally:
+                worker_done.set()
                 dispatch_to_app(app.exit)
 
-        threading.Thread(target=worker, daemon=True).start()
+        worker_thread = threading.Thread(target=worker, daemon=True)
+        worker_started.set()
+        worker_thread.start()
+
+    def wait_for_cancelled_worker() -> None:
+        cancellation_handle.cancel()
+        if worker_started.is_set():
+            worker_done.wait()
 
     app = build_harness_app(
         state_store,
         on_mount_callback=start_worker,
-        on_quit_requested=cancellation_handle.cancel,
+        on_quit_requested=wait_for_cancelled_worker,
     )
     app.run()
+    if worker_thread is not None:
+        worker_thread.join()
 
     if worker_result.error is not None:
         if isinstance(worker_result.error, JeevesExit):

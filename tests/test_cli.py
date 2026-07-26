@@ -2868,6 +2868,84 @@ def test_tui_quit_requests_cancel_active_worker(
     assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
 
 
+def test_run_with_tui_waits_for_worker_completion_after_quit_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_released = threading.Event()
+    quit_observed = threading.Event()
+    result: dict[str, BaseException | None] = {"error": None}
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        def run_and_quit(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            app.request_quit()
+            assert app._exit_event.wait(timeout=5)
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_and_quit,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del observer, command_line_inputs
+        assert cancellation_handle is not None
+        while not cancellation_handle.requested:
+            threading.Event().wait(0.001)
+        quit_observed.set()
+        assert worker_released.wait(timeout=5)
+        raise InterruptedRunError()
+
+    def run_main() -> None:
+        try:
+            main(["ignored"])
+        except BaseException as error:
+            result["error"] = error
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    runner = threading.Thread(target=run_main)
+    runner.start()
+
+    assert quit_observed.wait(timeout=5)
+    assert runner.is_alive()
+
+    worker_released.set()
+    runner.join(timeout=5)
+
+    assert not runner.is_alive()
+    assert isinstance(result["error"], SystemExit)
+    assert result["error"].code == 1
+    assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
+
+
 def test_run_iteration_emits_failure_event_when_quality_gate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
