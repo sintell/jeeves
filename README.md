@@ -170,11 +170,18 @@ conservative: Jeeves may report that the recorded process is gone, the manifest
 path is missing, or the recorded run already completed, but it still refuses to
 delete or steal that lock automatically.
 
+On normal plain-terminal startup, Jeeves also attempts automatic recovery for
+stale locks that still point at resumable manifests. It processes stale locks in
+deterministic lock-path order, rebuilds the recorded command exactly like
+explicit `--resume`, and stops on the first manifest that is unsafe or no longer
+resumable. This only resumes same-run work and completed-run lock release paths;
+it does not delete or rewrite unrelated locks.
+
 Manual recovery:
 
 1. Inspect the lock JSON in `.jeeves-locks/` and the recorded `artifact_path`.
-2. Resume the recorded run when appropriate with `poetry run python jeeves.py --resume ...`.
-3. Only after confirming the lock is stale, remove the specific lock file manually and rerun Jeeves.
+2. Use `poetry run python jeeves.py --resume ...` when you want targeted manual recovery or when TUI startup or `--dry-run` reports a stale lock without auto-resuming it.
+3. Only after confirming the lock is stale and not safely resumable, remove the specific lock file manually and rerun Jeeves.
 
 Example quality gate file:
 

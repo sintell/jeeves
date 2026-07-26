@@ -1,0 +1,27 @@
+# Issue 70: Auto-resume stale locks in plain startup
+
+- **Type**: Harness recovery
+- **Status**: Open
+- **Blocked by**: Issue 69
+- **Related issues**: Uses stale-lock discovery from Issue 68 and startup audit placement from Issue 69. Reuses the safe `--resume` mechanics from Issue 24, lock ownership rules from Issue 30, dry-run constraints from Issue 31, observer failure semantics from Issue 38, and worktree resume validation from Issue 29 and Issue 34.
+- **Problem**: After an interrupted run leaves a stale lock, the user must inspect the lock and manually run `--resume` with the recorded manifest path. That is safe but tedious, and normal startup already has enough metadata to start a recovery process when a stale lock points at a resumable manifest.
+- **What to build**: In plain terminal startup, automatically resume every stale lock whose recorded manifest passes existing resume validation, without adding a new CLI option. Recovery should process all recoverable stale locks in deterministic order and then continue or exit according to the normal run semantics.
+- **Action plan**: Replace plain-mode startup stale-lock failure path with deterministic stale-lock recovery queue for non-`--resume`, non-`--dry-run` runs: inspect stale locks in sorted lock-path order, require readable manifest-backed records, rebuild stored config with same resume parsing path as explicit `--resume`, validate each manifest through `validate_resume_plan()`, run `_run_configured_main()` per queued manifest, stop on first unsafe or failed recovery, then continue normal startup. Update CLI tests for single and multiple recovery, active-lock no-op, unsafe refusal, and completed-run lock release; document new plain-startup behavior in README.
+- **Results**: Plain startup now auto-resumes stale manifest-backed locks only in non-`--resume`, non-`--dry-run`, plain-terminal mode by rebuilding stored resume config through shared parsing logic and replaying stale locks in deterministic lock-path order before normal startup continues. Unsafe or already-complete manifests still fail through existing resume validation before backend startup, completed recoveries release issue locks through normal resume flow, README now documents automatic stale-lock recovery vs manual deletion, and `poetry run pytest tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py` passed.
+- **Acceptance criteria**:
+  - [x] Normal plain startup automatically starts recovery when stale lock records point to resumable manifests.
+  - [x] No new CLI option is added for recovery.
+  - [x] Multiple recoverable stale locks are resumed sequentially in deterministic lock-path order.
+  - [x] Each recovery reuses the manifest's stored command-line inputs, budget config, quality gates, worktree config, redaction settings, and model exactly as explicit `--resume` does.
+  - [x] Existing `validate_resume_plan()` remains the source of truth for whether a manifest is safe to resume.
+  - [x] Unsafe stale locks, missing manifests, completed manifests, failed-stage manifests, repository mismatches, or config mismatches stop recovery with a clear classified error and do not start backend work for later queued locks.
+  - [x] Recovered completed runs release their issue locks through the existing lock release path.
+  - [x] Recovery does not delete, rewrite, or steal locks outside normal same-run resume and completed-run release behavior.
+  - [x] Explicit `--resume` behavior remains unchanged.
+  - [x] `--dry-run` does not auto-resume stale locks.
+  - [x] Tests cover one recovered stale lock, multiple recovered stale locks, active-lock no-op, unsafe stale lock refusal before backend startup, and completed recovery lock release.
+  - [x] README documents automatic stale-lock recovery on normal startup and how it differs from manual deletion.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py` passes.
+- **Non-goals**: Do not implement TUI presentation for a multi-recovery queue in this issue. Do not retry failed stages automatically. Do not infer recovery from logs when a lock lacks a usable manifest path. Do not delete stale locks manually or automatically.

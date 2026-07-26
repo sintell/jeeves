@@ -120,6 +120,64 @@ def read_manifest(tmp_path: Path) -> dict[str, Any]:
     return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
 
 
+def write_stale_lock(
+    *,
+    lock_path: Path,
+    issue_file: Path,
+    issue_title: str,
+    run_id: str,
+    artifact_path: Path,
+) -> None:
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text(
+        json.dumps(
+            {
+                "issue_id": issue_identity_key(issue_file, issue_title),
+                "issue_file": str(issue_file.resolve()),
+                "issue_title": issue_title,
+                "run_id": run_id,
+                "process_id": 999999,
+                "hostname": socket.gethostname(),
+                "started_at": "2026-07-26T00:00:00+00:00",
+                "artifact_path": str(artifact_path.resolve()),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def create_resume_manifest(
+    *,
+    tmp_path: Path,
+    artifact_dir: Path,
+    issue_file: Path,
+    issue_title: str,
+    instruction_file: Path,
+    command_line_inputs: list[str] | None = None,
+    issue_lock: object | None = None,
+) -> tuple[RunManifest, int]:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=command_line_inputs
+        or ["--issues-file", str(issue_file), str(instruction_file), "1"],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title=issue_title,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        issue_lock=cast(Any, issue_lock),
+    )
+    return manifest, issue_index
+
+
 def test_run_manifest_keeps_previous_json_when_atomic_replace_is_interrupted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1502,6 +1560,396 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
     assert "Resume iteration: 1" in output
     assert "Resume stage: review" in output
     assert "Stages: review" in output
+
+
+def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "070-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 70: Recover stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    worktree_dir = tmp_path / "worktrees"
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "recovery-one",
+        issue_file=issue_file,
+        issue_title="Recover stale lock",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            "--model",
+            "openai/gpt-5.5",
+            "--max-stage-tokens",
+            "11",
+            "--max-run-tokens",
+            "22",
+            "--quality-gate",
+            "poetry run pytest",
+            "--redaction-pattern",
+            "secret.*",
+            "--worktree-dir",
+            str(worktree_dir),
+            "--cleanup-worktree",
+            str(instruction_file),
+            "1",
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "Recover stale lock"),
+        issue_file=issue_file,
+        issue_title="Recover stale lock",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+    calls: list[tuple[Config, list[str] | None]] = []
+
+    def fake_run_configured_main(
+        config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del observer, cancellation_handle
+        calls.append((config, command_line_inputs))
+        return 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    result = main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+
+    assert result == 0
+    assert len(calls) == 2
+    resumed_config, resumed_inputs = calls[0]
+    assert resumed_inputs == ["--resume", str(manifest.path)]
+    assert resumed_config.runtime.resume_manifest == manifest.path
+    assert resumed_config.opencode.model == "openai/gpt-5.5"
+    assert resumed_config.runtime.budgets.max_stage_tokens == 11
+    assert resumed_config.runtime.budgets.max_run_tokens == 22
+    assert resumed_config.runtime.quality_gates == ("poetry run pytest",)
+    assert resumed_config.runtime.redaction_patterns == ("secret.*",)
+    assert resumed_config.runtime.worktree.root_dir == worktree_dir
+    assert resumed_config.runtime.worktree.cleanup is True
+    plain_config, plain_inputs = calls[1]
+    assert plain_inputs == [
+        "--issues-file",
+        str(issue_file),
+        str(instruction_file),
+        "1",
+    ]
+    assert plain_config.runtime.resume_manifest is None
+
+
+def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    alpha_issue = tmp_path / "070-alpha.md"
+    beta_issue = tmp_path / "070-beta.md"
+    alpha_issue.write_text(
+        "# Issue 70: Alpha recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    beta_issue.write_text(
+        "# Issue 70: Beta recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    alpha_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "alpha-run",
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        instruction_file=instruction_file,
+    )
+    beta_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "beta-run",
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        instruction_file=instruction_file,
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    alpha_lock = manager.lock_path_for_issue(alpha_issue, "Alpha recover")
+    beta_lock = manager.lock_path_for_issue(beta_issue, "Beta recover")
+    write_stale_lock(
+        lock_path=beta_lock,
+        issue_file=beta_issue,
+        issue_title="Beta recover",
+        run_id=beta_manifest.run_id,
+        artifact_path=beta_manifest.path,
+    )
+    write_stale_lock(
+        lock_path=alpha_lock,
+        issue_file=alpha_issue,
+        issue_title="Alpha recover",
+        run_id=alpha_manifest.run_id,
+        artifact_path=alpha_manifest.path,
+    )
+    resumed_paths: list[Path] = []
+
+    def fake_run_configured_main(
+        config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del config, observer, cancellation_handle
+        assert command_line_inputs is not None
+        resumed_paths.append(Path(command_line_inputs[1]))
+        return 0
+
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    cli_module.auto_resume_startup_issue_locks(tmp_path, observer=CollectingObserver())
+
+    expected = [alpha_manifest.path, beta_manifest.path]
+    if str(beta_lock) < str(alpha_lock):
+        expected = [beta_manifest.path, alpha_manifest.path]
+    assert resumed_paths == expected
+
+
+def test_main_plain_startup_skips_active_lock_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "070-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 70: Active lock no-op\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    owner = IssueLockOwner.for_run(
+        run_id="run-active",
+        artifact_path=tmp_path / "active-manifest.json",
+    )
+    manager.acquire(
+        issue_file=issue_file,
+        issue_title="Active lock no-op",
+        owner=owner,
+    )
+    calls: list[Config] = []
+
+    def fake_run_configured_main(
+        config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del observer, command_line_inputs, cancellation_handle
+        calls.append(config)
+        return 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    result = main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+
+    assert result == 0
+    assert len(calls) == 1
+    assert calls[0].runtime.resume_manifest is None
+
+
+def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    first_issue = tmp_path / "070-completed.md"
+    second_issue = tmp_path / "070-later.md"
+    first_issue.write_text(
+        "# Issue 70: Completed stale run\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    second_issue.write_text(
+        "# Issue 70: Later stale run\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    first_manifest, first_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "completed-run",
+        issue_file=first_issue,
+        issue_title="Completed stale run",
+        instruction_file=instruction_file,
+    )
+    first_manifest.record_issue_state(first_index, "review_done")
+    second_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "later-run",
+        issue_file=second_issue,
+        issue_title="Later stale run",
+        instruction_file=instruction_file,
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    first_lock = manager.lock_path_for_issue(first_issue, "Completed stale run")
+    second_lock = manager.lock_path_for_issue(second_issue, "Later stale run")
+    write_stale_lock(
+        lock_path=first_lock,
+        issue_file=first_issue,
+        issue_title="Completed stale run",
+        run_id=first_manifest.run_id,
+        artifact_path=first_manifest.path,
+    )
+    write_stale_lock(
+        lock_path=second_lock,
+        issue_file=second_issue,
+        issue_title="Later stale run",
+        run_id=second_manifest.run_id,
+        artifact_path=second_manifest.path,
+    )
+
+    class FailingBackend:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError(
+                "backend should not start before unsafe recovery fails"
+            )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--issues-file", str(first_issue), str(instruction_file), "1"])
+
+    assert excinfo.value.code == 1
+    assert (
+        "jeeves: resume_not_needed: manifest already reached completed review state"
+        in capsys.readouterr().err
+    )
+    assert second_lock.exists()
+
+
+def test_auto_resume_startup_releases_lock_after_completed_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "070-issue.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 70: Release recovery lock",
+                "",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [ ] Complete resumed recovery",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    placeholder_manifest_path = tmp_path / "release-run" / "run-manifest.json"
+    placeholder_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    owner = IssueLockOwner.for_run(
+        run_id="placeholder",
+        artifact_path=placeholder_manifest_path,
+    )
+    lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Release recovery lock",
+        owner=owner,
+    )
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "release-run",
+        issue_file=issue_file,
+        issue_title="Release recovery lock",
+        instruction_file=instruction_file,
+        issue_lock=lease,
+    )
+    stale_payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    stale_payload["run_id"] = manifest.run_id
+    stale_payload["process_id"] = 999999
+    stale_payload["artifact_path"] = str(manifest.path)
+    lease.lock_path.write_text(
+        json.dumps(stale_payload, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.observer = NO_OP_HARNESS_OBSERVER
+            self._backend = FakeBackend(
+                [],
+                reports=[
+                    "\n".join(
+                        [
+                            "Implemented issue: Release recovery lock",
+                            "Branch: main",
+                            "Commit: abc123",
+                            "Quality gates: none",
+                            "Assumptions: none",
+                            "Follow-up: none",
+                        ]
+                    ),
+                    "\n".join(
+                        [
+                            "Reviewed issue: Release recovery lock",
+                            "Commit: abc123",
+                            "Findings: none",
+                            "Review notes: none",
+                        ]
+                    ),
+                ],
+            )
+
+        def __enter__(self) -> FakeBackend:
+            return self._backend
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
+    cli_module.auto_resume_startup_issue_locks(tmp_path, observer=CollectingObserver())
+
+    assert not lease.lock_path.exists()
 
 
 def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(

@@ -188,16 +188,141 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
     )
 
 
+@dataclass(frozen=True)
+class StartupRecoveryEntry:
+    lock: InspectedIssueLock
+    manifest: RunManifest
+    config: Config
+
+
+def _stored_resume_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("paths", nargs="*")
+    parser.add_argument("--issues-file", type=Path)
+    parser.add_argument("--issues-dir", type=Path)
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--keep-temp", action="store_true")
+    display_mode_group = parser.add_mutually_exclusive_group()
+    display_mode_group.add_argument(
+        "--tui",
+        action="store_const",
+        dest="display_mode",
+        const="tui",
+    )
+    display_mode_group.add_argument(
+        "--no-tui",
+        action="store_const",
+        dest="display_mode",
+        const="plain",
+    )
+    parser.set_defaults(display_mode="auto")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--dry-run-artifact-dir", type=Path)
+    parser.add_argument("--model", default="openai/gpt-5.4")
+    parser.add_argument("--max-stage-tokens", type=positive_int)
+    parser.add_argument("--max-run-tokens", type=positive_int)
+    parser.add_argument("--max-stage-cost", type=positive_float)
+    parser.add_argument("--max-run-cost", type=positive_float)
+    parser.add_argument("--token-price-per-million", type=positive_float)
+    parser.add_argument("--quality-gate", action="append", default=[])
+    parser.add_argument("--quality-gates-file", type=Path)
+    parser.add_argument("--redaction-pattern", action="append", default=[])
+    parser.add_argument("--resume", type=Path)
+    parser.add_argument("--worktree-dir", type=Path)
+    parser.add_argument("--cleanup-worktree", action="store_true")
+    return parser
+
+
+def _config_from_resume_manifest(
+    manifest: RunManifest,
+    *,
+    resume_manifest: Path,
+    dry_run: bool,
+    dry_run_artifact_dir: Path | None,
+    on_error: Callable[[str], Any],
+) -> Config:
+    resume_args = _stored_resume_parser().parse_args(manifest.command_line_inputs)
+    if resume_args.resume is not None:
+        on_error("stored resume command cannot include --resume")
+    try:
+        resumed = _parse_config_args(resume_args, base_dir=manifest.cwd)
+    except argparse.ArgumentError as error:
+        on_error(str(error))
+        raise AssertionError("unreachable") from error
+    return Config(
+        issue_source=resumed.issue_source,
+        runtime=RuntimeConfig(
+            instruction_file=resumed.runtime.instruction_file,
+            iterations=resumed.runtime.iterations,
+            debug=resumed.runtime.debug,
+            keep_temp=resumed.runtime.keep_temp,
+            display_mode=resumed.runtime.display_mode,
+            dry_run=dry_run,
+            dry_run_artifact_dir=dry_run_artifact_dir,
+            resume_manifest=resume_manifest,
+            budgets=resumed.runtime.budgets,
+            quality_gates=resumed.runtime.quality_gates,
+            redaction_patterns=resumed.runtime.redaction_patterns,
+            worktree=resumed.runtime.worktree,
+        ),
+        opencode=resumed.opencode,
+    )
+
+
+def _stale_startup_issue_locks(repository_root: Path) -> tuple[InspectedIssueLock, ...]:
+    return tuple(
+        lock
+        for lock in issue_lock_manager(repository_root).inventory()
+        if lock.stale_reason is not None
+    )
+
+
+def _load_startup_recovery_queue(
+    stale_locks: tuple[InspectedIssueLock, ...],
+) -> tuple[StartupRecoveryEntry, ...]:
+    queue: list[StartupRecoveryEntry] = []
+    for lock in stale_locks:
+        if lock.record is None:
+            return ()
+        manifest = load_resume_manifest(Path(lock.record.artifact_path))
+        config = _config_from_resume_manifest(
+            manifest,
+            resume_manifest=manifest.path,
+            dry_run=False,
+            dry_run_artifact_dir=None,
+            on_error=lambda message: die(
+                message,
+                classification="resume_manifest_invalid",
+            ),
+        )
+        queue.append(StartupRecoveryEntry(lock=lock, manifest=manifest, config=config))
+    return tuple(queue)
+
+
+def auto_resume_startup_issue_locks(
+    repository_root: Path,
+    *,
+    observer: HarnessObserver,
+) -> None:
+    stale_locks = _stale_startup_issue_locks(repository_root)
+    if not stale_locks:
+        return
+    if any(lock.record is None for lock in stale_locks):
+        audit_startup_issue_locks(repository_root, observer=observer)
+    for recovery in _load_startup_recovery_queue(stale_locks):
+        _run_configured_main(
+            recovery.config,
+            observer=observer,
+            command_line_inputs=["--resume", str(recovery.manifest.path)],
+        )
+
+
 def audit_startup_issue_locks(
     repository_root: Path,
     *,
     observer: HarnessObserver,
 ) -> None:
-    stale_locks = tuple(
-        lock
-        for lock in issue_lock_manager(repository_root).inventory()
-        if lock.stale_reason is not None
-    )
+    stale_locks = _stale_startup_issue_locks(repository_root)
     if not stale_locks:
         return
 
@@ -949,30 +1074,12 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 "or iteration arguments"
             )
         manifest = load_resume_manifest(args.resume)
-        resume_args = parser.parse_args(manifest.command_line_inputs)
-        if resume_args.resume is not None:
-            parser.error("stored resume command cannot include --resume")
-        try:
-            resumed = _parse_config_args(resume_args, base_dir=manifest.cwd)
-        except argparse.ArgumentError as error:
-            parser.error(str(error))
-        return Config(
-            issue_source=resumed.issue_source,
-            runtime=RuntimeConfig(
-                instruction_file=resumed.runtime.instruction_file,
-                iterations=resumed.runtime.iterations,
-                debug=resumed.runtime.debug,
-                keep_temp=resumed.runtime.keep_temp,
-                display_mode=resumed.runtime.display_mode,
-                dry_run=args.dry_run,
-                dry_run_artifact_dir=args.dry_run_artifact_dir,
-                resume_manifest=args.resume,
-                budgets=resumed.runtime.budgets,
-                quality_gates=resumed.runtime.quality_gates,
-                redaction_patterns=resumed.runtime.redaction_patterns,
-                worktree=resumed.runtime.worktree,
-            ),
-            opencode=resumed.opencode,
+        return _config_from_resume_manifest(
+            manifest,
+            resume_manifest=args.resume,
+            dry_run=args.dry_run,
+            dry_run_artifact_dir=args.dry_run_artifact_dir,
+            on_error=parser.error,
         )
 
     try:
@@ -1375,15 +1482,18 @@ def main(
     try:
         validate_config(config)
         repository_root = git_repository_root(Path.cwd())
+        display_mode = config.runtime.resolved_display_mode(
+            stdout_isatty=sys.stdout.isatty()
+        )
         if config.runtime.resume_manifest is None:
-            audit_startup_issue_locks(repository_root, observer=observer)
+            if config.runtime.dry_run or display_mode == "tui":
+                audit_startup_issue_locks(repository_root, observer=observer)
+            else:
+                auto_resume_startup_issue_locks(repository_root, observer=observer)
         if config.runtime.dry_run:
             print_dry_run_plan(config)
             return 0
 
-        display_mode = config.runtime.resolved_display_mode(
-            stdout_isatty=sys.stdout.isatty()
-        )
         command_line_inputs = list(sys.argv[1:] if argv is None else argv)
 
         if display_mode == "tui":
