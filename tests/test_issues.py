@@ -11,6 +11,7 @@ from jeeves_core.issues import (
     extract_next_issue,
     find_next_issue,
     parse_issue_sections,
+    planned_issue_snapshot,
 )
 
 
@@ -104,6 +105,10 @@ def test_parse_issue_sections_returns_ordered_sections_with_exact_text(
         "  - [ ] First task\n",
         "\n",
     )
+    assert sections[0].acceptance_total_count == 2
+    assert sections[0].acceptance_completed_count == 1
+    assert sections[0].acceptance_open_count == 1
+    assert sections[0].acceptance_open_review_count == 0
     assert sections[0].has_open_acceptance is True
     assert sections[0].has_open_review_acceptance is False
 
@@ -313,3 +318,119 @@ def test_extract_issue_by_title_returns_none_for_non_exact_match(
     )
 
     assert extract_issue_by_title(issues_file, "# Issue 1: Alp") is None
+
+
+def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Normal task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [x] Done task
+          - [ ] Remaining task
+          - [ ] [Review note] Follow-up note
+
+        # Issue 2: Later task
+
+        - **Status**: In progress
+        - **Acceptance criteria**:
+          - [ ] Another task
+        """,
+    )
+
+    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), iterations=1)
+
+    assert len(planned) == 1
+    assert planned[0].issue_file == issues_file
+    assert planned[0].heading == "# Issue 1: Normal task"
+    assert planned[0].display_title == "Normal task"
+    assert planned[0].source_order == 1
+    assert planned[0].status == "Open"
+    assert planned[0].acceptance_criteria.total_count == 3
+    assert planned[0].acceptance_criteria.completed_count == 1
+    assert planned[0].acceptance_criteria.open_count == 2
+    assert planned[0].acceptance_criteria.open_review_note_count == 1
+
+
+def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source(
+    tmp_path: Path,
+) -> None:
+    first_issue = write_issue_file(
+        tmp_path / "029-normal.md",
+        """
+        # Issue 29: Normal task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Normal task
+        """,
+    )
+    priority_issue = write_issue_file(
+        tmp_path / "046-priority.md",
+        """
+        # Issue 46: Priority task
+
+        - **Status**: Open
+        - **Priority**: Next
+        - **Acceptance criteria**:
+          - [ ] Priority task
+        """,
+    )
+    third_issue = write_issue_file(
+        tmp_path / "047-normal.md",
+        """
+        # Issue 47: Later task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Later task
+        """,
+    )
+
+    planned = planned_issue_snapshot(IssueSourceConfig(None, tmp_path), iterations=2)
+
+    assert [entry.issue_file for entry in planned] == [priority_issue, first_issue]
+    assert [entry.heading for entry in planned] == [
+        "# Issue 46: Priority task",
+        "# Issue 29: Normal task",
+    ]
+    assert [entry.source_order for entry in planned] == [2, 1]
+    assert third_issue not in [entry.issue_file for entry in planned]
+
+
+def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Closed done
+
+        - **Status**: Closed
+        - **Acceptance criteria**:
+          - [ ] Skip this task
+
+        # Issue 2: Closed review fix
+
+        - **Status**: Done
+        - **Acceptance criteria**:
+          - [ ] [Review note] Include this task
+
+        # Issue 3: Open task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Include this too
+        """,
+    )
+
+    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), iterations=5)
+
+    assert [entry.heading for entry in planned] == [
+        "# Issue 2: Closed review fix",
+        "# Issue 3: Open task",
+    ]

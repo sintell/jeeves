@@ -212,6 +212,9 @@ You can customize this file for your own repository conventions.
 For every iteration, Jeeves:
 
 1. Reads the issues file and extracts the next actionable issue.
+   Upcoming TUI planned-task list is read-only pre-run snapshot of up to requested
+   iteration count. Jeeves still re-reads issue source and selects live next issue
+   at execution time, so displayed plan may be reconciled if issue files change.
 2. If `--dry-run` is set, prints the selected issue, planned stages, optional
    artifact destinations, and backend command summary, then exits without
    starting OpenCode, creating logs, locks, or manifests.

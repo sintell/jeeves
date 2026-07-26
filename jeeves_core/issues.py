@@ -33,18 +33,53 @@ class IssueSelection:
 
 
 @dataclass(frozen=True)
+class AcceptanceCriteriaSummary:
+    total_count: int
+    completed_count: int
+    open_count: int
+    open_review_note_count: int
+
+
+@dataclass(frozen=True)
+class PlannedIssueEntry:
+    issue_file: Path
+    heading: str
+    display_title: str
+    source_order: int
+    status: str | None
+    acceptance_criteria: AcceptanceCriteriaSummary
+
+
+@dataclass(frozen=True)
 class IssueSection:
     title: str
     body: str
     status: str | None
     priority: str | None
     acceptance_lines: tuple[str, ...]
+    acceptance_total_count: int
+    acceptance_completed_count: int
+    acceptance_open_count: int
+    acceptance_open_review_count: int
     has_open_acceptance: bool
     has_open_review_acceptance: bool
 
     @property
     def text(self) -> str:
         return self.title + "\n" + self.body
+
+    @property
+    def display_title(self) -> str:
+        return self.title.split(": ", 1)[1] if ": " in self.title else self.title
+
+    @property
+    def acceptance_summary(self) -> AcceptanceCriteriaSummary:
+        return AcceptanceCriteriaSummary(
+            total_count=self.acceptance_total_count,
+            completed_count=self.acceptance_completed_count,
+            open_count=self.acceptance_open_count,
+            open_review_note_count=self.acceptance_open_review_count,
+        )
 
 
 def is_issue_heading(line: str) -> bool:
@@ -75,6 +110,10 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
         priority: str | None = None
         in_acceptance = False
         acceptance_lines: list[str] = []
+        acceptance_total_count = 0
+        acceptance_completed_count = 0
+        acceptance_open_count = 0
+        acceptance_open_review_count = 0
         has_open_acceptance = False
         has_open_review_acceptance = False
 
@@ -97,11 +136,19 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
                 continue
 
             acceptance_lines.append(line)
-            if "- [ ]" not in line:
+            stripped = line.lstrip()
+            if stripped.startswith("- [x]") or stripped.startswith("- [X]"):
+                acceptance_total_count += 1
+                acceptance_completed_count += 1
+                continue
+            if not stripped.startswith("- [ ]"):
                 continue
 
+            acceptance_total_count += 1
+            acceptance_open_count += 1
             has_open_acceptance = True
             if "[Review note]" in line:
+                acceptance_open_review_count += 1
                 has_open_review_acceptance = True
 
         return IssueSection(
@@ -110,6 +157,10 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
             status=status,
             priority=priority,
             acceptance_lines=tuple(acceptance_lines),
+            acceptance_total_count=acceptance_total_count,
+            acceptance_completed_count=acceptance_completed_count,
+            acceptance_open_count=acceptance_open_count,
+            acceptance_open_review_count=acceptance_open_review_count,
             has_open_acceptance=has_open_acceptance,
             has_open_review_acceptance=has_open_review_acceptance,
         )
@@ -168,6 +219,22 @@ def issue_source_description(config: IssueSourceConfig) -> str:
     return config.description()
 
 
+def planned_issue_snapshot(
+    config: IssueSourceConfig, *, iterations: int
+) -> tuple[PlannedIssueEntry, ...]:
+    files = issue_files(config)
+    priority_entries = list(
+        _planned_issue_entries(files, priority=NEXT_ISSUE_PRIORITY)
+    )
+    if len(priority_entries) >= iterations:
+        return tuple(priority_entries[:iterations])
+
+    general_entries = list(
+        _planned_issue_entries(files, priority=None, skip_priority=True)
+    )
+    return tuple((priority_entries + general_entries)[:iterations])
+
+
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     files = issue_files(config)
     for issues_file in files:
@@ -217,6 +284,53 @@ def find_next_issue_with_lock(
 class _IssueLockSearchResult:
     selection: IssueSelection | None
     conflicts: tuple[IssueLockConflict, ...]
+
+
+@dataclass(frozen=True)
+class _IssueSectionEntry:
+    issue_file: Path
+    source_order: int
+    section: IssueSection
+
+
+def _iter_issue_section_entries(files: list[Path]) -> tuple[_IssueSectionEntry, ...]:
+    entries: list[_IssueSectionEntry] = []
+    source_order = 1
+    for issues_file in files:
+        for section in parse_issue_sections(issues_file):
+            entries.append(
+                _IssueSectionEntry(
+                    issue_file=issues_file,
+                    source_order=source_order,
+                    section=section,
+                )
+            )
+            source_order += 1
+    return tuple(entries)
+
+
+def _planned_issue_entries(
+    files: list[Path], *, priority: str | None, skip_priority: bool = False
+) -> tuple[PlannedIssueEntry, ...]:
+    planned: list[PlannedIssueEntry] = []
+    for entry in _iter_issue_section_entries(files):
+        if skip_priority and issue_priority_matches(entry.section, NEXT_ISSUE_PRIORITY):
+            continue
+        if priority is not None and not issue_priority_matches(entry.section, priority):
+            continue
+        if not is_actionable_issue_section(entry.section):
+            continue
+        planned.append(
+            PlannedIssueEntry(
+                issue_file=entry.issue_file,
+                heading=entry.section.title,
+                display_title=entry.section.display_title,
+                source_order=entry.source_order,
+                status=entry.section.status,
+                acceptance_criteria=entry.section.acceptance_summary,
+            )
+        )
+    return tuple(planned)
 
 
 def _locked_issue_conflicts(
