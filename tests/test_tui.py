@@ -761,12 +761,33 @@ def test_completed_task_cards_keep_completed_class_in_compact_layout() -> None:
     asyncio.run(run())
 
 
-def test_completed_task_card_css_keeps_selected_and_current_priority() -> None:
-    assert ".task-card.is-completed" in JeevesHarnessApp.CSS
-    assert "color: $text-muted;" in JeevesHarnessApp.CSS
-    assert "background: $surface-darken-1;" in JeevesHarnessApp.CSS
-    assert ".task-card.is-selected" in JeevesHarnessApp.CSS
-    assert ".task-card.is-current" in JeevesHarnessApp.CSS
+def test_completed_task_card_styles_keep_selected_and_current_priority() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "Selected done", source_order=0, status="completed"),
+            make_task(42, "Muted done", source_order=1, status="completed"),
+            make_task(43, "Current", source_order=2, status="in_progress"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 2
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            selected_completed = app.query_one("#task-card-0", Static)
+            muted_completed = app.query_one("#task-card-1", Static)
+            current_card = app.query_one("#task-card-2", Static)
+
+            assert selected_completed.styles.color != muted_completed.styles.color
+            assert (
+                selected_completed.styles.background
+                != muted_completed.styles.background
+            )
+            assert current_card.styles.color != muted_completed.styles.color
+            assert current_card.styles.border_left != muted_completed.styles.border_left
+
+    asyncio.run(run())
 
 
 def test_keyboard_navigation_changes_selected_task_detail() -> None:
