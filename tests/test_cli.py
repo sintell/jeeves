@@ -4235,6 +4235,84 @@ def test_run_with_tui_preserves_worker_interrupt_during_inflight_cancel(
         )
 
 
+def test_run_with_tui_preserves_app_error_when_worker_interrupts_after_requested(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_started = threading.Event()
+    cancel_requested = threading.Event()
+    worker_interrupted = threading.Event()
+    allow_cancel_return = threading.Event()
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store, on_quit_requested
+
+        def run_and_fail(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_started.wait(timeout=5)
+            raise RuntimeError("app boom")
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            run_callback=run_and_fail,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del observer, command_line_inputs
+        assert cancellation_handle is not None
+        worker_started.set()
+        assert cancel_requested.wait(timeout=5)
+        worker_interrupted.set()
+        raise InterruptedRunError()
+
+    def block_cancel_after_requested(self: Any) -> None:
+        with self._lock:
+            self._requested = True
+            backend = self._backend
+        del backend
+        cancel_requested.set()
+        assert worker_interrupted.wait(timeout=5)
+        assert allow_cancel_return.wait(timeout=5)
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        block_cancel_after_requested,
+    )
+
+    allow_cancel_return.set()
+
+    with pytest.raises(RuntimeError, match="app boom"):
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+
 def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
