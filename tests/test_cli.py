@@ -38,6 +38,7 @@ from jeeves_core.observer import HarnessEvent, emit_observer_event, utc_timestam
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
+from jeeves_core.terminal import suppress_terminal_output
 from jeeves_core.tui_state import TuiSessionStateStore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -3192,6 +3193,8 @@ def test_tui_mode_prints_final_failure_after_app_exit(
     ) -> int:
         del observer, command_line_inputs, cancellation_handle
         try:
+            print("worker stdout should stay off the TUI screen")
+            print("worker stderr should stay off the TUI screen", file=sys.stderr)
             die("quality gate failed", classification="validation_failed")
         finally:
             worker_finished.set()
@@ -3205,8 +3208,11 @@ def test_tui_mode_prints_final_failure_after_app_exit(
     with pytest.raises(SystemExit) as excinfo:
         main(["ignored"])
 
+    output = capsys.readouterr()
     assert excinfo.value.code == 1
-    assert "jeeves: validation_failed: quality gate failed" in capsys.readouterr().err
+    assert "worker stdout should stay off the TUI screen" not in output.out
+    assert "worker stderr should stay off the TUI screen" not in output.err
+    assert "jeeves: validation_failed: quality gate failed" in output.err
 
 
 def test_tui_quit_requests_cancel_active_worker(
@@ -3653,8 +3659,7 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
     assert excinfo.value.code == 1
     assert (
         "jeeves: internal_error: internal harness error: observer callback failed "
-        "for event session_started"
-        in capsys.readouterr().err
+        "for event session_started" in capsys.readouterr().err
     )
 
 
@@ -4521,9 +4526,8 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
     assert completed == 1
     assert "source body changed before implementation" in requests[1].prompt
     assert "stale worktree execution copy" not in requests[1].prompt
-    assert (
-        "source body changed before implementation"
-        in worktree_issue_file.read_text(encoding="utf-8")
+    assert "source body changed before implementation" in worktree_issue_file.read_text(
+        encoding="utf-8"
     )
 
 
@@ -5875,14 +5879,17 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         )[1],
     )
 
-    assert jeeves.main(
-        [
-            "--issues-file",
-            "docs/issues/023-add-run-manifest.md",
-            "instructions.md",
-            "2",
-        ]
-    ) == 0
+    assert (
+        jeeves.main(
+            [
+                "--issues-file",
+                "docs/issues/023-add-run-manifest.md",
+                "instructions.md",
+                "2",
+            ]
+        )
+        == 0
+    )
 
     manifest = json.loads(
         (preserved_tmp / "run-manifest.json").read_text(encoding="utf-8")
@@ -6207,6 +6214,69 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     ]
 
 
+def test_opencode_backend_suppresses_direct_web_url_output_while_tui_is_active(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    observer = CollectingObserver()
+
+    class FakeServer:
+        def __init__(self, _tmp_dir: Path) -> None:
+            pass
+
+        def start(self) -> str:
+            return "http://127.0.0.1:4321"
+
+        def stop(self) -> None:
+            return None
+
+    class FakeRunner:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            assert request.observer is observer
+            return AgentResult(
+                returncode=0,
+                report=request.report_prefixes[0],
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    monkeypatch.setattr(opencode_module, "OpenCodeServer", FakeServer)
+    monkeypatch.setattr(opencode_module, "OpenCodeRunner", FakeRunner)
+
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with opencode_module.OpenCodeBackend(
+            config.runtime, config.opencode, log, tmp_path, observer=observer
+        ) as backend:
+            with suppress_terminal_output():
+                backend.run(
+                    AgentRequest(
+                        prompt="first",
+                        report_prefixes=("Implemented issue",),
+                        output_file=tmp_path / "one.output",
+                    )
+                )
+
+    output = capsys.readouterr()
+    assert "OpenCode web: http://127.0.0.1:4321" not in output.out
+    backend_started = [
+        event for event in observer.events if event.event_type == "backend_started"
+    ]
+    assert len(backend_started) == 1
+    assert backend_started[0].backend_url == "http://127.0.0.1:4321"
+
+
 def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6352,12 +6422,13 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
 
     assert excinfo.value.code == 1
     assert backend_events == ["enter", "exit"]
-    assert preserved_tmp.joinpath("iteration-001-implement.output").read_text(
-        encoding="utf-8"
-    ) == "partial output\n"
     assert (
-        f"jeeves: interrupted: {interrupted_message}" in capsys.readouterr().err
+        preserved_tmp.joinpath("iteration-001-implement.output").read_text(
+            encoding="utf-8"
+        )
+        == "partial output\n"
     )
+    assert f"jeeves: interrupted: {interrupted_message}" in capsys.readouterr().err
     manifest = read_manifest(preserved_tmp)
     assert manifest["failure_category"] == "interrupted"
     assert manifest["failure_message"] == interrupted_message
@@ -6425,9 +6496,9 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
     manifest = read_manifest(preserved_tmp)
     assert manifest["failure_category"] == "internal_error"
     assert manifest["failure_message"] == "internal harness error: boom"
-    assert "category=internal_error" in (
-        tmp_path / "jeeves.log"
-    ).read_text(encoding="utf-8")
+    assert "category=internal_error" in (tmp_path / "jeeves.log").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_run_iteration_fails_with_missing_required_report_field(
@@ -6484,8 +6555,7 @@ def test_run_iteration_fails_with_missing_required_report_field(
     assert excinfo.value.code == 1
     assert (
         "jeeves: invalid_report: implementation final report missing required "
-        "field: Commit"
-        in capsys.readouterr().err
+        "field: Commit" in capsys.readouterr().err
     )
 
 
@@ -6578,8 +6648,7 @@ def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n"
-        "- **Status**: Open\n"
+        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
@@ -6658,8 +6727,7 @@ def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n"
-        "- **Status**: Open\n"
+        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
@@ -6733,8 +6801,7 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n"
-        "- **Status**: Open\n"
+        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
@@ -6817,8 +6884,7 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n"
-        "- **Status**: Open\n"
+        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(

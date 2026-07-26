@@ -39,7 +39,13 @@ from jeeves_core.observer import (
 )
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import MUTED, LiveMessageRenderer, strip_ansi, style
+from jeeves_core.terminal import (
+    MUTED,
+    LiveMessageRenderer,
+    strip_ansi,
+    style,
+    terminal_output_suppressed,
+)
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
@@ -94,7 +100,8 @@ class RunCollector:
         event = parse_opencode_event(raw_line)
         if self.debug:
             summary = describe_opencode_output_line(raw_line)
-            print(f"debug: {summary}")
+            if not terminal_output_suppressed():
+                print(f"debug: {summary}")
             self._emit(
                 HarnessEvent(
                     event_type="backend_debug",
@@ -387,7 +394,10 @@ class OpenCodeRunner:
                 observer=request.observer or NO_OP_HARNESS_OBSERVER,
             )
             if self._runtime_config.debug:
-                self._print_debug_header(live_renderer)
+                self._print_debug_header(
+                    live_renderer,
+                    request.observer or NO_OP_HARNESS_OBSERVER,
+                )
 
             session: PtyProcessSession | None = None
             try:
@@ -502,16 +512,33 @@ class OpenCodeRunner:
             cwd=cwd,
         )
 
-    def _print_debug_header(self, live_renderer: LiveMessageRenderer) -> None:
-        print(f"debug: cwd={Path.cwd()}")
-        print(f"debug: stdout_isatty={sys.stdout.isatty()}")
-        print(f"debug: renderer_tty={live_renderer.is_tty}")
-        print(f"debug: renderer_stream={live_renderer.stream_name}")
-        print(f"debug: opencode_server={self._server_url}")
-        print(f"debug: log_file={self._log.path}")
-        print(f"debug: temp_dir={self._output_file.parent}")
-        print(f"debug: output_file={self._output_file}")
-        print("debug: streaming events...")
+    def _print_debug_header(
+        self,
+        live_renderer: LiveMessageRenderer,
+        observer: HarnessObserver,
+    ) -> None:
+        lines = [
+            f"cwd={Path.cwd()}",
+            f"stdout_isatty={sys.stdout.isatty()}",
+            f"renderer_tty={live_renderer.is_tty}",
+            f"renderer_stream={live_renderer.stream_name}",
+            f"opencode_server={self._server_url}",
+            f"log_file={self._log.path}",
+            f"temp_dir={self._output_file.parent}",
+            f"output_file={self._output_file}",
+            "streaming events...",
+        ]
+        for line in lines:
+            if not terminal_output_suppressed():
+                print(f"debug: {line}")
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type="backend_debug",
+                    timestamp=utc_timestamp(),
+                    message=line,
+                ),
+            )
 
 
 class OpenCodeBackend:
@@ -546,7 +573,8 @@ class OpenCodeBackend:
         server_url = self._ensure_server_url()
         if self._cancel_requested.is_set():
             raise KeyboardInterrupt
-        print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
+        if not terminal_output_suppressed():
+            print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
         if request.observer is None:
             request = AgentRequest(
                 prompt=request.prompt,

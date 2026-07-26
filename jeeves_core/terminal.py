@@ -6,11 +6,27 @@ import shutil
 import sys
 import textwrap
 import threading
+from contextlib import contextmanager
 
 BOLD = "\033[1m"
 MUTED = "\033[90m"
 RESET = "\033[0m"
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_TERMINAL_OUTPUT_STATE = threading.local()
+
+
+def terminal_output_suppressed() -> bool:
+    return bool(getattr(_TERMINAL_OUTPUT_STATE, "suppressed", False))
+
+
+@contextmanager
+def suppress_terminal_output():
+    previous = terminal_output_suppressed()
+    _TERMINAL_OUTPUT_STATE.suppressed = True
+    try:
+        yield
+    finally:
+        _TERMINAL_OUTPUT_STATE.suppressed = previous
 
 
 def color_enabled() -> bool:
@@ -31,15 +47,17 @@ def strip_ansi(text: str) -> str:
 
 class LiveMessageRenderer:
     def __init__(self) -> None:
+        self._suppressed = terminal_output_suppressed()
         self._stream = sys.stdout
         self._fallback_printed_message = ""
-        try:
-            tty_stream = open("/dev/tty", "w", encoding="utf-8", buffering=1)
-        except OSError:
-            tty_stream = None
+        if not self._suppressed:
+            try:
+                tty_stream = open("/dev/tty", "w", encoding="utf-8", buffering=1)
+            except OSError:
+                tty_stream = None
 
-        if tty_stream is not None and tty_stream.isatty():
-            self._stream = tty_stream
+            if tty_stream is not None and tty_stream.isatty():
+                self._stream = tty_stream
 
         self._isatty = self._stream.isatty()
         self._lock = threading.Lock()
@@ -117,6 +135,10 @@ class LiveMessageRenderer:
         self.reset()
 
     def update(self, message: str) -> None:
+        if self._suppressed:
+            self._message = message
+            return
+
         if not self._isatty:
             if message != self._fallback_printed_message:
                 print(message)

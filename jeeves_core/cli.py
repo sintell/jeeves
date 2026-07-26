@@ -56,6 +56,7 @@ from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
+from jeeves_core.terminal import suppress_terminal_output
 from jeeves_core.tui_state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
@@ -432,8 +433,10 @@ def run_with_tui(
         def worker() -> None:
             suppressed_output = io.StringIO()
             try:
-                with redirect_stdout(suppressed_output), redirect_stderr(
-                    suppressed_output
+                with (
+                    suppress_terminal_output(),
+                    redirect_stdout(suppressed_output),
+                    redirect_stderr(suppressed_output),
                 ):
                     worker_result.exit_code = _run_configured_main(
                         config,
@@ -583,14 +586,9 @@ def print_dry_run_plan(config: Config) -> None:
         print(f"Resume stage: {plan.resume_stage}")
     print("Stages: " + ", ".join(stage.name for stage in plan.stages))
     if config.runtime.dry_run_artifact_dir is None:
-        print(
-            "Artifact destinations: unavailable unless --dry-run-artifact-dir is set"
-        )
+        print("Artifact destinations: unavailable unless --dry-run-artifact-dir is set")
     else:
-        print(
-            "Artifact dir: "
-            f"{format_path(config.runtime.dry_run_artifact_dir)}"
-        )
+        print(f"Artifact dir: {format_path(config.runtime.dry_run_artifact_dir)}")
         for stage in plan.stages:
             assert stage.prompt_snapshot is not None
             assert stage.raw_output is not None
@@ -669,8 +667,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
         action="append",
         default=[],
         help=(
-            "extra regex pattern to redact in normalized logs and manifests; "
-            "repeatable"
+            "extra regex pattern to redact in normalized logs and manifests; repeatable"
         ),
     )
     parser.add_argument(
@@ -773,9 +770,7 @@ def validate_config(config: Config) -> None:
     budgets = config.runtime.budgets
     validate_budget_float("max stage cost", budgets.max_stage_cost)
     validate_budget_float("max run cost", budgets.max_run_cost)
-    validate_budget_float(
-        "token price per million", budgets.token_price_per_million
-    )
+    validate_budget_float("token price per million", budgets.token_price_per_million)
     if (
         budgets.max_stage_cost is not None or budgets.max_run_cost is not None
     ) and budgets.token_price_per_million is None:

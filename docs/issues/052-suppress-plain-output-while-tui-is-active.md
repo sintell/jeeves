@@ -1,0 +1,21 @@
+# Issue 52: Suppress plain output while TUI is active
+
+- **Type**: Harness TUI runtime
+- **Status**: Open
+- **Blocked by**: Issue 36, Issue 45
+- **Related issues**: Builds on the TUI runtime integration from Issue 45 and complements the live progress rendering work in Issue 47.
+- **Problem**: Plain CLI output can still appear above or over the Textual screen while TUI mode is active, making the interface visually noisy and hard to read.
+- **What to build**: Ensure stdout/stderr produced by the harness and backend while the TUI is running does not leak onto the terminal screen.
+- **Action plan**: Add a TUI-only terminal output suppression context around the background worker, route backend URL/debug/live updates through observer events instead of direct prints, keep worker stdout/stderr captured without changing plain mode artifacts, and verify with pytest plus `poetry run ruff check .` and `poetry run mypy`.
+- **Results**: Added a TUI-thread terminal suppression guard used by the background worker, stopped OpenCode live/debug/web-url prints from writing to the terminal while TUI mode is active, kept plain mode output unchanged, and added coverage for successful TUI runs, failed TUI runs, backend startup output suppression, and suppressed live renderer/debug behavior. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] No plain CLI output appears above or inside the Textual screen while TUI mode is active.
+  - [x] Backend web URL, assistant text, thoughts, tool calls, debug diagnostics, and failures remain visible through TUI state instead of direct terminal output.
+  - [x] Worker stdout/stderr produced during TUI mode is captured or suppressed without corrupting `jeeves.log` or raw backend artifacts.
+  - [x] Final `JeevesExit` and unexpected errors are still printed after the TUI exits.
+  - [x] Plain `--no-tui` output behavior is unchanged.
+  - [x] Tests cover successful TUI runs, failed TUI runs, backend startup output, and accidental worker prints.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not hide final CLI errors after the TUI exits. Do not change non-TUI terminal rendering.

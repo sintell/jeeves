@@ -16,6 +16,7 @@ from jeeves_core.agent.types import AgentRequest
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
 from jeeves_core.observer import HarnessEvent
 from jeeves_core.runlog import LogWriter
+from jeeves_core.terminal import suppress_terminal_output
 
 
 class FakeLiveRenderer:
@@ -211,7 +212,9 @@ def test_run_collector_emits_debug_diagnostics_only_when_enabled(
             report_prefixes=("Implemented issue",),
             observer=observer,
         )
-        collector.handle_line('{"type":"text","part":{"type":"thinking","text":"hide"}}\n')
+        collector.handle_line(
+            '{"type":"text","part":{"type":"thinking","text":"hide"}}\n'
+        )
         collector.handle_line("not json\n")
 
     debug_events = [
@@ -353,8 +356,8 @@ def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
         def stream_output(self, on_line: object, _output_file: Path) -> None:
             assert callable(on_line)
             on_line(
-                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
-                '\"text\":\"Implemented issue: Done\"}}\n'
+                '{"type":"text","part":{"type":"text",'
+                '"text":"Implemented issue: Done"}}\n'
             )
 
         def wait(self) -> int:
@@ -426,10 +429,10 @@ def test_runner_emits_backend_completion_event(
         def stream_output(self, on_line: object, _output_file: Path) -> None:
             assert callable(on_line)
             on_line(
-                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
-                '\"text\":\"Implemented issue: Done\\nBranch: test\\n'
+                '{"type":"text","part":{"type":"text",'
+                '"text":"Implemented issue: Done\\nBranch: test\\n'
                 "Commit: abc123\\nQuality gates: pytest\\n"
-                "Assumptions: none\\nFollow-up: none\"}}\n"
+                'Assumptions: none\\nFollow-up: none"}}\n'
             )
             on_line(
                 '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1,"output":2,"reasoning":3,"total":6,"cache":{"write":4,"read":5}}}}\n'
@@ -483,3 +486,79 @@ def test_runner_emits_backend_completion_event(
     assert completion_event.output_path == tmp_path / "output.log"
     assert completion_event.total_usage is not None
     assert completion_event.total_usage.total_tokens == 6
+
+
+def test_runner_routes_debug_header_through_observer_when_terminal_output_is_suppressed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class FakeRenderer:
+        is_tty = False
+        stream_name = "stdout"
+
+        def __enter__(self) -> "FakeRenderer":
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            return None
+
+        def update(self, _message: str) -> None:
+            return None
+
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                '{"type":"text","part":{"type":"text",'
+                '"text":"Implemented issue: Done"}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("jeeves_core.agent.opencode.LiveMessageRenderer", FakeRenderer)
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        lambda _command: FakeSession(),
+    )
+
+    observer = CollectingObserver()
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                instruction_file=tmp_path / "instructions.md",
+                iterations=1,
+                debug=True,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with suppress_terminal_output():
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    observer=observer,
+                )
+            )
+
+    output = capsys.readouterr()
+    debug_messages = [
+        event.message
+        for event in observer.events
+        if event.event_type == "backend_debug" and event.message is not None
+    ]
+    assert output.out == ""
+    assert debug_messages[0].startswith("cwd=")
+    assert "opencode_server=http://127.0.0.1:4321" in debug_messages
+    assert "streaming events..." in debug_messages

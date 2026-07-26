@@ -11,6 +11,8 @@ from jeeves_core.terminal import (
     LiveMessageRenderer,
     strip_ansi,
     style,
+    suppress_terminal_output,
+    terminal_output_suppressed,
 )
 
 
@@ -81,6 +83,30 @@ def test_live_message_renderer_prefers_dev_tty(monkeypatch) -> None:
     renderer.reset()
 
     assert tty_stream.closed is True
+
+
+def test_live_message_renderer_stays_quiet_while_terminal_output_is_suppressed(
+    monkeypatch, capsys
+) -> None:
+    tty_stream = FakeTTYStream()
+
+    monkeypatch.setattr(
+        terminal,
+        "open",
+        lambda *args, **kwargs: tty_stream,
+        raising=False,
+    )
+
+    with suppress_terminal_output():
+        assert terminal_output_suppressed() is True
+        renderer = LiveMessageRenderer()
+        renderer.update("hidden")
+        renderer.reset()
+
+    assert renderer.is_tty is False
+    assert capsys.readouterr().out == ""
+    assert tty_stream.output == []
+    assert tty_stream.closed is False
 
 
 def test_log_writer_preserves_existing_output_format(tmp_path: Path) -> None:
