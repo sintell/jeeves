@@ -8,6 +8,7 @@ from typing import Any
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
     find_issue_section_by_display_title,
+    find_issue_section_by_heading,
 )
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
@@ -163,6 +164,7 @@ class TuiTaskState:
     issue_file: Path
     issue_title: str
     source_order: int
+    issue_heading: str | None = None
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
     acceptance_completed: int = 0
     acceptance_total: int = 0
@@ -493,6 +495,11 @@ class TuiSessionStateStore:
                 task = TuiTaskState(
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=(
+                        issue_entry.get("issue_heading")
+                        if isinstance(issue_entry.get("issue_heading"), str)
+                        else None
+                    ),
                     source_order=source_order,
                     acceptance_criteria_items=acceptance_criteria_items,
                     acceptance_completed=acceptance_completed,
@@ -617,9 +624,12 @@ class TuiSessionStateStore:
                 task = TuiTaskState(
                     issue_file=entry.issue_file,
                     issue_title=entry.issue_title,
+                    issue_heading=entry.issue_heading,
                     source_order=entry.source_order,
                 )
             task.issue_title = entry.issue_title
+            if entry.issue_heading is not None:
+                task.issue_heading = entry.issue_heading
             task.source_order = entry.source_order
             task.acceptance_criteria_items = entry.acceptance_criteria_items
             task.acceptance_completed = entry.acceptance_completed
@@ -748,12 +758,16 @@ class TuiSessionStateStore:
 
         task_index = self._task_index_by_file.get(issue_file)
         if task_index is not None:
-            return self.state.tasks[task_index]
+            task = self.state.tasks[task_index]
+            if event.issue_heading is not None:
+                task.issue_heading = event.issue_heading
+            return task
 
         source_order = len(self.state.tasks)
         task = TuiTaskState(
             issue_file=issue_file,
             issue_title=event.issue_title or issue_file.name,
+            issue_heading=event.issue_heading,
             source_order=source_order,
         )
         self.state.tasks.append(task)
@@ -770,13 +784,20 @@ class TuiSessionStateStore:
 
     def _refresh_task_acceptance_from_issue_file(self, task: TuiTaskState) -> None:
         try:
-            section = find_issue_section_by_display_title(
-                task.issue_file, task.issue_title
-            )
+            section = None
+            if task.issue_heading is not None:
+                section = find_issue_section_by_heading(
+                    task.issue_file, task.issue_heading
+                )
+            if section is None:
+                section = find_issue_section_by_display_title(
+                    task.issue_file, task.issue_title
+                )
         except OSError:
             return
         if section is None:
             return
+        task.issue_heading = section.title
         task.acceptance_criteria_items = section.acceptance_criteria_items
         task.acceptance_completed = section.acceptance_completed_count
         task.acceptance_total = section.acceptance_total_count

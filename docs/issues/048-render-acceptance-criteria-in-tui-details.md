@@ -1,13 +1,13 @@
 # Issue 48: Render acceptance criteria in TUI details
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 17, Issue 37, Issue 40, Issue 42, Issue 45
 - **Related issues**: Builds on issue section parsing from Issue 17, planned task snapshots from Issue 37, and detail rendering from Issue 42.
 - **Problem**: The TUI only shows acceptance criteria as a completed/total count, forcing users to open the issue file to see which criteria are done or still open.
 - **What to build**: Carry parsed acceptance criteria items into TUI state and render them in the details view with checked or unchecked status.
-- **Action plan**: Extend issue parsing to keep per-item acceptance text and checked state, pass those items through planned snapshots and observer payloads, persist them on `TuiTaskState` and selected-issue manifest records with older-manifest fallback, refresh task acceptance data from the current issue file after implementation and review stage updates, render a dedicated `Acceptance criteria` block in TUI details with checked and unchecked markers, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added parsed acceptance-criteria item models and carried them through issue snapshots, observer payloads, selected-issue manifest records, resumed TUI hydration, live TUI state refresh, and the details renderer. The details pane now shows a dedicated `Acceptance criteria` block with checked and unchecked markers, and tests cover parser output, observer payloads, state storage, manifest fallback, rendering, and refresh after issue-file edits. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Replace display-title acceptance refresh matching with exact issue-heading data carried through planned snapshots, observer payloads, manifest records, and `TuiTaskState`, keep fallback for older manifests or events that lack heading data, add duplicate-title regression coverage for live refresh and resumed hydration, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added exact issue-heading tracking through planned task snapshots, observer payloads, selected-issue manifest records, resumed TUI hydration, and live TUI task state so acceptance refresh now reloads by exact section heading instead of display title when heading data is available, with display-title fallback kept for older manifests or events. Added duplicate-title regression coverage for live refresh plus manifest hydration coverage for stored headings. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Planned task snapshots include each acceptance criterion's display text and checked/unchecked state.
   - [x] `TuiTaskState` stores acceptance criteria items in addition to completed/total counts.
@@ -19,4 +19,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Refresh acceptance criteria by exact issue heading or stored issue identity instead of display title so duplicate titles in one issue file cannot load another section's criteria after implementation or review finishes.
 - **Non-goals**: Do not make acceptance criteria editable from the TUI. Do not change issue selection rules.

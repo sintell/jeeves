@@ -250,6 +250,15 @@ def find_issue_section_by_display_title(
     return None
 
 
+def find_issue_section_by_heading(
+    issues_file: Path, issue_heading: str
+) -> IssueSection | None:
+    for section in parse_issue_sections(issues_file):
+        if section.title == issue_heading:
+            return section
+    return None
+
+
 def issue_files(config: IssueSourceConfig) -> list[Path]:
     return config.issue_files()
 

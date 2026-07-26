@@ -1565,6 +1565,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         issue_file, "Isolate OpenCode backend"
     )
     assert issue_entry["issue_file"] == "011-issue.md"
+    assert issue_entry["issue_heading"] == "# Issue 11: Isolate OpenCode backend"
     assert issue_entry["issue_title"] == "Isolate OpenCode backend"
     assert issue_entry["issue_lock"] is None
     assert issue_entry["iteration_number"] == 1

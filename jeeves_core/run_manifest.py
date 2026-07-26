@@ -260,6 +260,7 @@ class RunManifest:
         issue_file: Path,
         original_issue_file: Path | None = None,
         issue_title: str,
+        issue_heading: str | None = None,
         iteration_number: int,
         initial_state: str,
         selected_branch: str,
@@ -282,53 +283,54 @@ class RunManifest:
                 "recorded_at": _utc_now(),
             }
         ]
-        issues.append(
-            {
-                "issue_id": issue_id,
-                "issue_file": self._relative_path(issue_file),
-                "original_issue_file": (
-                    None
-                    if original_issue_file is None
-                    else self._relative_path(original_issue_file)
-                ),
-                "execution_issue_file": self._relative_path(issue_file),
-                "issue_title": issue_title,
-                "iteration_number": iteration_number,
-                "initial_state": initial_state,
-                "current_state": initial_state,
-                "final_state": None,
-                "status_history": status_history,
-                "issue_lock": (
-                    None
-                    if issue_lock is None
-                    else {
-                        "path": self._relative_path(issue_lock.lock_path),
-                        "issue_id": issue_lock.record.issue_id,
-                        "run_id": issue_lock.record.run_id,
-                    }
-                ),
-                "selected_branch": selected_branch,
-                "selected_commit": selected_commit,
-                "worktree_branch": worktree_branch,
-                "worktree_path": (
-                    None
-                    if worktree_path is None
-                    else self._relative_path(worktree_path)
-                ),
-                "acceptance_criteria_items": _serialize_acceptance_criteria_items(
-                    acceptance_criteria_items
-                ),
-                "implementation_branch": None,
-                "implementation_commit": None,
-                "review_commit": None,
-                "postconditions": [],
-                "failure_category": None,
-                "failure_message": None,
-                "budget_checks": [],
-                "quality_gates": [],
-                "stages": [],
-            }
-        )
+        issue_entry: dict[str, object] = {
+            "issue_id": issue_id,
+            "issue_file": self._relative_path(issue_file),
+            "original_issue_file": (
+                None
+                if original_issue_file is None
+                else self._relative_path(original_issue_file)
+            ),
+            "execution_issue_file": self._relative_path(issue_file),
+            "issue_title": issue_title,
+            "iteration_number": iteration_number,
+            "initial_state": initial_state,
+            "current_state": initial_state,
+            "final_state": None,
+            "status_history": status_history,
+            "issue_lock": (
+                None
+                if issue_lock is None
+                else {
+                    "path": self._relative_path(issue_lock.lock_path),
+                    "issue_id": issue_lock.record.issue_id,
+                    "run_id": issue_lock.record.run_id,
+                }
+            ),
+            "selected_branch": selected_branch,
+            "selected_commit": selected_commit,
+            "worktree_branch": worktree_branch,
+            "worktree_path": (
+                None
+                if worktree_path is None
+                else self._relative_path(worktree_path)
+            ),
+            "acceptance_criteria_items": _serialize_acceptance_criteria_items(
+                acceptance_criteria_items
+            ),
+            "implementation_branch": None,
+            "implementation_commit": None,
+            "review_commit": None,
+            "postconditions": [],
+            "failure_category": None,
+            "failure_message": None,
+            "budget_checks": [],
+            "quality_gates": [],
+            "stages": [],
+        }
+        if issue_heading is not None:
+            issue_entry["issue_heading"] = issue_heading
+        issues.append(issue_entry)
         self.emit_timeline_event(
             event_type="issue_selected",
             payload={

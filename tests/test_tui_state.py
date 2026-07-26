@@ -195,6 +195,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
                     "issue_file": "docs/issues/045.md",
                     "execution_issue_file": "docs/issues/045.md",
                     "issue_title": "Integrate TUI with harness runtime",
+                    "issue_heading": "# Issue 45: Integrate TUI with harness runtime",
                     "iteration_number": 1,
                     "current_state": "implementation_done",
                     "failure_category": None,
@@ -256,6 +257,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     task = store.state.tasks[0]
     assert task.status == "in_progress"
     assert task.iteration_number == 1
+    assert task.issue_heading == "# Issue 45: Integrate TUI with harness runtime"
     assert task.acceptance_completed == 5
     assert task.acceptance_total == 15
     assert task.implementation_report_text is not None
@@ -317,6 +319,9 @@ def test_completed_stage_refreshes_acceptance_items_from_issue_file(
                     source_order=0,
                     acceptance_completed=0,
                     acceptance_total=1,
+                    issue_heading=(
+                        "# Issue 48: Render acceptance criteria in TUI details"
+                    ),
                     acceptance_criteria_items=(
                         AcceptanceCriterionItem(
                             text="Planned snapshot includes acceptance items",
@@ -365,6 +370,89 @@ def test_completed_stage_refreshes_acceptance_items_from_issue_file(
         AcceptanceCriterionItem(
             text="Detail view renders acceptance items", checked=False
         ),
+    )
+
+
+def test_completed_stage_refresh_uses_exact_issue_heading_for_duplicate_titles(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "048-issue.md"
+    issue_file.write_text(
+        "# Issue 48: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First section task\n\n"
+        "# Issue 49: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Second section task\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Duplicate title",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    issue_heading="# Issue 49: Duplicate title",
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Second section task",
+                            checked=False,
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Duplicate title",
+            issue_heading="# Issue 49: Duplicate title",
+            status="selected",
+        )
+    )
+
+    issue_file.write_text(
+        "# Issue 48: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] First section task\n\n"
+        "# Issue 49: Duplicate title\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Second section task\n"
+        "  - [ ] Second section follow-up\n",
+        encoding="utf-8",
+    )
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=issue_file,
+            issue_title="Duplicate title",
+            issue_heading="# Issue 49: Duplicate title",
+            stage_name="implementation",
+            status="completed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.issue_heading == "# Issue 49: Duplicate title"
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Second section task", checked=True),
+        AcceptanceCriterionItem(text="Second section follow-up", checked=False),
     )
 
 

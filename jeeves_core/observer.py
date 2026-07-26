@@ -43,6 +43,7 @@ class PlannedTaskObserverEntry:
     source_order: int
     acceptance_completed: int
     acceptance_total: int
+    issue_heading: str | None = None
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
 
 
@@ -54,6 +55,7 @@ class HarnessEvent:
     iteration_number: int | None = None
     issue_file: Path | None = None
     issue_title: str | None = None
+    issue_heading: str | None = None
     stage_name: str | None = None
     status: str | None = None
     artifact_paths: tuple[Path, ...] = ()

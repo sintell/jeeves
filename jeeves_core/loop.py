@@ -155,6 +155,7 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
 @dataclass
 class IterationStateMachine:
     issue_title: str
+    issue_heading: str
     issue_file: Path
     log: LogWriter
     manifest: RunManifest
@@ -192,6 +193,7 @@ class IterationStateMachine:
                 iteration_number=self.iteration_number,
                 issue_file=self.issue_file,
                 issue_title=self.issue_title,
+                issue_heading=self.issue_heading,
                 stage_name=stage_name,
                 status=next_state,
                 artifact_paths=(self.manifest.path, self.manifest.timeline_path),
@@ -454,6 +456,7 @@ def emit_planned_snapshot_event(
             PlannedTaskObserverEntry(
                 issue_file=entry.issue_file,
                 issue_title=entry.display_title,
+                issue_heading=entry.heading,
                 status=entry.status,
                 source_order=entry.source_order,
                 acceptance_completed=entry.acceptance_criteria.completed_count,
@@ -1265,6 +1268,7 @@ def run_stage(
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
+            issue_heading=issue_heading,
             stage_name=spec.name,
             status="started",
             artifact_paths=(prompt_snapshot, output_tmp),
@@ -1354,6 +1358,7 @@ def run_stage(
                     iteration_number=iteration_number,
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=issue_heading,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts + error.details.artifact_paths,
@@ -1401,6 +1406,7 @@ def run_stage(
                     iteration_number=iteration_number,
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=issue_heading,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1448,6 +1454,7 @@ def run_stage(
                     iteration_number=iteration_number,
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=issue_heading,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1523,6 +1530,7 @@ def run_stage(
                     iteration_number=iteration_number,
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=issue_heading,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1582,6 +1590,7 @@ def run_stage(
                     iteration_number=iteration_number,
                     issue_file=issue_file,
                     issue_title=issue_title,
+                    issue_heading=issue_heading,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1630,6 +1639,7 @@ def run_stage(
                 iteration_number=iteration_number,
                 issue_file=issue_file,
                 issue_title=issue_title,
+                issue_heading=issue_heading,
                 stage_name=spec.name,
                 status="completed",
                 artifact_paths=stage_artifacts,
@@ -1703,6 +1713,7 @@ def run_iteration(
         issue_file=issue_file,
         original_issue_file=recorded_original_issue_file,
         issue_title=selected_issue_title,
+        issue_heading=issue_heading,
         iteration_number=iteration_number,
         initial_state="selected",
         selected_branch=selected_branch,
@@ -1721,6 +1732,7 @@ def run_iteration(
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=selected_issue_title,
+            issue_heading=issue_heading,
             status="selected",
             artifact_paths=(manifest.path, manifest.timeline_path),
         ),
@@ -1777,6 +1789,7 @@ def run_selected_iteration(
 ) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
+        issue_heading,
         issue_file,
         log,
         manifest,
