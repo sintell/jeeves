@@ -385,7 +385,12 @@ class TuiSessionStateStore:
                     stage.status == "completed"
                     and event.stage_name in {"implementation", "review"}
                 ):
-                    self._refresh_task_acceptance_from_issue_file(finished_task)
+                    self._refresh_task_acceptance_from_issue_file(
+                        finished_task,
+                        issue_files=self._refresh_issue_files_for_event(
+                            event, finished_task
+                        ),
+                    )
                 if finished_task.current_stage_name == event.stage_name:
                     finished_task.current_stage_name = None
                 if self.state.current_stage_name == event.stage_name:
@@ -882,6 +887,20 @@ class TuiSessionStateStore:
         if issue_files:
             return issue_files[0]
         return None
+
+    def _refresh_issue_files_for_event(
+        self, event: HarnessEvent, task: TuiTaskState
+    ) -> tuple[Path, ...]:
+        issue_files: tuple[Path, ...] = ()
+        for issue_file in (
+            event.execution_issue_file,
+            event.original_issue_file,
+            event.issue_file,
+        ):
+            if issue_file is None:
+                continue
+            issue_files = _merge_paths(issue_files, (issue_file,))
+        return _merge_paths(issue_files, self._task_issue_files(task))
 
     def _task_for_issue_file(self, issue_file: Path) -> TuiTaskState | None:
         task_index = self._task_index_by_file.get(issue_file)

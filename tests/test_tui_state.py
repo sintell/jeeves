@@ -762,6 +762,77 @@ def test_completed_stage_refreshes_acceptance_items_from_issue_file(
     )
 
 
+def test_hydrated_worktree_stage_refresh_prefers_execution_issue_file(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    original_issue_file = tmp_path / "source" / "056.md"
+    original_issue_file.parent.mkdir(parents=True)
+    execution_issue_file = artifact_dir / "worktree" / "docs" / "issues" / "056.md"
+    execution_issue_file.parent.mkdir(parents=True)
+    original_issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Stale source issue criteria\n",
+        encoding="utf-8",
+    )
+    execution_issue_file.write_text(
+        "# Issue 56: Hydrate missing TUI acceptance criteria from issue files\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Fresh execution copy criteria\n"
+        "  - [ ] Keep stage refresh on execution copy\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": "worktree/docs/issues/056.md",
+                    "original_issue_file": "../source/056.md",
+                    "execution_issue_file": "worktree/docs/issues/056.md",
+                    "issue_title": HYDRATE_ISSUE_TITLE,
+                    "issue_heading": HYDRATE_ISSUE_HEADING,
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=artifact_dir,
+    )
+
+    store.on_event(
+        make_event(
+            "stage_finished",
+            issue_file=execution_issue_file,
+            original_issue_file=original_issue_file,
+            execution_issue_file=execution_issue_file,
+            issue_title=HYDRATE_ISSUE_TITLE,
+            issue_heading=HYDRATE_ISSUE_HEADING,
+            stage_name="implementation",
+            status="completed",
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Fresh execution copy criteria", checked=True),
+        AcceptanceCriterionItem(
+            text="Keep stage refresh on execution copy", checked=False
+        ),
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+
 def test_completed_stage_refresh_uses_exact_issue_heading_for_duplicate_titles(
     tmp_path: Path,
 ) -> None:
