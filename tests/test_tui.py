@@ -1478,6 +1478,49 @@ def test_c_key_reenables_current_task_pin_after_manual_selection(monkeypatch) ->
     asyncio.run(run())
 
 
+def test_c_key_repins_current_task_without_task_list_remount(monkeypatch) -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(550 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        store.state.tasks[12].status = "in_progress"
+        store.state.selected_task_index = 12
+        store.state.current_task_index = 12
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            scroll_calls: list[
+                tuple[str | None, bool | None, bool | None, bool | None]
+            ] = []
+
+            def spy_scroll_to_widget(widget, *args, **kwargs):
+                scroll_calls.append(
+                    (
+                        widget.id,
+                        kwargs.get("animate"),
+                        kwargs.get("immediate"),
+                        kwargs.get("top"),
+                    )
+                )
+
+            await pilot.pause()
+            monkeypatch.setattr(task_column, "scroll_to_widget", spy_scroll_to_widget)
+            scroll_calls.clear()
+
+            store._selection_follows_current = False
+            app.action_select_current_task()
+            await pilot.pause()
+
+            assert store._selection_follows_current is True
+            assert scroll_calls == [("task-card-12", False, True, True)]
+
+    asyncio.run(run())
+
+
 def test_current_task_pin_keeps_task_column_scrollable_in_compact_layout(
     monkeypatch,
 ) -> None:

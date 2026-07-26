@@ -482,7 +482,21 @@ class JeevesHarnessApp(App[None]):
         self.state_store.select_previous_task()
 
     def action_select_current_task(self) -> None:
-        self.state_store.select_current_task()
+        state = self.state_store.state
+        was_following_current = getattr(
+            self.state_store, "_selection_follows_current", False
+        )
+        selected_task_index = state.selected_task_index
+        current_task_index = state.current_task_index
+
+        changed = self.state_store.select_current_task()
+        if (
+            changed
+            and not was_following_current
+            and selected_task_index == current_task_index
+            and state.selected_task_index == state.current_task_index
+        ):
+            self.call_after_refresh(self._auto_follow_task_list)
 
     def action_scroll_detail_page_up(self) -> None:
         self._detail_column().scroll_page_up(animate=False)
