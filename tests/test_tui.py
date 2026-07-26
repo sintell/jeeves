@@ -9,7 +9,43 @@ from textual.widgets import Static
 
 from jeeves_core.terminal import LiveMessageRenderer
 from jeeves_core.tui import JeevesHarnessApp, build_harness_app
-from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
+from jeeves_core.tui_state import (
+    TuiLogEntry,
+    TuiSessionStateStore,
+    TuiStageState,
+    TuiTaskState,
+)
+
+
+def make_task(
+    issue_number: int,
+    title: str,
+    *,
+    source_order: int = 0,
+    status: str = "todo",
+    acceptance_completed: int = 0,
+    acceptance_total: int = 0,
+    iteration_number: int | None = None,
+    current_stage_name: str | None = None,
+    implementation_report_text: str | None = None,
+    review_report_text: str | None = None,
+    failure_category: str | None = None,
+    failure_message: str | None = None,
+) -> TuiTaskState:
+    return TuiTaskState(
+        issue_file=Path(f"/tmp/issues/{issue_number:03d}.md"),
+        issue_title=title,
+        source_order=source_order,
+        acceptance_completed=acceptance_completed,
+        acceptance_total=acceptance_total,
+        iteration_number=iteration_number,
+        status=status,
+        current_stage_name=current_stage_name,
+        implementation_report_text=implementation_report_text,
+        review_report_text=review_report_text,
+        failure_category=failure_category,
+        failure_message=failure_message,
+    )
 
 
 def test_tui_module_imports_cleanly() -> None:
@@ -89,15 +125,16 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
-            TuiTaskState(
-                issue_file=Path("/tmp/issues/041.md"),
-                issue_title="Build Textual two-column layout",
+            make_task(
+                41,
+                "Build Textual two-column layout",
                 source_order=0,
                 acceptance_completed=2,
                 acceptance_total=5,
-                status="todo",
+                iteration_number=3,
             ),
         ]
+        store.state.selected_task_index = 0
 
         app = build_harness_app(store)
 
@@ -111,9 +148,42 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
             assert len(task_cards) == 1
             assert str(task_cards[0].renderable) == (
                 "Build Textual two-column layout\n"
-                "Status: todo\n"
-                "Acceptance: 2/5"
+                "Task 1 | Iteration 3\n"
+                "TODO | Acceptance 2/5"
             )
+            assert app.query_one("#detail-summary", Static)
+
+    asyncio.run(run())
+
+
+def test_task_cards_distinguish_status_labels() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(0, "Todo", source_order=0, status="todo"),
+            make_task(1, "Running", source_order=1, status="in_progress"),
+            make_task(2, "Done", source_order=2, status="completed"),
+            make_task(3, "Failed", source_order=3, status="failed"),
+            make_task(4, "Interrupted", source_order=4, status="interrupted"),
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            task_cards = [
+                widget
+                for widget in app.query(Static)
+                if widget.has_class("task-card")
+            ]
+
+            assert [str(card.renderable).splitlines()[-1] for card in task_cards] == [
+                "TODO | Acceptance 0/0",
+                "IN PROGRESS | Acceptance 0/0",
+                "COMPLETED | Acceptance 0/0",
+                "FAILED | Acceptance 0/0",
+                "INTERRUPTED | Acceptance 0/0",
+            ]
 
     asyncio.run(run())
 
@@ -126,13 +196,13 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
         async with app.run_test(size=(120, 32)) as pilot:
             store.state.status = "running"
             store.state.tasks = [
-                TuiTaskState(
-                    issue_file=Path("/tmp/issues/041.md"),
-                    issue_title="Build Textual two-column layout",
+                make_task(
+                    41,
+                    "Build Textual two-column layout",
                     source_order=0,
+                    status="in_progress",
                     acceptance_completed=3,
                     acceptance_total=5,
-                    status="in_progress",
                     current_stage_name="building",
                 ),
             ]
@@ -146,19 +216,20 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 for widget in app.query(Static)
                 if widget.has_class("task-card")
             ]
-            detail_placeholder = app.query_one("#detail-placeholder", Static)
+            detail_summary = app.query_one("#detail-summary", Static)
             footer = app.query_one("#harness-footer", Static)
 
             assert len(task_cards) == 1
             assert str(task_cards[0].renderable) == (
                 "Build Textual two-column layout\n"
-                "Status: in_progress\n"
-                "Acceptance: 3/5"
+                "Task 1\n"
+                "IN PROGRESS | Acceptance 3/5"
             )
-            assert str(detail_placeholder.renderable) == (
-                "Build Textual two-column layout\n"
-                "Current stage: building\n"
-                "Live progress panel will attach here."
+            assert str(detail_summary.renderable) == (
+                "File: /tmp/issues/041.md\n"
+                "Status: IN PROGRESS\n"
+                "Acceptance: 3/5\n"
+                "Current stage: building"
             )
             assert str(footer.renderable) == (
                 "Status: running | Tasks: 1 | Usage metrics pending"
@@ -172,13 +243,13 @@ def test_log_only_store_updates_do_not_remount_task_or_detail_regions() -> None:
         store = TuiSessionStateStore()
         store.state.status = "running"
         store.state.tasks = [
-            TuiTaskState(
-                issue_file=Path("/tmp/issues/041.md"),
-                issue_title="Build Textual two-column layout",
+            make_task(
+                41,
+                "Build Textual two-column layout",
                 source_order=0,
+                status="in_progress",
                 acceptance_completed=3,
                 acceptance_total=5,
-                status="in_progress",
                 current_stage_name="building",
             ),
         ]
@@ -193,7 +264,7 @@ def test_log_only_store_updates_do_not_remount_task_or_detail_regions() -> None:
             task_card = next(
                 widget for widget in app.query(Static) if widget.has_class("task-card")
             )
-            detail_placeholder = app.query_one("#detail-placeholder", Static)
+            detail_summary = app.query_one("#detail-summary", Static)
             footer = app.query_one("#harness-footer", Static)
 
             store.state.tasks[0].progress_log.append(
@@ -212,12 +283,179 @@ def test_log_only_store_updates_do_not_remount_task_or_detail_regions() -> None:
             refreshed_task_card = next(
                 widget for widget in app.query(Static) if widget.has_class("task-card")
             )
-            refreshed_detail_placeholder = app.query_one("#detail-placeholder", Static)
+            refreshed_detail_summary = app.query_one("#detail-summary", Static)
             refreshed_footer = app.query_one("#harness-footer", Static)
 
             assert refreshed_task_card is task_card
-            assert refreshed_detail_placeholder is detail_placeholder
+            assert refreshed_detail_summary is detail_summary
             assert refreshed_footer is footer
+
+    asyncio.run(run())
+
+
+def test_current_task_gets_current_highlight_when_execution_advances() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "First", source_order=0, status="in_progress"),
+            make_task(42, "Second", source_order=1, status="todo"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            first_card = app.query_one("#task-card-0", Static)
+            second_card = app.query_one("#task-card-1", Static)
+            assert first_card.has_class("is-current")
+            assert not second_card.has_class("is-current")
+
+            store.state.current_task_index = 1
+            store.state.selected_task_index = 1
+            store.state.tasks[0].status = "completed"
+            store.state.tasks[1].status = "in_progress"
+            store.notify_changed()
+            await pilot.pause()
+
+            first_card = app.query_one("#task-card-0", Static)
+            second_card = app.query_one("#task-card-1", Static)
+            assert not first_card.has_class("is-current")
+            assert second_card.has_class("is-current")
+
+    asyncio.run(run())
+
+
+def test_keyboard_navigation_changes_selected_task_detail() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                41,
+                "First task",
+                source_order=0,
+                acceptance_completed=1,
+                acceptance_total=3,
+            ),
+            make_task(
+                42,
+                "Second task",
+                source_order=1,
+                acceptance_completed=2,
+                acceptance_total=5,
+            ),
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            assert (
+                str(app.query_one("#detail-task-title", Static).renderable)
+                == "First task"
+            )
+
+            await pilot.press("down")
+
+            assert (
+                str(app.query_one("#detail-task-title", Static).renderable)
+                == "Second task"
+            )
+            assert app.query_one("#task-card-1", Static).has_class("is-selected")
+
+            await pilot.press("up")
+
+            assert (
+                str(app.query_one("#detail-task-title", Static).renderable)
+                == "First task"
+            )
+            assert app.query_one("#task-card-0", Static).has_class("is-selected")
+
+    asyncio.run(run())
+
+
+def test_mouse_click_selects_task_card() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "First task", source_order=0),
+            make_task(42, "Second task", source_order=1),
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.click("#task-card-1", offset=(1, 1))
+
+            assert (
+                str(app.query_one("#detail-task-title", Static).renderable)
+                == "Second task"
+            )
+            assert app.query_one("#task-card-1", Static).has_class("is-selected")
+
+    asyncio.run(run())
+
+
+def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        completed = make_task(
+            41,
+            "Long completed task title " * 4,
+            source_order=0,
+            status="completed",
+            acceptance_completed=5,
+            acceptance_total=5,
+            implementation_report_text=(
+                "Implemented issue: Example\nQuality gates: pytest"
+            ),
+            review_report_text="Reviewed issue: Example\nFindings: none",
+        )
+        completed.stages.append(
+            TuiStageState(
+                stage_name="implementation",
+                status="completed",
+                artifact_paths=(Path("/tmp/artifacts/implementation.txt"),),
+            )
+        )
+        failed = make_task(
+            42,
+            "Failed task",
+            source_order=1,
+            status="failed",
+            failure_category="agent_error",
+            failure_message="backend exited non-zero",
+        )
+        failed.stages.append(
+            TuiStageState(
+                stage_name="review",
+                status="failed",
+                artifact_paths=(Path("/tmp/artifacts/review.txt"),),
+            )
+        )
+        store.state.tasks = [completed, failed]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 20)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            implementation_report = app.query_one(
+                "#detail-implementation-report", Static
+            )
+            review_report = app.query_one("#detail-review-report", Static)
+
+            assert isinstance(detail_column, VerticalScroll)
+            assert "Implemented issue: Example" in str(implementation_report.renderable)
+            assert "Reviewed issue: Example" in str(review_report.renderable)
+
+            await pilot.press("down")
+
+            failure = app.query_one("#detail-failure", Static)
+            assert "Category: agent_error" in str(failure.renderable)
+            assert "Message: backend exited non-zero" in str(failure.renderable)
+            assert "/tmp/artifacts/review.txt" in str(failure.renderable)
 
     asyncio.run(run())
 

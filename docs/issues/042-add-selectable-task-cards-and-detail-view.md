@@ -1,25 +1,25 @@
 # Issue 42: Add selectable task cards and detail view
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 40, Issue 41
 - **Related issues**: Renders state prepared by Issue 40 inside the layout from Issue 41. Uses report structures from Issue 14 and manifest/report data from Issue 23. Complements live progress rendering in Issue 43.
 - **Problem**: Users need to select a planned task card and inspect task details, acceptance status, and model reports after completion.
 - **What to build**: Add task-card rendering, keyboard/mouse selection, and a right-pane detail view for planned, running, and completed tasks.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Extend `jeeves_core.tui_state` with explicit task selection helpers that keep auto-follow on current-task advances until user changes selection, then replace placeholder-only `jeeves_core.tui` panels with clickable/selectable task cards plus scrollable detail sections for reports, failures, and stage summaries. Cover keyboard and mouse selection, status-label rendering, completed/failed detail states, and long-content scrolling in `tests/test_tui.py`, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added selectable Textual task cards with distinct status labels, current-task highlighting, keyboard up/down navigation, and mouse click selection. Replaced right-pane placeholder-only rendering with scrollable task detail sections for file/title, acceptance summary, stage status, completed implementation/review reports, and failed/interrupted failure details plus artifact paths. Extended `TuiSessionStateStore` with explicit manual selection helpers that stop detail auto-follow after user selection while keeping current-task highlighting tied to execution progress. Added TUI and reducer coverage for card labels, refresh behavior, keyboard/mouse selection, current-task highlight changes, completed reports, failure details, and manual-selection persistence. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Left column renders one short card per planned task with issue title, iteration/order, and status label.
-  - [ ] Status labels distinguish `todo`, `in_progress`, `completed`, `failed`, and `interrupted`.
-  - [ ] Current task is highlighted automatically when execution advances.
-  - [ ] User can select task cards with keyboard navigation.
-  - [ ] User can select task cards with mouse interaction when the terminal supports it.
-  - [ ] Right pane shows issue file, heading/title, status, acceptance summary, and stage status for the selected task.
-  - [ ] Completed tasks show implementation report text and review report text when available.
-  - [ ] Failed or interrupted tasks show failure category/message and relevant artifact paths when available.
-  - [ ] Detail view handles long issue titles and long reports with scrolling instead of corrupting the layout.
-  - [ ] Tests cover card rendering, status labels, selection changes, and completed-report display using fake state.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Left column renders one short card per planned task with issue title, iteration/order, and status label.
+  - [x] Status labels distinguish `todo`, `in_progress`, `completed`, `failed`, and `interrupted`.
+  - [x] Current task is highlighted automatically when execution advances.
+  - [x] User can select task cards with keyboard navigation.
+  - [x] User can select task cards with mouse interaction when the terminal supports it.
+  - [x] Right pane shows issue file, heading/title, status, acceptance summary, and stage status for the selected task.
+  - [x] Completed tasks show implementation report text and review report text when available.
+  - [x] Failed or interrupted tasks show failure category/message and relevant artifact paths when available.
+  - [x] Detail view handles long issue titles and long reports with scrolling instead of corrupting the layout.
+  - [x] Tests cover card rendering, status labels, selection changes, and completed-report display using fake state.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not stream live backend progress or implement footer metrics in this issue.

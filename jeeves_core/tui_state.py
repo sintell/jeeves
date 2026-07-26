@@ -136,6 +136,7 @@ class TuiSessionStateStore:
         self.state = TuiSessionState()
         self._task_index_by_file: dict[Path, int] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._selection_follows_current = True
 
     def add_listener(self, listener: Callable[[], None]) -> None:
         if listener in self._listeners:
@@ -150,6 +151,31 @@ class TuiSessionStateStore:
     def notify_changed(self) -> None:
         for listener in tuple(self._listeners):
             listener()
+
+    def select_task_by_index(self, index: int) -> bool:
+        if not self.state.tasks:
+            return False
+        bounded_index = max(0, min(index, len(self.state.tasks) - 1))
+        changed = self.state.selected_task_index != bounded_index
+        self.state.selected_task_index = bounded_index
+        self._selection_follows_current = False
+        if changed:
+            self.notify_changed()
+        return changed
+
+    def select_next_task(self) -> bool:
+        if not self.state.tasks:
+            return False
+        current_index = self.state.selected_task_index or 0
+        return self.select_task_by_index(
+            min(current_index + 1, len(self.state.tasks) - 1)
+        )
+
+    def select_previous_task(self) -> bool:
+        if not self.state.tasks:
+            return False
+        current_index = self.state.selected_task_index or 0
+        return self.select_task_by_index(max(current_index - 1, 0))
 
     def on_event(self, event: HarnessEvent) -> None:
         state_changed = False
@@ -361,6 +387,19 @@ class TuiSessionStateStore:
 
         self.state.tasks = tasks
         self._reindex_tasks()
+        if not self.state.tasks:
+            self.state.selected_task_index = None
+            self.state.current_task_index = None
+            self._selection_follows_current = True
+            return
+        if (
+            self.state.current_task_index is not None
+            and self._selection_follows_current
+        ):
+            self.state.selected_task_index = self.state.current_task_index
+            return
+        if self.state.selected_task_index is None:
+            self.state.selected_task_index = 0
 
     def _append_log_entry(self, event: HarnessEvent) -> None:
         task = self._current_task()
@@ -468,7 +507,8 @@ class TuiSessionStateStore:
     def _set_current_task(self, issue_file: Path) -> None:
         task_index = self._task_index_by_file[issue_file]
         self.state.current_task_index = task_index
-        self.state.selected_task_index = task_index
+        if self._selection_follows_current or self.state.selected_task_index is None:
+            self.state.selected_task_index = task_index
 
     def _reset_stage_for_retry(
         self, stage: TuiStageState, *, preserve_backend_result: bool = False
@@ -530,7 +570,13 @@ class TuiSessionStateStore:
         }
         if current_issue_file is not None:
             self.state.current_task_index = self._task_index_by_file[current_issue_file]
+        elif not self.state.tasks:
+            self.state.current_task_index = None
         if selected_issue_file is not None:
             self.state.selected_task_index = self._task_index_by_file[
                 selected_issue_file
             ]
+        elif self.state.tasks:
+            self.state.selected_task_index = 0
+        else:
+            self.state.selected_task_index = None
