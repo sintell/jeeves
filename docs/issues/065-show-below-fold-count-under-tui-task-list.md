@@ -1,0 +1,22 @@
+# Issue 65: Show below-fold count under TUI task list
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 63
+- **Related issues**: Complements Issue 63 by exposing how much queued or later work is hidden below the current task after the task list auto-scrolls. Pairs with the top completed-count indicator from Issue 64. Builds on the layout from Issue 41, task-card rendering from Issue 42, selected-card visibility from Issue 59, and current-task navigation from Issue 60. Should remain compatible with completed-card styling from Issue 58 and main-pane scrolling from Issue 49.
+- **Problem**: Pinning the current task at the top of the left task-card viewport improves live context, but it can hide queued or later issues below the fold. Users need a persistent, low-noise indicator that more task cards exist below the visible viewport.
+- **What to build**: Add a fixed bottom line in the task column that renders `N more`, where `N` is the number of task cards below the visible task-card viewport.
+- **Action plan**: Add a small `Static` widget below the scrollable task-card viewport, keep it outside the card scroll container, and compute the count from the mounted task-card widgets after Textual layout has settled. Recalculate the value after task-list refreshes, scroll changes, current-task auto-scroll, planned-task updates, and terminal resizes. Treat partially visible cards as visible so the count represents fully hidden cards below the fold.
+- **Acceptance criteria**:
+  - [ ] The task column includes a fixed line below the task-card viewport with text exactly matching `N more`.
+  - [ ] The `N more` line remains visible when the task-card viewport is scrolled.
+  - [ ] The count is `0 more` when every task card at or below the current scroll position is visible.
+  - [ ] The count increases when task cards exist fully below the visible task-card viewport.
+  - [ ] Partially visible task cards are treated as visible and are not counted as below the fold.
+  - [ ] The count updates after current-task auto-scroll, manual task-list scrolling, keyboard navigation, task-list remounts, planned-task refreshes, and compact-layout resizes.
+  - [ ] Empty task lists render `0 more` without crashing or hiding the empty-state copy.
+  - [ ] Tests cover no overflow, overflow after pinning a current task, manual scroll changes, resize changes, partially visible cards, empty task lists, and compact layout.
+  - [ ] `poetry run pytest tests/test_tui.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change task ordering, task-card rendering, task selection semantics, current-task detection, or completed-count calculation. Do not implement the top `N completed` line in this issue; that is covered by Issue 64.

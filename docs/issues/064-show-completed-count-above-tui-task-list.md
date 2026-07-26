@@ -1,0 +1,22 @@
+# Issue 64: Show completed count above TUI task list
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 63
+- **Related issues**: Complements the current-task top alignment from Issue 63 by preserving awareness of completed work that was intentionally scrolled out of view. Builds on the TUI layout from Issue 41 and task cards from Issue 42. Should remain compatible with visible task labels from Issue 54, stable task identity from Issue 55, completed-card styling from Issue 58, selected-card visibility from Issue 59, and the current-task shortcut from Issue 60.
+- **Problem**: After Issue 63 scrolls completed tasks out of the card viewport, users can lose the sense that earlier issues exist and have already completed. The active task appears at the top, but there is no persistent indication that completed work lives above it.
+- **What to build**: Add a fixed top line in the task column that always renders `N completed`, where `N` is the number of completed task cards before the current task-list scroll anchor.
+- **Action plan**: Add a small `Static` widget above the scrollable task-card viewport, keep it outside the card scroll container, and update it from the same anchor used by Issue 63. Count only tasks with `status == "completed"` that appear before the anchor index; do not include failed, interrupted, todo, or in-progress tasks. Render the exact text format `N completed` for all values, including `0 completed` and `1 completed`, to avoid layout churn from pluralization.
+- **Acceptance criteria**:
+  - [ ] The task column includes a fixed line above the task-card viewport with text exactly matching `N completed`.
+  - [ ] The completed-count line remains visible when the task-card viewport is scrolled.
+  - [ ] The count equals completed tasks before the current in-progress task when a run is active.
+  - [ ] The count uses the same fallback anchor as Issue 63 when there is no current in-progress task.
+  - [ ] Failed, interrupted, todo, and in-progress tasks before the anchor are not included in the completed count.
+  - [ ] The count updates after issue status changes, execution advances, planned-task refreshes, task-list remounts, and compact-layout resizes.
+  - [ ] Empty task lists render `0 completed` without crashing or hiding the empty-state copy.
+  - [ ] Tests cover zero completed tasks, one completed task, multiple completed tasks before the current task, non-completed preceding tasks, no-current fallback behavior, and compact layout.
+  - [ ] `poetry run pytest tests/test_tui.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change scroll positioning, task filtering, task ordering, task labels, or completed-card styling. Do not add the bottom `N more` line in this issue; that is covered by Issue 65.

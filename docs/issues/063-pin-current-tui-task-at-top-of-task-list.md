@@ -1,0 +1,22 @@
+# Issue 63: Pin current TUI task at top of task list
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 40, Issue 41, Issue 42, Issue 45
+- **Related issues**: Builds on the state store from Issue 40, the two-column Textual layout from Issue 41, selectable task cards from Issue 42, and runtime current-task updates from Issue 45. Refines the execution-follow behavior planned in Issue 59: Issue 59 only requires the selected card to become visible, while this issue requires the current running task to be positioned at the top of the task-card viewport. Should remain compatible with task-label ordering from Issue 54, stable task identity from Issue 55, acceptance refresh behavior from Issues 56 and 57, completed-card styling from Issue 58, and the current-task shortcut from Issue 60.
+- **Problem**: During long sequential runs, completed task cards accumulate above the active task in the left column. Even if the selected/current task is technically visible, it can be buried below already-finished work, making the user scan stale completed cards before finding the live issue.
+- **What to build**: Automatically scroll the task-card viewport so the current running task card is the first visible card whenever execution advances or the task list is re-rendered while selection still follows the current task.
+- **Action plan**: Keep `TuiSessionStateStore` selection semantics unchanged, add a focused scroll helper in `jeeves_core.tui.JeevesHarnessApp` that resolves the current running card by `#task-card-{index}`, and after task-list refreshes or current-task changes call Textual scrolling with `animate=False` so the card is aligned to the top of the task-card viewport. If there is no current in-progress task, fall back to Issue 59's selected-card visibility behavior instead of forcing an arbitrary top alignment.
+- **Acceptance criteria**:
+  - [ ] The left task column remains height-constrained and task cards remain scrollable when planned tasks exceed the visible terminal height.
+  - [ ] When execution advances to a later in-progress task, completed task cards before it are scrolled out of the task-card viewport.
+  - [ ] The current in-progress task card is aligned with the top of the task-card viewport after layout settles.
+  - [ ] The completed tasks before the current task remain mounted and reachable by manually scrolling upward; they are not filtered out or removed from state.
+  - [ ] Manual selection of a non-current task does not permanently disable execution auto-follow; when selection follows current again, the current running task is pinned at the top.
+  - [ ] The helper is a no-op when there are no tasks, no current task, an out-of-range current task index, or no mounted card for the current task.
+  - [ ] The existing detail/progress pane scroll preservation and live-progress auto-follow behavior remain unchanged.
+  - [ ] Tests cover execution advancing after multiple completed tasks, initial render with a current running task below the first viewport, no-op cases, manual upward access to completed tasks, and compact layout.
+  - [ ] `poetry run pytest tests/test_tui.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change task ordering, task labels, task-card text, detail/progress rendering, issue selection rules, or state-store current-task detection. Do not add the `N completed` or `N more` indicator lines in this issue; those are covered by Issues 64 and 65.

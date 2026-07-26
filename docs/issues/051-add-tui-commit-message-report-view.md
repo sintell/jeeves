@@ -7,7 +7,7 @@
 - **Problem**: After or during a run, users need a quick report of what changed without leaving the TUI or reading raw git history manually.
 - **What to build**: Add a scrollable TUI report view, opened with `r`, that summarizes recent work from git commit messages with latest commits first.
 - **Action plan**: Refresh commit-report cache keys from execution checkout HEAD plus manifest state, verify `r`-view cache invalidation with a TUI test that adds a live commit without rewriting `run-manifest.json`, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added execution-checkout HEAD state to TUI commit-report cache keys so live `r` reports refresh when new commits land before `run-manifest.json` changes, and added a regression test that creates a second commit without rewriting the manifest and verifies the cache key changes. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added execution-checkout HEAD state to TUI commit-report cache keys so live `r` reports refresh when new commits land before `run-manifest.json` changes, and added a regression test that creates a second commit without rewriting the manifest and verifies the cache key changes. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] Pressing `r` opens a commit-message report view in the TUI main area.
   - [x] Pressing `r` again returns to the prior detail or progress view.

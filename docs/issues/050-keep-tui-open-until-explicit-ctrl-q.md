@@ -7,7 +7,7 @@
 - **Problem**: The TUI exits automatically when the harness worker finishes, fails, or is interrupted, which prevents users from inspecting final logs, failure details, and artifacts on screen.
 - **What to build**: Keep the TUI open after any terminal run state and make `Ctrl+Q` the only user action that exits the TUI.
 - **Action plan**: Swap TUI quit binding from `q` to `Ctrl+Q`, stop automatic `app.exit()` on worker completion in CLI TUI mode, keep exit driven only by explicit `Ctrl+Q`, preserve cancel-and-wait behavior for active workers in CLI, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Changed TUI quit binding to `Ctrl+Q`, removed worker-driven auto-exit from TUI mode so completed/failed/interrupted runs stay visible until explicit quit, kept CLI cancel-and-wait shutdown on active quit, and added TUI/CLI lifetime tests covering completed, failed, interrupted, active-cancel, and post-run failure surfacing. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Changed TUI quit binding to `Ctrl+Q`, removed worker-driven auto-exit from TUI mode so completed/failed/interrupted runs stay visible until explicit quit, kept CLI cancel-and-wait shutdown on active quit, and added TUI/CLI lifetime tests covering completed, failed, interrupted, active-cancel, and post-run failure surfacing. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [x] The TUI remains open after a successful completed run.
   - [x] The TUI remains open after a failed run.
