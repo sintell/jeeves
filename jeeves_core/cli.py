@@ -34,6 +34,7 @@ from jeeves_core.issue_locks import ActionableIssueLocksError, IssueLockOwner
 from jeeves_core.issues import (
     find_next_issue_for_planning,
     issue_source_description,
+    planned_issue_snapshot,
 )
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -41,6 +42,7 @@ from jeeves_core.loop import (
     build_stage_artifact_path,
     issue_heading_title,
     issue_lock_manager,
+    planned_task_observer_entries,
     run_loop,
     stage_specs,
     validate_resume_plan,
@@ -49,6 +51,7 @@ from jeeves_core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
     HarnessObserver,
+    PlannedTaskObserverEntry,
     emit_observer_event,
     utc_timestamp,
 )
@@ -60,6 +63,7 @@ from jeeves_core.terminal import capture_current_thread_output, suppress_termina
 from jeeves_core.tui_state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
+TUI_ISSUES_POLL_SECONDS = 1.0
 
 
 class MissingTuiDependencyError(Exception):
@@ -386,6 +390,108 @@ class TuiObserverBridge:
         self._downstream.on_event(event)
 
 
+def _issues_dir_signature(
+    config: IssueSourceConfig,
+) -> tuple[tuple[str, int, int], ...] | None:
+    if config.issues_dir is None:
+        return None
+
+    signature: list[tuple[str, int, int]] = []
+    for path in config.issue_files():
+        try:
+            stat_result = path.stat()
+        except OSError:
+            continue
+        signature.append((str(path), stat_result.st_mtime_ns, stat_result.st_size))
+    return tuple(signature)
+
+
+def _planned_task_entries_signature(
+    planned_tasks: tuple[PlannedTaskObserverEntry, ...],
+) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        (
+            entry.issue_file,
+            entry.issue_title,
+            entry.issue_heading,
+            entry.status,
+            entry.source_order,
+            entry.acceptance_completed,
+            entry.acceptance_total,
+            entry.acceptance_criteria_items,
+        )
+        for entry in planned_tasks
+    )
+
+
+class TuiPlannedTaskRefresher:
+    def __init__(
+        self,
+        *,
+        config: Config,
+        state_store: TuiSessionStateStore,
+        observer: HarnessObserver,
+        stop_event: threading.Event,
+        completed_iterations: int,
+        poll_seconds: float = TUI_ISSUES_POLL_SECONDS,
+    ) -> None:
+        self._config = config
+        self._state_store = state_store
+        self._observer = observer
+        self._stop_event = stop_event
+        self._poll_seconds = poll_seconds
+        self._iterations = max(config.runtime.iterations - completed_iterations, 0)
+        self._lock_manager = issue_lock_manager(Path.cwd())
+        self._last_issue_signature = _issues_dir_signature(config.issue_source)
+        if config.issue_source.issues_dir is not None:
+            self._last_snapshot_signature = self._snapshot_signature()
+        else:
+            self._last_snapshot_signature = ()
+
+    def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:
+        snapshot = planned_issue_snapshot(
+            self._config.issue_source,
+            iterations=self._iterations,
+            lock_manager=self._lock_manager,
+            owner=None,
+        )
+        return _planned_task_entries_signature(planned_task_observer_entries(snapshot))
+
+    def run(self) -> None:
+        if self._config.issue_source.issues_dir is None:
+            return
+        while not self._stop_event.wait(self._poll_seconds):
+            self.poll_once()
+
+    def poll_once(self) -> bool:
+        current_issue_signature = _issues_dir_signature(self._config.issue_source)
+        if current_issue_signature == self._last_issue_signature:
+            return False
+        self._last_issue_signature = current_issue_signature
+
+        snapshot = planned_issue_snapshot(
+            self._config.issue_source,
+            iterations=self._iterations,
+            lock_manager=self._lock_manager,
+            owner=None,
+        )
+        planned_tasks = planned_task_observer_entries(snapshot)
+        snapshot_signature = _planned_task_entries_signature(planned_tasks)
+        if snapshot_signature == self._last_snapshot_signature:
+            return False
+        self._last_snapshot_signature = snapshot_signature
+        self._observer.on_event(
+            HarnessEvent(
+                event_type="planned_task_snapshot_available",
+                timestamp=utc_timestamp(),
+                run_id=self._state_store.state.run_id,
+                status="available",
+                planned_tasks=planned_tasks,
+            )
+        )
+        return True
+
+
 def hydrate_tui_state_from_manifest(
     state_store: TuiSessionStateStore,
     manifest: RunManifest,
@@ -403,20 +509,24 @@ def run_with_tui(
     command_line_inputs: list[str],
 ) -> int:
     state_store = TuiSessionStateStore()
+    resume_manifest = None
     if config.runtime.resume_manifest is not None:
+        resume_manifest = load_resume_manifest(config.runtime.resume_manifest)
         hydrate_tui_state_from_manifest(
             state_store,
-            load_resume_manifest(config.runtime.resume_manifest),
+            resume_manifest,
         )
 
     cancellation_handle = BackendCancellationHandle()
     worker_result = TuiWorkerResult()
     worker_done = threading.Event()
     worker_started = threading.Event()
+    refresh_stop = threading.Event()
     worker_thread: threading.Thread | None = None
+    refresh_thread: threading.Thread | None = None
 
     def start_worker(app: Any) -> None:
-        nonlocal worker_thread
+        nonlocal refresh_thread, worker_thread
 
         def dispatch_to_app(callback: Any, *args: object) -> None:
             try:
@@ -448,11 +558,26 @@ def run_with_tui(
             finally:
                 worker_done.set()
 
+        if config.issue_source.issues_dir is not None:
+            refresher = TuiPlannedTaskRefresher(
+                config=config,
+                state_store=state_store,
+                observer=bridge,
+                stop_event=refresh_stop,
+                completed_iterations=(
+                    resume_manifest.completed_iterations
+                    if resume_manifest is not None
+                    else 0
+                ),
+            )
+            refresh_thread = threading.Thread(target=refresher.run, daemon=True)
+            refresh_thread.start()
         worker_thread = threading.Thread(target=worker, daemon=True)
         worker_started.set()
         worker_thread.start()
 
     def wait_for_cancelled_worker() -> None:
+        refresh_stop.set()
         cancellation_handle.cancel()
         if worker_started.is_set():
             worker_done.wait()
@@ -464,6 +589,9 @@ def run_with_tui(
         on_quit_requested=wait_for_cancelled_worker,
     )
     app.run()
+    refresh_stop.set()
+    if refresh_thread is not None:
+        refresh_thread.join()
     if worker_thread is not None:
         worker_thread.join()
 

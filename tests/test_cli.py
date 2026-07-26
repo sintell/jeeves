@@ -16,7 +16,13 @@ import pytest
 import jeeves_core.loop as loop_module
 from jeeves_core.agent import opencode as opencode_module
 from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.cli import MissingTuiDependencyError, main, parse_args, validate_config
+from jeeves_core.cli import (
+    MissingTuiDependencyError,
+    TuiPlannedTaskRefresher,
+    main,
+    parse_args,
+    validate_config,
+)
 from jeeves_core.config import (
     BudgetConfig,
     Config,
@@ -1427,6 +1433,122 @@ class FakeTuiApp:
         if self._on_mount_callback is not None:
             self._on_mount_callback(self)
         assert self._exit_event.wait(timeout=5)
+
+
+def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    first_issue = issues_dir / "053-first.md"
+    second_issue = issues_dir / "054-second.md"
+    observer = CollectingObserver()
+    state_store = TuiSessionStateStore()
+
+    first_issue.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Problem**: Initial body\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=3,
+        display_mode="tui",
+    )
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=state_store,
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    second_issue.write_text(
+        "# Issue 54: Second\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Second task\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is True
+    assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
+        "First",
+        "Second",
+    ]
+
+    second_issue.write_text(
+        "# Issue 54: Second\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Second task\n"
+        "  - [ ] Follow-up\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is True
+    second_entry = observer.events[-1].planned_tasks[1]
+    assert second_entry.acceptance_completed == 1
+    assert second_entry.acceptance_total == 2
+
+    second_issue.unlink()
+
+    assert refresher.poll_once() is True
+    assert [task.issue_title for task in observer.events[-1].planned_tasks] == ["First"]
+
+
+def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = issues_dir / "053-first.md"
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Problem**: Original text\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=2,
+        display_mode="tui",
+    )
+    observer = CollectingObserver()
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Problem**: Changed body only\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is False
+    assert observer.events == []
 
 
 def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(

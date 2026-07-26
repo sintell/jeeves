@@ -1,0 +1,25 @@
+# Issue 53: Rerender TUI planned tasks on issue folder changes
+
+- **Type**: Harness TUI runtime
+- **Status**: Done
+- **Blocked by**: Issue 37, Issue 40, Issue 45, Issue 50
+- **Related issues**: Builds on planned task snapshots from Issue 37, TUI state from Issue 40, runtime integration from Issue 45, and persistent TUI lifetime from Issue 50.
+- **Problem**: The TUI planned task list is populated from a snapshot emitted at run startup. If files are added, removed, renamed, or edited under `docs/issues` while the TUI is open, the planned task list can stay stale until Jeeves is restarted.
+- **What to build**: Make TUI planned task snapshots reactive to changes in the configured `--issues-dir` folder and rerender the planned task list when actionable issue files change.
+- **Action plan**: Add TUI-only polling for configured `--issues-dir` source using path/mtime/size signature, recompute and emit `planned_task_snapshot_available` only when folder or snapshot content changes, merge refreshed planned tasks in `TuiSessionStateStore` without dropping active or finished cards, update empty-state copy, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added TUI-only issue-directory polling in `jeeves_core.cli` with path/mtime/size signatures plus snapshot no-op suppression, preserved active/completed/failed/interrupted task cards during planned-task refresh in `jeeves_core.tui_state`, updated empty-state copy to mention live watching, and added tests for added, edited, removed, preserved, and unchanged refresh cases. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Adding a new actionable issue file under `docs/issues` while the TUI is open causes a new planned task card to appear.
+  - [x] Editing an issue file so its status or acceptance criteria changes updates the planned task card.
+  - [x] Removing, renaming, closing, or locking an unstarted issue removes it from the planned task list.
+  - [x] In-progress, completed, failed, and interrupted task cards are preserved across folder refreshes.
+  - [x] Refreshes do not duplicate task cards.
+  - [x] Refreshes are throttled and do not emit repeated unchanged snapshots.
+  - [x] The empty task list state makes clear that Jeeves is watching the issue source for changes.
+  - [x] The implementation does not add a filesystem watcher dependency unless explicitly needed.
+  - [x] Plain `--no-tui` behavior is unchanged.
+  - [x] Tests cover added files, edited files, removed unstarted files, active/completed task preservation, and unchanged snapshot no-op behavior.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not automatically start a new backend run after the original worker has finished. Do not change the `Task N` label behavior.

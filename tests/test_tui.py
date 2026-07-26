@@ -126,7 +126,7 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
             assert detail_column.has_class("panel")
             assert not columns.has_class("compact")
             assert render_text(empty_state) == (
-                "No planned tasks yet.\nWaiting for planner snapshot."
+                "No planned tasks yet.\nWatching issue source for changes."
             )
             assert render_text(detail_placeholder) == (
                 "Task details and live progress will render here once work starts."

@@ -450,6 +450,23 @@ def emit_planned_snapshot_event(
     manifest: RunManifest,
     snapshot: tuple[PlannedIssueEntry, ...],
 ) -> None:
+    planned_tasks = planned_task_observer_entries(snapshot)
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="planned_task_snapshot_available",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            status="available",
+            artifact_paths=(manifest.path, manifest.timeline_path),
+            planned_tasks=tuple(planned_tasks),
+        ),
+    )
+
+
+def planned_task_observer_entries(
+    snapshot: tuple[PlannedIssueEntry, ...],
+) -> tuple[PlannedTaskObserverEntry, ...]:
     planned_tasks: list[PlannedTaskObserverEntry] = []
     for entry in snapshot:
         planned_tasks.append(
@@ -464,17 +481,7 @@ def emit_planned_snapshot_event(
                 acceptance_criteria_items=entry.acceptance_criteria.items,
             )
         )
-    emit_observer_event(
-        observer,
-        HarnessEvent(
-            event_type="planned_task_snapshot_available",
-            timestamp=utc_timestamp(),
-            run_id=manifest.run_id,
-            status="available",
-            artifact_paths=(manifest.path, manifest.timeline_path),
-            planned_tasks=tuple(planned_tasks),
-        ),
-    )
+    return tuple(planned_tasks)
 
 
 def emit_failure_event(

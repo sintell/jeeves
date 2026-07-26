@@ -6,7 +6,7 @@ from typing import Any, cast
 from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.reports import UsageTotals
-from jeeves_core.tui_state import TuiSessionStateStore
+from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
 
 
 def make_event(event_type: str, **overrides: object) -> HarnessEvent:
@@ -1120,6 +1120,88 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
         "backend_step_finished",
         "backend_debug",
     ]
+
+
+def test_planned_task_refresh_preserves_active_and_finished_tasks_without_duplicates(
+) -> None:
+    store = TuiSessionStateStore()
+    active_issue = Path("/tmp/issues/040.md")
+    completed_issue = Path("/tmp/issues/041.md")
+    failed_issue = Path("/tmp/issues/042.md")
+    interrupted_issue = Path("/tmp/issues/043.md")
+    removed_issue = Path("/tmp/issues/044.md")
+    new_issue = Path("/tmp/issues/045.md")
+
+    store.state.tasks = [
+        TuiTaskState(
+            issue_file=active_issue,
+            issue_title="Active issue",
+            source_order=0,
+            status="in_progress",
+            machine_state="implementation_running",
+        ),
+        TuiTaskState(
+            issue_file=completed_issue,
+            issue_title="Completed issue",
+            source_order=1,
+            status="completed",
+            machine_state="review_done",
+        ),
+        TuiTaskState(
+            issue_file=failed_issue,
+            issue_title="Failed issue",
+            source_order=2,
+            status="failed",
+            machine_state="failed",
+        ),
+        TuiTaskState(
+            issue_file=interrupted_issue,
+            issue_title="Interrupted issue",
+            source_order=3,
+            status="interrupted",
+            machine_state="interrupted",
+        ),
+        TuiTaskState(
+            issue_file=removed_issue,
+            issue_title="Removed todo issue",
+            source_order=4,
+            status="todo",
+        ),
+    ]
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=new_issue,
+                    issue_title="New issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    assert [task.issue_file for task in store.state.tasks] == [
+        new_issue,
+        active_issue,
+        completed_issue,
+        failed_issue,
+        interrupted_issue,
+    ]
+    assert [task.status for task in store.state.tasks] == [
+        "todo",
+        "in_progress",
+        "completed",
+        "failed",
+        "interrupted",
+    ]
+    assert len({task.issue_file for task in store.state.tasks}) == len(
+        store.state.tasks
+    )
 
 
 def test_store_hidden_step_events_do_not_consume_visible_progress_capacity() -> None:

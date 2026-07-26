@@ -620,6 +620,7 @@ class TuiSessionStateStore:
         self, planned_tasks: tuple[PlannedTaskObserverEntry, ...]
     ) -> None:
         existing_by_file = {task.issue_file: task for task in self.state.tasks}
+        preserved_issue_files: set[Path] = set()
         tasks: list[TuiTaskState] = []
         for entry in sorted(planned_tasks, key=lambda item: item.source_order):
             task = existing_by_file.get(entry.issue_file)
@@ -639,6 +640,14 @@ class TuiSessionStateStore:
             task.acceptance_total = entry.acceptance_total
             if task.machine_state is None:
                 task.status = "todo"
+            tasks.append(task)
+            preserved_issue_files.add(task.issue_file)
+
+        for task in self.state.tasks:
+            if task.issue_file in preserved_issue_files:
+                continue
+            if task.status not in {"in_progress", "completed", "failed", "interrupted"}:
+                continue
             tasks.append(task)
 
         self.state.tasks = tasks

@@ -489,7 +489,7 @@ class JeevesHarnessApp(App[None]):
         if not state.tasks:
             return [
                 Static(
-                    "No planned tasks yet.\nWaiting for planner snapshot.",
+                    "No planned tasks yet.\nWatching issue source for changes.",
                     id="task-empty-state",
                     classes="placeholder",
                 )
