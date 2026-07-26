@@ -635,6 +635,16 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
             issue_title="Add TUI session state store",
             stage_name="implementation",
             artifact_paths=(artifact,),
+            final_report_text="\n".join(
+                [
+                    "Implemented issue: Add TUI session state store",
+                    "Branch: issue-40-tui-state-store",
+                    "Commit: abc123",
+                    "Quality gates: pytest, ruff, mypy",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
             reused_backend_result=True,
             timestamp="2026-07-26T12:10:01+00:00",
         )
@@ -652,6 +662,19 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
     assert resumed_stage.returncode == 130
     assert resumed_stage.final_report_present is True
     assert resumed_stage.previous_attempt_usage_totals.total_tokens == 0
+    assert (
+        store.state.tasks[0].implementation_report_text
+        == "\n".join(
+            [
+                "Implemented issue: Add TUI session state store",
+                "Branch: issue-40-tui-state-store",
+                "Commit: abc123",
+                "Quality gates: pytest, ruff, mypy",
+                "Assumptions: none",
+                "Follow-up: none",
+            ]
+        )
+    )
 
     store.on_event(
         make_event(
@@ -678,3 +701,55 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
     assert store.state.tasks[0].stages[0].status == "completed"
     assert store.state.run_usage_totals.total_tokens == 4
     assert store.state.current_task_usage_totals.total_tokens == 4
+
+
+def test_store_restores_review_report_from_persisted_backend_result_on_resume() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/040.md")
+    artifact = Path("/tmp/review-output.txt")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            iteration_number=1,
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            status="review_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add TUI session state store",
+            stage_name="review",
+            artifact_paths=(artifact,),
+            final_report_text="\n".join(
+                [
+                    "Reviewed issue: Add TUI session state store",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+            reused_backend_result=True,
+        )
+    )
+
+    assert store.state.tasks[0].review_report_text == "\n".join(
+        [
+            "Reviewed issue: Add TUI session state store",
+            "Commit: abc123",
+            "Findings: none",
+            "Review notes: none",
+        ]
+    )

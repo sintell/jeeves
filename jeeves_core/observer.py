@@ -74,6 +74,7 @@ class HarnessEvent:
     returncode: int | None = None
     elapsed_seconds: float | None = None
     final_report_present: bool | None = None
+    final_report_text: str | None = None
     reused_backend_result: bool | None = None
     planned_tasks: tuple[PlannedTaskObserverEntry, ...] = ()
 

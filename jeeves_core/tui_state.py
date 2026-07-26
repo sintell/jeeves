@@ -208,6 +208,11 @@ class TuiSessionStateStore:
             )
             stage_task.current_stage_name = event.stage_name
             stage_task.last_updated_at = event.timestamp
+            if (
+                event.reused_backend_result is True
+                and event.final_report_text is not None
+            ):
+                self._capture_report_text(stage_task, event.final_report_text)
             self._set_current_task(stage_task.issue_file)
             self.state.current_stage_name = event.stage_name
             return
