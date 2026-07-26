@@ -677,31 +677,30 @@ class JeevesHarnessApp(App[None]):
         ordered_keys = {
             binding.key: index for index, binding in enumerate(bindings)
         }
-        active_bindings = self.active_bindings
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[int, int, str, str]] = []
         seen_keys: set[str] = set()
 
-        for binding in bindings:
-            if not binding.show or not binding.description:
-                continue
-            entries.append((_binding_key_label(binding), binding.description))
-            seen_keys.add(binding.key)
-
-        for key, active_binding in sorted(
-            active_bindings.items(),
-            key=lambda item: (ordered_keys.get(item[0], len(ordered_keys)), item[0]),
+        for entry_index, (namespace, namespace_bindings) in enumerate(
+            self._binding_chain
         ):
-            binding = active_binding.binding
-            if (
-                key in seen_keys
-                or not active_binding.enabled
-                or not binding.show
-                or not binding.description
-            ):
-                continue
-            entries.append((_binding_key_label(binding), binding.description))
+            for key, binding in namespace_bindings:
+                if key in seen_keys or not binding.show or not binding.description:
+                    continue
+                if not self._check_action_state(binding.action, namespace):
+                    continue
 
-        return tuple(entries)
+                seen_keys.add(key)
+                entries.append(
+                    (
+                        ordered_keys.get(key, len(ordered_keys)),
+                        entry_index,
+                        _binding_key_label(binding),
+                        binding.description,
+                    )
+                )
+
+        entries.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+        return tuple((key, description) for _, _, key, description in entries)
 
     def _schedule_detail_scroll_restore(
         self,

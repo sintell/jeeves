@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from textual.containers import Horizontal, VerticalScroll
+from textual.dom import DOMNode
 from textual.widgets import Static
 
 from jeeves_core.issues import AcceptanceCriterionItem
@@ -1519,18 +1520,24 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
                 61,
                 "Show TUI keybinding help",
                 source_order=0,
+                status="todo",
+            ),
+            make_task(
+                62,
+                "Keep nav bindings active for help coverage",
+                source_order=1,
                 status="in_progress",
                 current_stage_name="implementation",
             ),
             make_task(
                 60,
                 "Add TUI current-task return keybinding",
-                source_order=1,
+                source_order=2,
                 status="todo",
             ),
         ]
         for index in range(40):
-            tasks[0].progress_log.append(
+            tasks[1].progress_log.append(
                 TuiLogEntry(
                     timestamp=f"2026-07-26T12:00:{index:02d}Z",
                     event_type="backend_text",
@@ -1539,8 +1546,8 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
                 )
             )
         store.state.tasks = tasks
-        store.state.selected_task_index = 0
-        store.state.current_task_index = 1
+        store.state.selected_task_index = 1
+        store.state.current_task_index = 2
 
         app = build_harness_app(store)
 
@@ -1551,7 +1558,7 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
             await pilot.press("end")
             await pilot.pause()
             scroll_y_before_help = detail_column.scroll_y
-            view_before_help = app._effective_detail_view(tasks[0])
+            view_before_help = app._effective_detail_view(tasks[1])
 
             await pilot.press("?")
             await pilot.pause()
@@ -1560,9 +1567,9 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
             assert render_text(
                 app.screen.query_one("#keybinding-help-title", Static)
             ) == ("Keyboard Help")
-            assert store.state.selected_task_index == 0
-            assert store.state.current_task_index == 1
-            assert app._effective_detail_view(tasks[0]) == view_before_help
+            assert store.state.selected_task_index == 1
+            assert store.state.current_task_index == 2
+            assert app._effective_detail_view(tasks[1]) == view_before_help
             assert detail_column.scroll_y == scroll_y_before_help
 
             entries = keybinding_help_entries(app)
@@ -1581,9 +1588,9 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
             await pilot.pause()
 
             assert len(app.screen_stack) == 1
-            assert store.state.selected_task_index == 0
-            assert store.state.current_task_index == 1
-            assert app._effective_detail_view(tasks[0]) == view_before_help
+            assert store.state.selected_task_index == 1
+            assert store.state.current_task_index == 2
+            assert app._effective_detail_view(tasks[1]) == view_before_help
             assert detail_column.scroll_y == scroll_y_before_help
 
     asyncio.run(run())
@@ -1630,6 +1637,34 @@ def test_keybinding_help_escape_closes_and_duplicate_open_requests_do_not_stack(
             await pilot.pause()
 
             assert len(app.screen_stack) == 1
+
+    asyncio.run(run())
+
+
+def test_keybinding_help_entries_follow_active_bindings_only() -> None:
+    class CurrentTaskHiddenApp(JeevesHarnessApp):
+        def _check_action_state(
+            self, action: str, default_namespace: DOMNode
+        ) -> bool:
+            if action == "select_current_task":
+                return False
+            return bool(super()._check_action_state(action, default_namespace))
+
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(61, "Show TUI keybinding help", source_order=0, status="todo"),
+            make_task(60, "Add TUI current-task return keybinding", source_order=1),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 1
+
+        app = CurrentTaskHiddenApp(store)
+
+        async with app.run_test(size=(100, 12)):
+            entries = dict(app._keybinding_help_entries())
+            assert entries["down"] == "Next task"
+            assert "c" not in entries
 
     asyncio.run(run())
 
