@@ -622,6 +622,55 @@ def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate
     assert store.state.tasks[0].status == "in_progress"
 
 
+def test_title_only_live_event_stays_ambiguous_for_same_file_duplicate_titles() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/066.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Duplicate title",
+                    issue_heading="# Issue 66: Duplicate title",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Duplicate title",
+                    issue_heading="# Issue 67: Duplicate title",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Duplicate title",
+            status="implementation_running",
+        )
+    )
+
+    assert len(store.state.tasks) == 3
+    assert [task.issue_heading for task in store.state.tasks] == [
+        "# Issue 66: Duplicate title",
+        "# Issue 67: Duplicate title",
+        None,
+    ]
+    assert [task.status for task in store.state.tasks[:2]] == ["todo", "todo"]
+    assert store.state.tasks[2].status == "in_progress"
+
+
 def test_non_worktree_live_events_do_not_duplicate_planned_task() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/055.md")

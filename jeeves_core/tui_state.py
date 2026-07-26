@@ -58,6 +58,19 @@ def _merge_paths(
     return tuple(merged)
 
 
+def _merge_strings(
+    existing: tuple[str, ...], incoming: tuple[str, ...] | list[str]
+) -> tuple[str, ...]:
+    merged = list(existing)
+    seen = {value for value in existing}
+    for value in incoming:
+        if value in seen:
+            continue
+        merged.append(value)
+        seen.add(value)
+    return tuple(merged)
+
+
 def _resolve_manifest_path(artifact_dir: Path, value: object) -> Path | None:
     if not isinstance(value, str) or not value:
         return None
@@ -103,9 +116,11 @@ def _task_identity_keys_for_task(task: TuiTaskState) -> tuple[str, ...]:
             keys.append(
                 _task_identity_key(issue_file, issue_heading=task.issue_heading)
             )
-        if task.issue_title:
+        if task.issue_heading is None and task.issue_title:
             keys.append(_task_identity_key(issue_file, issue_title=task.issue_title))
-        elif task.issue_heading is None:
+        for issue_title in task.issue_title_aliases:
+            keys.append(_task_identity_key(issue_file, issue_title=issue_title))
+        if task.issue_heading is None and not task.issue_title:
             keys.append(_task_identity_key(issue_file))
     return tuple(dict.fromkeys(keys))
 
@@ -231,6 +246,7 @@ class TuiTaskState:
     source_order: int
     issue_heading: str | None = None
     issue_file_aliases: tuple[Path, ...] = ()
+    issue_title_aliases: tuple[str, ...] = ()
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
     acceptance_completed: int = 0
     acceptance_total: int = 0
@@ -761,6 +777,8 @@ class TuiSessionStateStore:
             else:
                 self._set_task_issue_file(task, entry.issue_file)
                 self._register_task_aliases(task, (entry.issue_file,))
+            if task.issue_heading is None and entry.issue_heading is not None:
+                self._register_task_title_alias(task, task.issue_title)
             task.issue_title = entry.issue_title
             if entry.issue_heading is not None:
                 task.issue_heading = entry.issue_heading
@@ -908,6 +926,8 @@ class TuiSessionStateStore:
             self._register_task_aliases(task, issue_files)
             if preferred_issue_file is not None:
                 self._set_task_issue_file(task, preferred_issue_file)
+            if task.issue_heading is None and event.issue_heading is not None:
+                self._register_task_title_alias(task, task.issue_title)
             if event.issue_title is not None:
                 task.issue_title = event.issue_title
             if event.issue_heading is not None:
@@ -1070,6 +1090,15 @@ class TuiSessionStateStore:
             return None
         return task
 
+    def _register_task_title_alias(
+        self, task: TuiTaskState, issue_title: str | None
+    ) -> None:
+        if not issue_title:
+            return
+        task.issue_title_aliases = _merge_strings(
+            task.issue_title_aliases, (issue_title,)
+        )
+
     def _register_task_aliases(
         self, task: TuiTaskState, issue_files: tuple[Path, ...]
     ) -> None:
@@ -1131,6 +1160,8 @@ class TuiSessionStateStore:
                 break
         if section is None:
             return
+        if task.issue_heading is None:
+            self._register_task_title_alias(task, task.issue_title)
         task.issue_heading = section.title
         task.acceptance_criteria_items = section.acceptance_criteria_items
         task.acceptance_completed = section.acceptance_completed_count
