@@ -86,6 +86,9 @@ Options:
   non-empty line from file. Lines starting with `#` are ignored.
 - `--redaction-pattern REGEX`: add extra regex redaction for normalized logs
   and `run-manifest.json`. Repeat flag for multiple project-specific patterns.
+- `--tui`: force interactive display mode selection. Current release still uses
+  plain terminal output until full TUI work lands in Issue 45.
+- `--no-tui`: force plain terminal output.
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
 - `--keep-temp`: keep temporary opencode output files after the run.

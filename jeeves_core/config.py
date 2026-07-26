@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+DisplayMode = Literal["auto", "plain", "tui"]
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,7 @@ class RuntimeConfig:
     iterations: int
     debug: bool
     keep_temp: bool
+    display_mode: DisplayMode = "auto"
     dry_run: bool = False
     dry_run_artifact_dir: Path | None = None
     resume_manifest: Path | None = None
@@ -59,6 +63,15 @@ class RuntimeConfig:
     quality_gates: tuple[str, ...] = ()
     redaction_patterns: tuple[str, ...] = ()
     worktree: WorktreeConfig = WorktreeConfig()
+
+    def resolved_display_mode(
+        self, *, stdout_isatty: bool | None = None
+    ) -> Literal["plain", "tui"]:
+        if self.display_mode != "auto":
+            return self.display_mode
+        if stdout_isatty is None:
+            stdout_isatty = os.isatty(1)
+        return "tui" if stdout_isatty else "plain"
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,7 @@ class Config:
         model: str | None = None,
         debug: bool = False,
         keep_temp: bool = False,
+        display_mode: DisplayMode = "auto",
         dry_run: bool = False,
         dry_run_artifact_dir: Path | None = None,
         max_stage_tokens: int | None = None,
@@ -110,6 +124,7 @@ class Config:
                 or model is not None
                 or debug
                 or keep_temp
+                or display_mode != "auto"
                 or dry_run
                 or dry_run_artifact_dir is not None
                 or max_stage_tokens is not None
@@ -139,6 +154,7 @@ class Config:
                 iterations=iterations,
                 debug=debug,
                 keep_temp=keep_temp,
+                display_mode=display_mode,
                 dry_run=dry_run,
                 dry_run_artifact_dir=dry_run_artifact_dir,
                 budgets=BudgetConfig(

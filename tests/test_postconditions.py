@@ -57,6 +57,7 @@ def init_repo(tmp_path: Path) -> Path:
     git(repo, "init", "-b", "issue-28-postconditions")
     git(repo, "config", "user.name", "Jeeves Tests")
     git(repo, "config", "user.email", "jeeves@example.com")
+    git(repo, "config", "commit.gpgsign", "false")
     return repo
 
 

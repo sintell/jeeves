@@ -305,6 +305,65 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
     assert config.model == "test-model"
     assert config.debug is True
     assert config.keep_temp is True
+    assert config.runtime.display_mode == "auto"
+
+
+def test_parse_args_supports_tui_flag() -> None:
+    config = parse_args(
+        ["--issues-file", "docs/issues.md", "--tui", "instructions.md", "1"]
+    )
+
+    assert config.runtime.display_mode == "tui"
+
+
+def test_parse_args_supports_no_tui_flag() -> None:
+    config = parse_args(
+        ["--issues-file", "docs/issues.md", "--no-tui", "instructions.md", "1"]
+    )
+
+    assert config.runtime.display_mode == "plain"
+
+
+def test_parse_args_rejects_conflicting_display_mode_flags(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(
+            [
+                "--issues-file",
+                "docs/issues.md",
+                "--tui",
+                "--no-tui",
+                "instructions.md",
+                "1",
+            ]
+        )
+
+    assert excinfo.value.code == 2
+    assert "not allowed with argument --tui" in capsys.readouterr().err
+
+
+def test_runtime_config_auto_display_mode_falls_back_when_stdout_not_tty() -> None:
+    runtime = RuntimeConfig(
+        instruction_file=Path("instructions.md"),
+        iterations=1,
+        debug=False,
+        keep_temp=False,
+    )
+
+    assert runtime.display_mode == "auto"
+    assert runtime.resolved_display_mode(stdout_isatty=False) == "plain"
+
+
+def test_runtime_config_auto_display_mode_can_resolve_to_tui_on_tty() -> None:
+    runtime = RuntimeConfig(
+        instruction_file=Path("instructions.md"),
+        iterations=1,
+        debug=False,
+        keep_temp=False,
+    )
+
+    assert runtime.resolved_display_mode(stdout_isatty=True) == "tui"
 
 
 def test_parse_args_supports_dry_run_flags() -> None:

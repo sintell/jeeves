@@ -37,6 +37,7 @@ def init_repo(tmp_path: Path) -> Path:
     git(repo, "init", "-b", "main")
     git(repo, "config", "user.name", "Jeeves Tests")
     git(repo, "config", "user.email", "jeeves@example.com")
+    git(repo, "config", "commit.gpgsign", "false")
     (repo / "README.md").write_text("# repo\n", encoding="utf-8")
     git(repo, "add", "README.md")
     git(repo, "commit", "-m", "init")

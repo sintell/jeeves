@@ -196,6 +196,7 @@ def _parse_config_args(
             iterations=iterations,
             debug=args.debug,
             keep_temp=args.keep_temp,
+            display_mode=args.display_mode,
             dry_run=args.dry_run,
             dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=args.resume,
@@ -360,6 +361,22 @@ def parse_args(argv: list[str] | None = None) -> Config:
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
+    display_mode_group = parser.add_mutually_exclusive_group()
+    display_mode_group.add_argument(
+        "--tui",
+        action="store_const",
+        dest="display_mode",
+        const="tui",
+        help="force interactive display mode; current release still uses plain output",
+    )
+    display_mode_group.add_argument(
+        "--no-tui",
+        action="store_const",
+        dest="display_mode",
+        const="plain",
+        help="force plain terminal output",
+    )
+    parser.set_defaults(display_mode="auto")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--dry-run-artifact-dir",
@@ -428,6 +445,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
                 iterations=resumed.runtime.iterations,
                 debug=resumed.runtime.debug,
                 keep_temp=resumed.runtime.keep_temp,
+                display_mode=resumed.runtime.display_mode,
                 dry_run=args.dry_run,
                 dry_run_artifact_dir=args.dry_run_artifact_dir,
                 resume_manifest=args.resume,
