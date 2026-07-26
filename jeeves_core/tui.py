@@ -564,7 +564,7 @@ class JeevesHarnessApp(App[None]):
                 await task_list.remove_children()
                 await task_list.mount_all(self._task_widgets())
                 self._task_region_signature = task_signature
-                self._scroll_selected_task_card_into_view()
+                self._auto_follow_task_list()
 
             detail_signature = self._build_detail_region_signature()
             if detail_signature != self._detail_region_signature:
@@ -654,10 +654,45 @@ class JeevesHarnessApp(App[None]):
             widgets.append(TaskCard(index, task, classes=classes))
         return widgets
 
-    def _scroll_selected_task_card_into_view(self) -> None:
+    def _auto_follow_task_list(self) -> None:
+        if self._pin_current_task_card_to_top():
+            return
+        self._scroll_selected_task_card_into_view()
+
+    def _pin_current_task_card_to_top(self) -> bool:
+        state = self.state_store.state
+        if (
+            not getattr(self.state_store, "_selection_follows_current", False)
+            or not state.tasks
+            or state.current_task_index is None
+            or state.selected_task_index != state.current_task_index
+            or not 0 <= state.current_task_index < len(state.tasks)
+        ):
+            return False
+
+        if state.tasks[state.current_task_index].status != "in_progress":
+            return False
+
+        try:
+            task_column = self.query_one("#task-column", VerticalScroll)
+            task_card = self.query_one(
+                f"#task-card-{state.current_task_index}", TaskCard
+            )
+        except NoMatches:
+            return False
+
+        task_column.scroll_to_widget(
+            task_card,
+            animate=False,
+            immediate=True,
+            top=True,
+        )
+        return True
+
+    def _scroll_selected_task_card_into_view(self) -> bool:
         state = self.state_store.state
         if not state.tasks or state.selected_task_index is None:
-            return
+            return False
 
         try:
             task_column = self.query_one("#task-column", VerticalScroll)
@@ -665,9 +700,10 @@ class JeevesHarnessApp(App[None]):
                 f"#task-card-{state.selected_task_index}", TaskCard
             )
         except NoMatches:
-            return
+            return False
 
         task_column.scroll_to_widget(task_card, animate=False, immediate=True)
+        return True
 
     def _detail_column(self) -> VerticalScroll:
         return self.query_one("#detail-column", VerticalScroll)
