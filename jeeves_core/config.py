@@ -7,6 +7,7 @@ from typing import Literal, cast
 
 DisplayMode = Literal["auto", "plain", "tui"]
 VALID_DISPLAY_MODES = frozenset(("auto", "plain", "tui"))
+ISSUE_SOURCE_POLL_SECONDS = 1.0
 
 
 def validate_display_mode(display_mode: str) -> DisplayMode:

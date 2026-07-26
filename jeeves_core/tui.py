@@ -894,9 +894,15 @@ class JeevesHarnessApp(App[None]):
     def _task_widgets(self) -> list[Widget]:
         state = self.state_store.state
         if not state.tasks:
+            empty_text = "No planned tasks yet.\nWatching issue source for changes."
+            if state.status == "waiting":
+                empty_text = (
+                    "No actionable tasks right now.\n"
+                    "Waiting for issue source changes."
+                )
             return [
                 Static(
-                    "No planned tasks yet.\nWatching issue source for changes.",
+                    empty_text,
                     id="task-empty-state",
                     classes="placeholder",
                 )
@@ -1298,6 +1304,8 @@ class JeevesHarnessApp(App[None]):
 
     def _detail_placeholder_text(self) -> str:
         state = self.state_store.state
+        if state.status == "waiting" and state.current_task_index is None:
+            return "Harness waiting.\nNo actionable task available yet."
         if state.status == "running" and state.current_task_index is None:
             return "Harness running.\nWaiting for first task to start."
         if state.current_task_index is not None and state.tasks:

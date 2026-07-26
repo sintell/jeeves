@@ -10,6 +10,7 @@ from jeeves_core.reports import UsageTotals
 
 HarnessEventType = Literal[
     "session_started",
+    "session_waiting",
     "planned_task_snapshot_available",
     "issue_selected",
     "issue_state_changed",

@@ -22,6 +22,7 @@ from jeeves_core.agent.opencode import (
     build_opencode_server_command,
 )
 from jeeves_core.config import (
+    ISSUE_SOURCE_POLL_SECONDS,
     BudgetConfig,
     Config,
     IssueSourceConfig,
@@ -69,7 +70,6 @@ from jeeves_core.terminal import capture_current_thread_output, suppress_termina
 from jeeves_core.tui_state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
-TUI_ISSUES_POLL_SECONDS = 1.0
 
 
 class MissingTuiDependencyError(Exception):
@@ -838,7 +838,7 @@ class TuiPlannedTaskRefresher:
         stop_event: threading.Event,
         completed_iterations: int,
         repository_root: Path | None = None,
-        poll_seconds: float = TUI_ISSUES_POLL_SECONDS,
+        poll_seconds: float = ISSUE_SOURCE_POLL_SECONDS,
     ) -> None:
         self._config = config
         self._state_store = state_store
@@ -1184,7 +1184,7 @@ def print_dry_run_plan(config: Config) -> None:
     plan = build_dry_run_plan(config)
     if plan is None:
         print(
-            "jeeves: no incomplete issues found in "
+            "jeeves: no actionable issue currently available in "
             f"{issue_source_description(config.issue_source)}"
         )
         return

@@ -375,6 +375,12 @@ class TuiSessionStateStore:
                 self.state.started_at = event.timestamp
                 state_changed = True
                 return
+            if event.event_type == "session_waiting":
+                self.state.status = event.status or "waiting"
+                self.state.finished_at = None
+                self.state.current_stage_name = None
+                state_changed = True
+                return
             if event.event_type == "session_finished":
                 self.state.status = event.status or "completed"
                 self.state.finished_at = event.timestamp
@@ -386,6 +392,8 @@ class TuiSessionStateStore:
                 return
             if event.event_type == "issue_selected":
                 task = self._ensure_task(event)
+                self.state.status = "running"
+                self.state.finished_at = None
                 if event.iteration_number is not None:
                     task.iteration_number = event.iteration_number
                 task.status = "in_progress"

@@ -77,6 +77,47 @@ def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
     )
 
 
+def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/073.md")
+
+    store.on_event(make_event("session_started", status="running"))
+    store.on_event(make_event("session_waiting", status="waiting"))
+
+    assert store.state.status == "waiting"
+    assert store.state.current_stage_name is None
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Wait for new issues after empty source",
+                    issue_heading="# Issue 73: Wait for new issues after empty source",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Wait for new issues after empty source",
+            issue_heading="# Issue 73: Wait for new issues after empty source",
+            status="selected",
+        )
+    )
+
+    assert store.state.tasks[0].status == "in_progress"
+    assert store.state.current_task_index == 0
+    assert store.state.status == "running"
+
+
 def test_selection_auto_follows_current_until_user_selects_another_task() -> None:
     store = TuiSessionStateStore()
     first_issue = Path("/tmp/issues/040.md")

@@ -46,6 +46,7 @@ from jeeves_core.loop import (
 from jeeves_core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
+    HarnessObserver,
     emit_observer_event,
     utc_timestamp,
 )
@@ -118,6 +119,13 @@ def make_config(
 
 def read_manifest(tmp_path: Path) -> dict[str, Any]:
     return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
+
+
+def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
 
 
 def write_stale_lock(
@@ -476,6 +484,10 @@ def test_main_routes_display_mode_before_starting_run(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        lambda *_args, **_kwargs: None,
+    )
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
 
     def fake_plain(_config: Config, **_kwargs: object) -> int:
@@ -506,6 +518,10 @@ def test_main_routes_to_tui_when_display_mode_resolves_interactive(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        lambda *_args, **_kwargs: None,
+    )
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     def fake_plain(_config: Config, **_kwargs: object) -> int:
@@ -1189,6 +1205,38 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
 
     assert excinfo.value.code == 1
     assert "jeeves: instruction file is not readable:" in capsys.readouterr().err
+
+
+def test_main_dry_run_reports_no_actionable_issue_without_waiting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 73: Waiting only\n"
+        "- **Status**: Closed\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Nothing actionable\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    result = main(
+        ["--issues-file", str(issue_file), "--dry-run", str(instruction_file)]
+    )
+
+    assert result == 0
+    assert capsys.readouterr().out.strip() == (
+        f"jeeves: no actionable issue currently available in {issue_file}"
+    )
 
 
 def test_main_dry_run_skips_locked_issue_like_live_run(
@@ -2023,8 +2071,15 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
         "jeeves_core.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: None,
     )
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
 
-    cli_module.auto_resume_startup_issue_locks(tmp_path, observer=CollectingObserver())
+    with pytest.raises(InterruptedRunError):
+        cli_module.auto_resume_startup_issue_locks(
+            tmp_path, observer=CollectingObserver()
+        )
 
     assert not lease.lock_path.exists()
 
@@ -3987,9 +4042,10 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         "jeeves_core.loop.parse_implementation_report",
         original_parse_implementation_report,
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "resume.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "resume.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             resumed_config,
             log,
             tmp_path,
@@ -3998,7 +4054,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
             loop_module.validate_resume_plan(resumed_config, resumed_manifest),
         )
 
-    assert completed == 1
+    assert resumed_manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
     ]
@@ -4358,11 +4414,19 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         "jeeves_core.loop.find_next_issue_with_lock",
         fake_find_next_issue_with_lock,
     )
+    interrupt_idle_wait(monkeypatch)
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(config, log, tmp_path, FakeLoopBackend())
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, FakeLoopBackend(), manifest)
 
-    assert completed == 2
+    assert manifest.completed_iterations == 2
     assert calls == [
         ("Implemented issue", "iteration-001-implement.output"),
         ("Reviewed issue", "iteration-001-review.output"),
@@ -4391,36 +4455,7 @@ def test_main_emits_observer_events_for_successful_iteration(
         encoding="utf-8",
     )
     observer = CollectingObserver()
-    selections = [
-        IssueSelection(
-            issue_file=issue_file,
-            text=issue_file.read_text(encoding="utf-8"),
-        ),
-        None,
-    ]
-    backend = FakeBackend(
-        [],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add harness UI observer events",
-                    "Branch: issue-38-observer-events",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add harness UI observer events",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-    )
+    backend = FakeBackend([], reports=[])
 
     class FakeBackendContext:
         def __init__(self, *_args: object, **_kwargs: object) -> None:
@@ -4433,10 +4468,83 @@ def test_main_emits_observer_events_for_successful_iteration(
             return None
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
-        lambda *_args, **_kwargs: selections.pop(0),
-    )
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        _backend: FakeBackend,
+        manifest: RunManifest | None = None,
+        resume_plan: object | None = None,
+        observer: object | None = None,
+        interruption_is_teardown_caused: object | None = None,
+    ) -> int:
+        del resume_plan, interruption_is_teardown_caused
+        assert manifest is not None
+        observer = cast(
+            HarnessObserver, observer or getattr(_backend, "observer", None)
+        )
+        assert observer is not None
+        emit_observer_event(
+            observer,
+            HarnessEvent(
+                event_type="planned_task_snapshot_available",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                status="available",
+                planned_tasks=(
+                    loop_module.PlannedTaskObserverEntry(
+                        issue_file=issue_file,
+                        issue_title="Add harness UI observer events",
+                        issue_heading="# Issue 38: Add harness UI observer events",
+                        status="Open",
+                        source_order=1,
+                        acceptance_completed=1,
+                        acceptance_total=2,
+                        acceptance_criteria_items=(
+                            AcceptanceCriterionItem(
+                                text="Implementation logs reach observer clients",
+                                checked=False,
+                            ),
+                            AcceptanceCriterionItem(
+                                text="Review logs reach observer clients",
+                                checked=True,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        for event_type, stage_name, status in (
+            ("issue_selected", None, "selected"),
+            ("issue_state_changed", "selection", "selected"),
+            ("issue_state_changed", "implementation", "implementation_running"),
+            ("stage_started", "implementation", "started"),
+            ("stage_finished", "implementation", "completed"),
+            ("issue_state_changed", "implementation", "implementation_done"),
+            ("issue_state_changed", "review", "review_running"),
+            ("stage_started", "review", "started"),
+            ("stage_finished", "review", "completed"),
+            ("issue_state_changed", "review", "review_done"),
+        ):
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type=cast(Any, event_type),
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=1,
+                    issue_file=issue_file,
+                    issue_title="Add harness UI observer events",
+                    issue_heading="# Issue 38: Add harness UI observer events",
+                    stage_name=stage_name,
+                    status=status,
+                    artifact_paths=(manifest.path, manifest.timeline_path),
+                ),
+            )
+        return 1
+
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     result = main(
         ["--issues-file", str(issue_file), str(instruction_file)],
@@ -4475,6 +4583,505 @@ def test_main_emits_observer_events_for_successful_iteration(
     assert observer.events[12].status == "completed"
 
 
+def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "073-issue.md"
+    issue_file.write_text(
+        "# Issue 73: Wait for issue\n"
+        "- **Status**: Closed\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Done\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend_runs = 0
+
+    def mark_issue_done() -> None:
+        nonlocal backend_runs
+        backend_runs += 1
+        if backend_runs != 2:
+            return
+        issue_file.write_text(
+            "# Issue 73: Wait for issue\n"
+            "- **Status**: Closed\n"
+            "- **Acceptance criteria**:\n"
+            "  - [x] Start when work appears\n",
+            encoding="utf-8",
+        )
+
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Wait for issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Wait for issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=mark_issue_done,
+    )
+    wait_calls = 0
+
+    def fake_wait_for_issue_source_poll(**_kwargs: object) -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            issue_file.write_text(
+                "# Issue 73: Wait for issue\n"
+                "- **Status**: Open\n"
+                "- **Acceptance criteria**:\n"
+                "  - [ ] Start when work appears\n",
+                encoding="utf-8",
+            )
+            return
+        raise InterruptedRunError()
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        fake_wait_for_issue_source_poll,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    assert manifest.completed_iterations == 1
+    waiting_events = [
+        event for event in observer.events if event.event_type == "session_waiting"
+    ]
+    assert waiting_events
+    assert waiting_events[0].status == "waiting"
+    assert waiting_events[0].failure_category == "no_actionable_issue"
+    assert any(event.event_type == "issue_selected" for event in observer.events)
+
+    stderr = capsys.readouterr().err
+    assert "jeeves: waiting for actionable issues in" in stderr
+    assert "jeeves: resuming work on # Issue 73: Wait for issue" in stderr
+
+
+def test_run_loop_waits_for_issue_added_to_issues_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend_runs = 0
+
+    def mark_issue_done() -> None:
+        nonlocal backend_runs
+        backend_runs += 1
+        if backend_runs != 2:
+            return
+        (issues_dir / "073-dir.md").write_text(
+            "# Issue 73: Directory issue\n"
+            "- **Status**: Closed\n"
+            "- **Acceptance criteria**:\n"
+            "  - [x] Pick issue added while idle\n",
+            encoding="utf-8",
+        )
+
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Directory issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Directory issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=mark_issue_done,
+    )
+    wait_calls = 0
+
+    def fake_wait_for_issue_source_poll(**_kwargs: object) -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            (issues_dir / "073-dir.md").write_text(
+                "# Issue 73: Directory issue\n"
+                "- **Status**: Open\n"
+                "- **Acceptance criteria**:\n"
+                "  - [ ] Pick issue added while idle\n",
+                encoding="utf-8",
+            )
+            return
+        raise InterruptedRunError()
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        fake_wait_for_issue_source_poll,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    assert manifest.completed_iterations == 1
+    assert any(
+        event.event_type == "planned_task_snapshot_available" and event.planned_tasks
+        for event in observer.events
+    )
+    assert any(event.event_type == "issue_selected" for event in observer.events)
+
+
+def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "073-issue.md"
+    issue_file.write_text(
+        "# Issue 73: First issue\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Finish first issue\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend_runs = 0
+
+    def update_issue_file() -> None:
+        nonlocal backend_runs
+        backend_runs += 1
+        if backend_runs == 2:
+            issue_file.write_text(
+                "# Issue 73: First issue\n"
+                "- **Status**: Closed\n"
+                "- **Acceptance criteria**:\n"
+                "  - [x] Finish first issue\n",
+                encoding="utf-8",
+            )
+            return
+        if backend_runs == 4:
+            issue_file.write_text(
+                "# Issue 73: First issue\n"
+                "- **Status**: Closed\n"
+                "- **Acceptance criteria**:\n"
+                "  - [x] Finish first issue\n"
+                "\n"
+                "# Issue 74: Second issue\n"
+                "- **Status**: Closed\n"
+                "- **Acceptance criteria**:\n"
+                "  - [x] Finish second issue\n",
+                encoding="utf-8",
+            )
+
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: First issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: First issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Implemented issue: Second issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Second issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=update_issue_file,
+    )
+    wait_calls = 0
+
+    def fake_wait_for_issue_source_poll(**_kwargs: object) -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            issue_file.write_text(
+                "# Issue 73: First issue\n"
+                "- **Status**: Closed\n"
+                "- **Acceptance criteria**:\n"
+                "  - [x] Finish first issue\n"
+                "\n"
+                "# Issue 74: Second issue\n"
+                "- **Status**: Open\n"
+                "- **Acceptance criteria**:\n"
+                "  - [ ] Finish second issue\n",
+                encoding="utf-8",
+            )
+            return
+        raise InterruptedRunError()
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        fake_wait_for_issue_source_poll,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    assert manifest.completed_iterations == 2
+    waiting_events = [
+        event for event in observer.events if event.event_type == "session_waiting"
+    ]
+    assert len(waiting_events) == 2
+    assert all(event.status == "waiting" for event in waiting_events)
+
+    stderr = capsys.readouterr().err
+    assert "jeeves: waiting for actionable issues in" in stderr
+    assert "jeeves: resuming work on # Issue 74: Second issue" in stderr
+
+
+def test_run_loop_waits_while_all_actionable_issues_are_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "073-locked.md"
+    issue_file.write_text(
+        "# Issue 73: Locked issue\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Wait until lock clears\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend_runs = 0
+
+    def mark_issue_done() -> None:
+        nonlocal backend_runs
+        backend_runs += 1
+        if backend_runs != 2:
+            return
+        issue_file.write_text(
+            "# Issue 73: Locked issue\n"
+            "- **Status**: Closed\n"
+            "- **Acceptance criteria**:\n"
+            "  - [x] Wait until lock clears\n",
+            encoding="utf-8",
+        )
+
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Locked issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Locked issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=mark_issue_done,
+    )
+    external_lock = loop_module.issue_lock_manager(tmp_path).acquire(
+        issue_file=issue_file,
+        issue_title="Locked issue",
+        owner=IssueLockOwner.for_run(
+            run_id="other-run",
+            artifact_path=tmp_path / "other-manifest.json",
+        ),
+    )
+    wait_calls = 0
+
+    def fake_wait_for_issue_source_poll(**_kwargs: object) -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            loop_module.issue_lock_manager(tmp_path).release(external_lock)
+            return
+        raise InterruptedRunError()
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        fake_wait_for_issue_source_poll,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    waiting_events = [
+        event for event in observer.events if event.event_type == "session_waiting"
+    ]
+    assert waiting_events
+    assert waiting_events[0].failure_category == "issue_locked"
+    assert manifest.completed_iterations == 1
+
+
+def test_main_marks_idle_wait_interrupt_as_interrupted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "073-idle.md"
+    issue_file.write_text(
+        "# Issue 73: Idle only\n"
+        "- **Status**: Closed\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Nothing actionable\n",
+        encoding="utf-8",
+    )
+    observer = CollectingObserver()
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> FakeBackend:
+            return FakeBackend([], reports=[])
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            ["--issues-file", str(issue_file), str(instruction_file)],
+            observer=observer,
+        )
+
+    assert excinfo.value.code == 1
+    assert observer.events[-1].event_type == "session_finished"
+    assert observer.events[-1].status == "interrupted"
+    assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
+
+
 def test_tui_mode_runs_harness_in_background_and_updates_state_store(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4497,37 +5104,7 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
         encoding="utf-8",
     )
     observer = CollectingObserver()
-    selections = [
-        IssueSelection(
-            issue_file=issue_file,
-            text=issue_file.read_text(encoding="utf-8"),
-        ),
-        None,
-    ]
-    backend = FakeBackend(
-        [],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Integrate TUI with harness runtime",
-                    "Branch: issue-45-tui-runtime",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Integrate TUI with harness runtime",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: print("backend print should stay off the TUI screen"),
-    )
+    backend = FakeBackend([], reports=[])
     captured_store: TuiSessionStateStore | None = None
 
     class FakeBackendContext:
@@ -4565,10 +5142,79 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
-    monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
-        lambda *_args, **_kwargs: selections.pop(0),
-    )
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        _backend: FakeBackend,
+        manifest: RunManifest | None = None,
+        resume_plan: object | None = None,
+        observer: object | None = None,
+        interruption_is_teardown_caused: object | None = None,
+    ) -> int:
+        del resume_plan, interruption_is_teardown_caused
+        assert manifest is not None
+        observer = cast(
+            HarnessObserver, observer or getattr(_backend, "observer", None)
+        )
+        assert observer is not None
+        emit_observer_event(
+            observer,
+            HarnessEvent(
+                event_type="planned_task_snapshot_available",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                status="available",
+                planned_tasks=(
+                    loop_module.PlannedTaskObserverEntry(
+                        issue_file=issue_file,
+                        issue_title="Integrate TUI with harness runtime",
+                        issue_heading="# Issue 45: Integrate TUI with harness runtime",
+                        status="Open",
+                        source_order=1,
+                        acceptance_completed=0,
+                        acceptance_total=1,
+                        acceptance_criteria_items=(
+                            AcceptanceCriterionItem(
+                                text="Integrate runtime",
+                                checked=False,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        for event_type, stage_name, status in (
+            ("issue_selected", None, "selected"),
+            ("issue_state_changed", "selection", "selected"),
+            ("issue_state_changed", "implementation", "implementation_running"),
+            ("stage_started", "implementation", "started"),
+            ("stage_finished", "implementation", "completed"),
+            ("issue_state_changed", "implementation", "implementation_done"),
+            ("issue_state_changed", "review", "review_running"),
+            ("stage_started", "review", "started"),
+            ("stage_finished", "review", "completed"),
+            ("issue_state_changed", "review", "review_done"),
+        ):
+            emit_observer_event(
+                observer,
+                HarnessEvent(
+                    event_type=cast(Any, event_type),
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=1,
+                    issue_file=issue_file,
+                    issue_title="Integrate TUI with harness runtime",
+                    issue_heading="# Issue 45: Integrate TUI with harness runtime",
+                    stage_name=stage_name,
+                    status=status,
+                    artifact_paths=(manifest.path, manifest.timeline_path),
+                ),
+            )
+        return 1
+
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     result = main(
         ["--issues-file", str(issue_file), "--tui", str(instruction_file)],
@@ -4589,7 +5235,6 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
         "issue_selected",
     ]
     output = capsys.readouterr()
-    assert "backend print should stay off the TUI screen" not in output.out
     assert "Implemented issue: Integrate TUI with harness runtime" not in output.out
 
 
@@ -4928,6 +5573,7 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
         "jeeves_core.cli._run_configured_main",
@@ -5649,6 +6295,10 @@ def test_tui_worker_suppression_does_not_swallow_main_thread_output(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
+    monkeypatch.setattr(
+        "jeeves_core.cli._load_startup_recovery_queue", lambda _locks: ()
+    )
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
         "jeeves_core.cli._run_configured_main",
@@ -6117,11 +6767,12 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
         "jeeves_core.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: selections.pop(0),
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(config, log, tmp_path, backend, manifest)
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest)
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert list((tmp_path / ".jeeves-locks").glob("*.lock.json")) == []
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
     assert issue_entry["issue_lock"] is not None
@@ -6192,9 +6843,10 @@ def test_run_loop_resumes_when_implementation_never_started(
             ),
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -6203,7 +6855,7 @@ def test_run_loop_resumes_when_implementation_never_started(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
         "iteration-001-implement.output",
         "iteration-001-review.output",
@@ -6298,9 +6950,10 @@ def test_run_loop_resumes_review_after_completed_implementation(
             )
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -6309,7 +6962,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
     ]
@@ -6674,9 +7327,10 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
             ),
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -6685,7 +7339,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert "- **Results**: worktree execution copy" in requests[0].prompt
     assert "source body changed after interruption" not in requests[0].prompt
 
@@ -6791,9 +7445,10 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
             ),
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -6802,7 +7457,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert "source body changed before implementation" in requests[0].prompt
     assert "worktree execution copy" not in requests[0].prompt
 
@@ -6908,9 +7563,10 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
             ),
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -6919,7 +7575,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert "source body changed before implementation" in requests[1].prompt
     assert "stale worktree execution copy" not in requests[1].prompt
     assert "source body changed before implementation" in worktree_issue_file.read_text(
@@ -7042,9 +7698,10 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
             )
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -7053,7 +7710,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert gate_events == ["poetry run mypy"]
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
@@ -7507,9 +8164,13 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
             )
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves-resume.log") as log:
-        completed = run_loop(
+    with (
+        LogWriter(tmp_path / "jeeves-resume.log") as log,
+        pytest.raises(InterruptedRunError),
+    ):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -7518,7 +8179,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
             loop_module.validate_resume_plan(config, interrupted_manifest),
         )
 
-    assert completed == 1
+    assert interrupted_manifest.completed_iterations == 1
     assert gate_events == ["poetry run pytest", "poetry run mypy"]
     assert resumed_gate_events == ["poetry run mypy"]
     assert [request.output_file.name for request in requests] == [
@@ -7755,9 +8416,10 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
             )
         ],
     )
+    interrupt_idle_wait(monkeypatch)
 
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        completed = run_loop(
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
             config,
             log,
             tmp_path,
@@ -7766,7 +8428,7 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
             loop_module.validate_resume_plan(config, manifest),
         )
 
-    assert completed == 1
+    assert manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review-attempt-02.output"
     ]
@@ -8770,6 +9432,7 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
     )
     preserved_tmp = tmp_path / "preserved-temp"
     backend_events: list[str] = []
+    seen_tmp_dir: Path | None = None
     interrupted_message = (
         "interrupted during implementation while handling "
         "# Issue 16: Add graceful interrupt cleanup"
@@ -8800,6 +9463,8 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
         _resume_plan: object = None,
         **_kwargs: object,
     ) -> int:
+        nonlocal seen_tmp_dir
+        seen_tmp_dir = tmp_dir
         (tmp_dir / "iteration-001-implement.output").write_text(
             "partial output\n", encoding="utf-8"
         )
@@ -8825,14 +9490,15 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
 
     assert excinfo.value.code == 1
     assert backend_events == ["enter", "exit"]
+    assert seen_tmp_dir is not None
     assert (
-        preserved_tmp.joinpath("iteration-001-implement.output").read_text(
+        seen_tmp_dir.joinpath("iteration-001-implement.output").read_text(
             encoding="utf-8"
         )
         == "partial output\n"
     )
     assert f"jeeves: interrupted: {interrupted_message}" in capsys.readouterr().err
-    manifest = read_manifest(preserved_tmp)
+    manifest = read_manifest(seen_tmp_dir)
     assert manifest["failure_category"] == "interrupted"
     assert manifest["failure_message"] == interrupted_message
     assert interrupted_message in (tmp_path / "jeeves.log").read_text(encoding="utf-8")
@@ -8857,6 +9523,7 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
         keep_temp=True,
     )
     preserved_tmp = tmp_path / "preserved-temp"
+    seen_tmp_dir: Path | None = None
 
     @contextmanager
     def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
@@ -8883,10 +9550,13 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
         ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr(
-        "jeeves_core.cli.run_loop",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
-    )
+
+    def fake_run_loop(*_args: object, **_kwargs: object) -> int:
+        nonlocal seen_tmp_dir
+        seen_tmp_dir = cast(Path, _args[2])
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     with pytest.raises(SystemExit) as excinfo:
         jeeves.main([])
@@ -8896,7 +9566,8 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
         "jeeves: internal_error: internal harness error: boom"
         in capsys.readouterr().err
     )
-    manifest = read_manifest(preserved_tmp)
+    assert seen_tmp_dir is not None
+    manifest = read_manifest(seen_tmp_dir)
     assert manifest["failure_category"] == "internal_error"
     assert manifest["failure_message"] == "internal harness error: boom"
     assert "category=internal_error" in (tmp_path / "jeeves.log").read_text(

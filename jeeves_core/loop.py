@@ -13,7 +13,7 @@ from typing import Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
-from jeeves_core.config import Config
+from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
 from jeeves_core.issue_identity import issue_identity_key
@@ -488,6 +488,20 @@ def emit_planned_snapshot_event(
     )
 
 
+def current_planned_snapshot(
+    *,
+    config: Config,
+    lock_manager: IssueLockManager,
+    lock_owner: IssueLockOwner,
+) -> tuple[PlannedIssueEntry, ...]:
+    return planned_issue_snapshot(
+        config.issue_source,
+        limit=PLANNED_TASK_PREVIEW_LIMIT,
+        lock_manager=lock_manager,
+        owner=lock_owner,
+    )
+
+
 def planned_task_observer_entries(
     snapshot: tuple[PlannedIssueEntry, ...],
 ) -> tuple[PlannedTaskObserverEntry, ...]:
@@ -506,6 +520,46 @@ def planned_task_observer_entries(
             )
         )
     return tuple(planned_tasks)
+
+
+def emit_session_waiting_event(
+    *,
+    observer: HarnessObserver,
+    manifest: RunManifest,
+    message: str,
+    waiting_reason: str,
+) -> None:
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="session_waiting",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            status="waiting",
+            failure_category=waiting_reason,
+            message=message,
+            artifact_paths=(manifest.path, manifest.timeline_path),
+        ),
+    )
+
+
+def wait_for_issue_source_poll(
+    *,
+    poll_seconds: float = ISSUE_SOURCE_POLL_SECONDS,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
+) -> None:
+    if _teardown_interrupt_requested(interruption_is_teardown_caused):
+        raise InterruptedRunError(teardown_caused=True)
+    try:
+        time.sleep(poll_seconds)
+    except KeyboardInterrupt as exc:
+        raise InterruptedRunError(
+            teardown_caused=_teardown_interrupt_requested(
+                interruption_is_teardown_caused
+            )
+        ) from exc
+    if _teardown_interrupt_requested(interruption_is_teardown_caused):
+        raise InterruptedRunError(teardown_caused=True)
 
 
 def emit_failure_event(
@@ -2120,15 +2174,15 @@ def run_loop(
     completed = manifest.completed_iterations
     lock_manager = issue_lock_manager(manifest.repository_root)
     lock_owner = issue_lock_owner(manifest)
+    planned_snapshot = current_planned_snapshot(
+        config=config,
+        lock_manager=lock_manager,
+        lock_owner=lock_owner,
+    )
     emit_planned_snapshot_event(
         observer=observer,
         manifest=manifest,
-        snapshot=planned_issue_snapshot(
-            config.issue_source,
-            limit=PLANNED_TASK_PREVIEW_LIMIT,
-            lock_manager=lock_manager,
-            owner=lock_owner,
-        ),
+        snapshot=planned_snapshot,
     )
 
     if resume_plan is not None:
@@ -2172,26 +2226,61 @@ def run_loop(
         completed += 1
         manifest.record_completed_iterations(completed)
 
+    idle_message: str | None = None
     while True:
+        latest_snapshot = current_planned_snapshot(
+            config=config,
+            lock_manager=lock_manager,
+            lock_owner=lock_owner,
+        )
+        if latest_snapshot != planned_snapshot:
+            planned_snapshot = latest_snapshot
+            emit_planned_snapshot_event(
+                observer=observer,
+                manifest=manifest,
+                snapshot=planned_snapshot,
+            )
+
         try:
             issue = find_next_issue_with_lock(
                 config.issue_source,
                 lock_manager=lock_manager,
                 owner=lock_owner,
             )
-        except ActionableIssueLocksError as error:
-            die(
-                error.conflicts[0].reason,
-                classification="issue_locked",
-                artifact_paths=(error.conflicts[0].lock_path,),
+            waiting_reason = "no_actionable_issue"
+            waiting_message = (
+                "jeeves: waiting for actionable issues in "
+                f"{issue_source_description(config.issue_source)}"
+            )
+        except ActionableIssueLocksError:
+            issue = None
+            waiting_reason = "issue_locked"
+            waiting_message = (
+                "jeeves: waiting for actionable issues in "
+                f"{issue_source_description(config.issue_source)} "
+                "(all actionable issues currently locked)"
             )
         if issue is None:
+            if waiting_message != idle_message:
+                print(waiting_message, file=sys.stderr)
+                emit_session_waiting_event(
+                    observer=observer,
+                    manifest=manifest,
+                    message=waiting_message,
+                    waiting_reason=waiting_reason,
+                )
+                idle_message = waiting_message
+            wait_for_issue_source_poll(
+                interruption_is_teardown_caused=interruption_is_teardown_caused,
+            )
+            continue
+
+        if idle_message is not None:
             print(
-                "jeeves: no incomplete issues found in "
-                f"{issue_source_description(config.issue_source)}",
+                f"jeeves: resuming work on {issue_heading_title(issue.text)[0]}",
                 file=sys.stderr,
             )
-            break
+            idle_message = None
 
         run_iteration(
             config,

@@ -128,6 +128,12 @@ execution. Dry run still performs normal preflight validation, including git,
 issue-source, instruction-file, and `opencode` availability checks, so invalid
 configurations still exit non-zero.
 
+Live runs are long-lived by default. If startup finds no actionable issue, or if
+all current actionable issues finish, Jeeves stays alive, polls the configured
+issue source once per second, and resumes automatically when new actionable work
+appears. Stop that waiting state with normal interruption: `Ctrl+C` in plain
+mode or `q` in the TUI.
+
 Textual TUI example:
 
 ```text
@@ -251,7 +257,7 @@ For every iteration, Jeeves:
    artifact destinations, and backend command summary, then exits without
    starting OpenCode, creating logs, locks, or manifests.
 4. Builds a prompt from the instruction file and issue section.
-5. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
+5. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server for live runs and keeps it available while the harness is waiting for more work.
 6. Runs prompts with `opencode run --attach` against that server.
 7. In plain mode, streams live assistant text to the terminal.
 8. In TUI mode, shows a two-column Textual interface with planned task cards on

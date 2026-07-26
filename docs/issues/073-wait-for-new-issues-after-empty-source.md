@@ -1,0 +1,28 @@
+# Issue 73: Wait for new issues after empty source
+
+- **Type**: Runtime scheduling
+- **Status**: Done
+- **Blocked by**: Issue 72
+- **Related issues**: Extends Issue 72's no-fixed-iteration runtime so Jeeves does not treat an empty actionable backlog as a final stop condition. Builds on issue parsing from Issue 17, lock-aware selection from Issue 30, session planning snapshots from Issue 37, TUI runtime integration from Issue 45, issue-folder refresh from Issue 53 and Issue 57, TUI exit cancellation from Issue 62, and startup recovery from Issue 70 and Issue 71.
+- **Problem**: Once Jeeves reaches an empty actionable issue source, it exits. That works for batch mode but not for a long-lived agent loop where the issue file or issue directory may be populated again after review, external planning, or another process adds new actionable work.
+- **What to build**: When no actionable issues are available, keep the run alive in an idle state and resume issue selection automatically when the configured issue source gains an actionable issue. The loop should remain stoppable by normal interruption, TUI quit, or backend cancellation paths.
+- **Action plan**: Finish the shared issue-source polling path already started in `loop.py`, keeping plain and TUI runs alive in an interruptible waiting state until lock-aware selection finds new work while `--dry-run` stays finite. Wire the waiting/resume transition through observer events, planned snapshot refreshes, and TUI waiting copy, then cover empty file/dir startup, resume after idle, locked idle, interruption, dry-run, and TUI state/display before running the required pytest, ruff, and mypy gates.
+- **Results**: Added a shared issue-source poll interval and changed `run_loop` to stay alive in an interruptible waiting state when no actionable issue is currently selectable, including the all-actionable-locked case. Added `session_waiting` observer events, plain idle/resume messages, TUI waiting-state handling, and snapshot refreshes while idle; updated `--dry-run` copy and README runtime docs; and expanded CLI/TUI tests to cover empty startup, idle resume, locked idle, interrupt handling, resumed runs entering idle, and waiting-state rendering. Passed `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_tui_state.py tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/loop.py jeeves_core/tui_state.py tests/test_cli.py tests/test_tui_state.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] When startup finds no actionable issues, Jeeves enters an idle waiting state instead of exiting successfully.
+  - [x] When all currently actionable issues complete, Jeeves enters the same idle waiting state instead of finishing the session.
+  - [x] Adding a new actionable issue to the configured `--issues-file` causes Jeeves to select and process it without restarting the process.
+  - [x] Adding a new actionable issue file to the configured `--issues-dir` causes Jeeves to select and process it without restarting the process.
+  - [x] The idle loop does not busy-spin and uses a bounded poll interval or existing issue-source refresh signal.
+  - [x] Existing lock-aware selection still skips active locks and reports all-actionable-locked states without deleting or stealing locks.
+  - [x] Plain output reports entering idle once and reports resuming work when a new issue is selected.
+  - [x] Observer events expose the idle state so TUI and external consumers can distinguish waiting for work from completed or failed sessions.
+  - [x] TUI shows a waiting/no-work state and updates planned task cards when new actionable issues appear.
+  - [x] `Ctrl+C`, TUI `Ctrl+Q`, and backend cancellation still stop the idle loop promptly and mark the run interrupted rather than completed.
+  - [x] Dry-run remains finite and side-effect free; it reports that no actionable issue is currently available instead of waiting forever.
+  - [x] Tests cover initial empty issue file, initial empty issues directory, issue added after idle, all issues completed then new issue added, locked issue while idle, plain interruption during idle, TUI idle display/update, and dry-run no-wait behavior.
+  - [x] README documents the long-lived waiting behavior and how to stop it.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_tui_state.py tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/cli.py jeeves_core/loop.py jeeves_core/tui_state.py tests/test_cli.py tests/test_tui_state.py tests/test_tui.py` passes.
+- **Non-goals**: Do not add a job queue or external scheduler. Do not change issue actionability rules. Do not automatically create issues. Do not block `--dry-run` forever. Do not implement push-based filesystem watching unless it is simpler than reusing the existing polling approach.

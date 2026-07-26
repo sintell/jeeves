@@ -174,6 +174,28 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
     asyncio.run(run())
 
 
+def test_build_harness_app_renders_waiting_empty_state() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "waiting"
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            empty_state = app.query_one("#task-empty-state", Static)
+            detail_placeholder = app.query_one("#detail-placeholder", Static)
+            footer = app.query_one("#harness-footer", Static)
+
+            assert render_text(empty_state) == (
+                "No actionable tasks right now.\nWaiting for issue source changes."
+            )
+            assert render_text(detail_placeholder) == (
+                "Harness waiting.\nNo actionable task available yet."
+            )
+            assert render_text(footer).startswith("Status: waiting | Tasks: 0 |")
+
+    asyncio.run(run())
+
+
 def test_below_fold_count_is_zero_when_all_visible() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
