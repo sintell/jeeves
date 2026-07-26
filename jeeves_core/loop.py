@@ -595,14 +595,12 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
         validation_issue_file = original_issue_file
 
     issue_heading: str | None = None
-    issue_text: str | None = None
     for section in parse_issue_sections(validation_issue_file):
         section_heading, section_title = issue_heading_title(section.text)
         if section_title == issue_title_value:
             issue_heading = section_heading
-            issue_text = section.text
             break
-    if issue_text is None or issue_heading is None:
+    if issue_heading is None:
         raise ResumeValidationError(
             "resume_issue_title_mismatch",
             "manifest selected issue title no longer exists in configured issue file",
@@ -655,6 +653,8 @@ def validate_resume_plan(config: Config, manifest: RunManifest) -> ResumePlan:
                 "implementation state",
             )
 
+    issue_text = load_resume_issue_text(issue_file, issue_heading)
+
     return ResumePlan(
         issue_index=len(manifest.selected_issues) - 1,
         iteration_number=iteration_number_value,
@@ -672,6 +672,16 @@ def issue_heading_title(issue_text: str) -> tuple[str, str]:
     if ": " not in issue_heading:
         return issue_heading, issue_heading
     return issue_heading, issue_heading.split(": ", 1)[1]
+
+
+def load_resume_issue_text(issue_file: Path, issue_heading: str) -> str:
+    issue_text = extract_issue_by_title(issue_file, issue_heading)
+    if issue_text is None:
+        raise ResumeValidationError(
+            "resume_issue_title_mismatch",
+            "manifest selected issue title no longer exists in execution issue file",
+        )
+    return issue_text
 
 
 def load_stage_issue_text(spec: StageSpec, issue_file: Path, issue_heading: str) -> str:
