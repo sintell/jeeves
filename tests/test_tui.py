@@ -397,6 +397,28 @@ def test_mouse_click_selects_task_card() -> None:
     asyncio.run(run())
 
 
+def test_boundary_navigation_and_reclick_keep_auto_follow_enabled() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "First task", source_order=0, status="in_progress"),
+            make_task(42, "Second task", source_order=1),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.press("up")
+            assert store._selection_follows_current is True
+
+            await pilot.click("#task-card-0", offset=(1, 1))
+            assert store._selection_follows_current is True
+
+    asyncio.run(run())
+
+
 def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()

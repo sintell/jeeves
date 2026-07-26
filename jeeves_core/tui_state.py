@@ -158,7 +158,8 @@ class TuiSessionStateStore:
         bounded_index = max(0, min(index, len(self.state.tasks) - 1))
         changed = self.state.selected_task_index != bounded_index
         self.state.selected_task_index = bounded_index
-        self._selection_follows_current = False
+        if changed:
+            self._selection_follows_current = False
         if changed:
             self.notify_changed()
         return changed

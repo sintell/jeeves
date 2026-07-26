@@ -114,6 +114,59 @@ def test_selection_auto_follows_current_until_user_selects_another_task() -> Non
     assert store.state.selected_task_index == 1
 
 
+def test_selection_noop_keeps_auto_follow_enabled() -> None:
+    store = TuiSessionStateStore()
+    first_issue = Path("/tmp/issues/040.md")
+    second_issue = Path("/tmp/issues/041.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=first_issue,
+                    issue_title="First issue",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=second_issue,
+                    issue_title="Second issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=first_issue,
+            issue_title="First issue",
+            status="selected",
+        )
+    )
+
+    assert store.select_task_by_index(0) is False
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=second_issue,
+            issue_title="Second issue",
+            status="selected",
+        )
+    )
+
+    assert store.state.current_task_index == 1
+    assert store.state.selected_task_index == 1
+
+
 def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     store = TuiSessionStateStore(max_live_messages=2)
     issue_file = Path("/tmp/issues/040.md")
