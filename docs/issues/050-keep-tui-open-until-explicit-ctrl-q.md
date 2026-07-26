@@ -1,0 +1,23 @@
+# Issue 50: Keep TUI open until explicit Ctrl+Q
+
+- **Type**: Harness TUI runtime
+- **Status**: Open
+- **Blocked by**: Issue 36, Issue 45
+- **Related issues**: Adjusts the TUI worker lifecycle integrated in Issue 45.
+- **Problem**: The TUI exits automatically when the harness worker finishes, fails, or is interrupted, which prevents users from inspecting final logs, failure details, and artifacts on screen.
+- **What to build**: Keep the TUI open after any terminal run state and make `Ctrl+Q` the only user action that exits the TUI.
+- **Action plan**: Replace the `q` quit binding with `Ctrl+Q`, remove the worker's automatic `app.exit()` call, keep final TUI state visible after worker completion, and preserve backend cancellation when `Ctrl+Q` is pressed while a run is still active.
+- **Acceptance criteria**:
+  - [ ] The TUI remains open after a successful completed run.
+  - [ ] The TUI remains open after a failed run.
+  - [ ] The TUI remains open after an interrupted run unless the interruption was caused by explicit `Ctrl+Q`.
+  - [ ] Pressing `q` no longer exits the TUI.
+  - [ ] Pressing `Ctrl+Q` exits the TUI.
+  - [ ] Pressing `Ctrl+Q` while the backend is running cancels the backend and waits for worker shutdown before exit.
+  - [ ] Pressing `Ctrl+Q` after the worker is done exits immediately.
+  - [ ] Final `JeevesExit` and unexpected errors are still surfaced to the CLI after the TUI exits.
+  - [ ] Tests cover completed, failed, interrupted, and active-cancel TUI lifetime paths.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add a confirmation dialog. Do not change plain `--no-tui` behavior.

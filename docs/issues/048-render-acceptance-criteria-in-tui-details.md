@@ -1,0 +1,21 @@
+# Issue 48: Render acceptance criteria in TUI details
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Blocked by**: Issue 17, Issue 37, Issue 40, Issue 42, Issue 45
+- **Related issues**: Builds on issue section parsing from Issue 17, planned task snapshots from Issue 37, and detail rendering from Issue 42.
+- **Problem**: The TUI only shows acceptance criteria as a completed/total count, forcing users to open the issue file to see which criteria are done or still open.
+- **What to build**: Carry parsed acceptance criteria items into TUI state and render them in the details view with checked or unchecked status.
+- **Action plan**: Add an acceptance criteria item model containing text and completion state, include items in planned task observer entries, store them on `TuiTaskState`, refresh them after stage completion by re-reading the current issue section, and render them in the details view.
+- **Acceptance criteria**:
+  - [ ] Planned task snapshots include each acceptance criterion's display text and checked/unchecked state.
+  - [ ] `TuiTaskState` stores acceptance criteria items in addition to completed/total counts.
+  - [ ] The TUI details view renders a dedicated `Acceptance criteria` block.
+  - [ ] Completed criteria render as checked and open criteria render as unchecked.
+  - [ ] Acceptance criteria refresh after implementation or review edits the issue file.
+  - [ ] Resumed TUI sessions hydrate safely when older manifests do not include acceptance criteria item data.
+  - [ ] Tests cover parser output, observer payloads, TUI state storage, detail rendering, and refresh after issue file updates.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not make acceptance criteria editable from the TUI. Do not change issue selection rules.
