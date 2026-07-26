@@ -1688,14 +1688,14 @@ def test_keybinding_help_escape_closes_and_duplicate_open_requests_do_not_stack(
     asyncio.run(run())
 
 
-def test_keybinding_help_entries_follow_active_bindings_only() -> None:
+def test_keybinding_help_entries_hide_bindings_with_none_action_state() -> None:
     class CurrentTaskHiddenApp(JeevesHarnessApp):
         def _check_action_state(
             self, action: str, default_namespace: DOMNode
-        ) -> bool:
+        ) -> bool | None:
             if action == "select_current_task":
-                return False
-            return bool(super()._check_action_state(action, default_namespace))
+                return None
+            return super()._check_action_state(action, default_namespace)
 
     async def run() -> None:
         store = TuiSessionStateStore()
