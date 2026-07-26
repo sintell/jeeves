@@ -493,7 +493,6 @@ class JeevesHarnessApp(App[None]):
 
     .task-card.is-completed {
         color: $text-muted;
-        background: $surface-darken-1;
         border-left: solid $panel-lighten-1;
     }
 

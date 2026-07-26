@@ -1,0 +1,23 @@
+# Issue 76: Remove dark completed task-card background
+
+- **Type**: Harness TUI rendering
+- **Status**: Open
+- **Related issues**: Refines completed-card styling from Issue 58. Must preserve task-card selection from Issue 42, visible-order labels from Issue 54, current-task pinning from Issue 63, and completed-count behavior from Issue 64.
+- **Problem**: Completed issue/task cards are muted by both text color and a darker background. The darker background makes completed cards look visually heavier and inconsistent with normal task cards, even though completed work should recede in the list.
+- **What to build**: Remove the special dark background from completed task cards so unselected completed cards use the same base background as other unselected task cards. Keep completed cards visually muted through text and/or border styling, and keep selected/current state priority unchanged.
+- **Action plan**: Update `.task-card.is-completed` in `jeeves_core/tui.py` to stop setting `background: $surface-darken-1`, leaving the default task-card background behavior in place. Preserve the muted completed text color and completed border treatment unless tests show they conflict with selected/current states. Adjust the completed-card style regression in `tests/test_tui.py` so an unselected completed card has the same background as an unselected non-completed card, while selected completed cards still use selected background and current cards remain visually stronger. Run `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Results**: Removed completed-card dark background override from `jeeves_core/tui.py` so unselected completed cards inherit normal task-card background. Expanded `tests/test_tui.py` coverage for background parity in normal and compact layouts, plus selected/current priority and muted completed styling. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] Unselected completed task cards no longer use a special darker background.
+  - [x] Unselected completed task cards use the same background as other unselected task cards.
+  - [x] Completed task cards remain visually muted through text color and/or border styling.
+  - [x] Selected completed task cards still use the selected-card background and remain readable.
+  - [x] Current task cards still override completed-card styling when applicable.
+  - [x] Failed and interrupted task cards do not inherit completed-card styling.
+  - [x] Hover and focus styling for completed cards remains consistent with other cards.
+  - [x] Normal and compact layouts both use the updated completed-card background behavior.
+  - [x] Tests cover completed-card background parity with normal cards and selected/current priority.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/tui.py tests/test_tui.py` passes.
+- **Non-goals**: Do not remove the `is-completed` class, change task ordering, alter completed counts, redesign task-card layout, or change non-completed task-card backgrounds.

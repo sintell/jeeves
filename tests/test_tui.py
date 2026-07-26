@@ -1368,25 +1368,53 @@ def test_completed_task_card_styles_keep_selected_and_current_priority() -> None
         store.state.tasks = [
             make_task(41, "Selected done", source_order=0, status="completed"),
             make_task(42, "Muted done", source_order=1, status="completed"),
-            make_task(43, "Current", source_order=2, status="in_progress"),
+            make_task(43, "Normal", source_order=2, status="pending"),
+            make_task(44, "Current", source_order=3, status="in_progress"),
         ]
         store.state.selected_task_index = 0
-        store.state.current_task_index = 2
+        store.state.current_task_index = 3
 
         app = build_harness_app(store)
 
         async with app.run_test(size=(120, 32)):
             selected_completed = app.query_one("#task-card-0", Static)
             muted_completed = app.query_one("#task-card-1", Static)
-            current_card = app.query_one("#task-card-2", Static)
+            normal_card = app.query_one("#task-card-2", Static)
+            current_card = app.query_one("#task-card-3", Static)
 
+            assert muted_completed.styles.background == normal_card.styles.background
             assert selected_completed.styles.color != muted_completed.styles.color
             assert (
                 selected_completed.styles.background
                 != muted_completed.styles.background
             )
             assert current_card.styles.color != muted_completed.styles.color
+            assert current_card.styles.background == normal_card.styles.background
             assert current_card.styles.border_left != muted_completed.styles.border_left
+
+    asyncio.run(run())
+
+
+def test_completed_task_card_background_matches_normal_card_in_compact_layout() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "Done", source_order=0, status="completed"),
+            make_task(42, "Normal", source_order=1, status="pending"),
+        ]
+        store.state.selected_task_index = None
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 20)):
+            columns = app.query_one("#harness-columns", Horizontal)
+            completed_card = app.query_one("#task-card-0", Static)
+            normal_card = app.query_one("#task-card-1", Static)
+
+            assert columns.has_class("compact")
+            assert completed_card.styles.background == normal_card.styles.background
+            assert completed_card.styles.color != normal_card.styles.color
+            assert completed_card.styles.border_left != normal_card.styles.border_left
 
     asyncio.run(run())
 
