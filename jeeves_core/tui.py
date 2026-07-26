@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, cast
 
+from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -91,6 +92,13 @@ def _format_failure_summary(
     return "\n".join(lines)
 
 
+def _format_activity_timestamp(value: str | None) -> str:
+    parsed = _parse_timestamp(value)
+    if parsed is None:
+        return "unknown time"
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _format_log_entry(entry: TuiLogEntry) -> str:
     prefix = ""
     if entry.event_type == "backend_thought":
@@ -102,9 +110,26 @@ def _format_log_entry(entry: TuiLogEntry) -> str:
     elif entry.event_type == "backend_debug":
         prefix = "debug: "
 
-    if entry.stage_name is None or entry.event_type == "backend_text":
-        return prefix + entry.message
-    return f"{entry.stage_name} | {prefix}{entry.message}"
+    return prefix + entry.message
+
+
+def _render_log_entry(entry: TuiLogEntry) -> Text:
+    text = Text()
+    text.append(f"{_format_activity_timestamp(entry.timestamp)} ", style="dim")
+    text.append(_format_log_entry(entry))
+    return text
+
+
+def _render_progress_log(entries: list[TuiLogEntry]) -> str | Text:
+    if not entries:
+        return "No activity yet."
+
+    text = Text()
+    for index, entry in enumerate(entries):
+        if index:
+            text.append("\n\n")
+        text.append_text(_render_log_entry(entry))
+    return text
 
 
 def _visible_progress_entries(entries: list[TuiLogEntry]) -> list[TuiLogEntry]:
@@ -1162,12 +1187,7 @@ class JeevesHarnessApp(App[None]):
             task.current_llm_response_text or "No assistant response yet."
         )
         visible_progress_entries = _visible_progress_entries(task.progress_log)
-        if visible_progress_entries:
-            progress_text = "\n\n".join(
-                _format_log_entry(entry) for entry in visible_progress_entries
-            )
-        else:
-            progress_text = "No activity yet."
+        progress_text = _render_progress_log(visible_progress_entries)
 
         return [
             DetailPanel(

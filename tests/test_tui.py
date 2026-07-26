@@ -9,6 +9,7 @@ from pathlib import Path
 
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.widgets import Static
@@ -20,6 +21,7 @@ from jeeves_core.tui import (
     JeevesHarnessApp,
     TaskCard,
     _elapsed_seconds,
+    _format_activity_timestamp,
     _format_elapsed,
     _format_task_summary,
     build_harness_app,
@@ -133,6 +135,14 @@ def test_elapsed_helpers_format_expected_runtime_values() -> None:
     assert _elapsed_seconds(None, None, now) is None
     assert _format_elapsed(61) == "00:01:01"
     assert _format_elapsed(None) == "00:00:00"
+
+
+def test_activity_timestamp_helper_formats_short_datetime() -> None:
+    assert _format_activity_timestamp("2026-07-26T12:34:56Z") == "2026-07-26 12:34:56"
+    assert (
+        _format_activity_timestamp("2026-07-26T12:34:56+02:00")
+        == "2026-07-26 12:34:56"
+    )
 
 
 def test_build_harness_app_renders_empty_layout_regions() -> None:
@@ -2018,7 +2028,7 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
                 TuiLogEntry(
                     timestamp="2026-07-26T12:00:01Z",
                     event_type="backend_thought",
-                    message="Need to inspect the diff",
+                    message="Need to inspect [bold]diff[/bold]",
                     stage_name="implementation",
                 ),
                 TuiLogEntry(
@@ -2056,24 +2066,40 @@ def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -
         async with app.run_test(size=(80, 12)) as pilot:
             current_response = app.query_one("#detail-current-response", Static)
             progress_log = app.query_one("#detail-progress-log", Static)
+            rendered_progress_log = progress_log.render()
+            progress_output = render_text(progress_log)
+            expected_lines = [
+                "2026-07-26 12:00:00 backend: Backend started: http://127.0.0.1:1234",
+                "2026-07-26 12:00:01 thought: Need to inspect [bold]diff[/bold]",
+                "2026-07-26 12:00:02 tool: Tool: Bash (bash) [completed]",
+                "2026-07-26 12:00:05 debug: raw event payload",
+            ]
 
             assert "Working through task" == render_text(current_response)
-            assert (
-                "implementation | backend: Backend started: http://127.0.0.1:1234"
-                in render_text(progress_log)
-            )
-            assert "implementation | thought: Need to inspect the diff" in render_text(
-                progress_log
-            )
-            assert (
-                "implementation | tool: Tool: Bash (bash) [completed]"
-                in render_text(progress_log)
-            )
-            assert "implementation | debug: raw event payload" in render_text(
-                progress_log
-            )
-            assert "Step started" not in render_text(progress_log)
-            assert "Step finished: plan" not in render_text(progress_log)
+            assert progress_output == "\n\n".join(expected_lines)
+            assert "implementation |" not in progress_output
+            assert "Step started" not in progress_output
+            assert "Step finished: plan" not in progress_output
+            assert isinstance(rendered_progress_log, Content)
+            assert rendered_progress_log.plain == progress_output
+            expected_spans: list[tuple[int, int, str | None]] = []
+            offset = 0
+            for index, line in enumerate(expected_lines):
+                expected_spans.append((offset, offset + 20, "dim"))
+                offset += len(line)
+                if index < len(expected_lines) - 1:
+                    offset += 2
+            actual_spans = [
+                (
+                    span.start,
+                    span.end,
+                    span.style
+                    if isinstance(span.style, str)
+                    else ("dim" if span.style.dim else None),
+                )
+                for span in rendered_progress_log.spans
+            ]
+            assert actual_spans == expected_spans
 
             app.action_toggle_detail_view()
             await pilot.pause()

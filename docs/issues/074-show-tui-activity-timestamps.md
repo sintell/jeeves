@@ -1,0 +1,23 @@
+# Issue 74: Show TUI activity timestamps
+
+- **Type**: Harness TUI rendering
+- **Status**: Done
+- **Related issues**: Refines the live progress activity log from Issue 43, Issue 47, and Issue 67. Must preserve TUI observer/state-store behavior from Issue 40 and runtime integration from Issue 45.
+- **Problem**: Live progress activity entries currently prefix messages with the stage name, such as `implementation | backend: Backend started...`. This reads like a status label, repeats information already shown elsewhere, and makes it harder to correlate activity with wall-clock time.
+- **What to build**: Replace the activity log stage-name prefix with a human-readable timestamp derived from each `TuiLogEntry.timestamp`. Render the timestamp as a short date plus time with seconds, dimmed out, while keeping the activity message text normal and unchanged.
+- **Action plan**: Add helper in `jeeves_core/tui.py` to format ISO activity timestamps as fixed `YYYY-MM-DD HH:MM:SS` strings. Update live-progress activity rendering to build Rich text with dimmed timestamp prefix plus literal message text, removing `entry.stage_name` from rows while preserving existing backend/message prefixes. Extend `tests/test_tui.py` for timestamp formatting, literal rendering, missing stage prefix, preserved message prefixes, and dim timestamp styling, then run `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Results**: Replaced live-progress stage prefixes with fixed-format timestamps rendered from `TuiLogEntry.timestamp`, dimming only the timestamp span while keeping activity messages literal and existing `backend:`, `tool:`, `thought:`, and `debug:` prefixes unchanged. Added TUI tests for timestamp formatting, timestamp-only dim styling, literal message rendering, and removal of `implementation |`, then passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/tui.py tests/test_tui.py`.
+- **Acceptance criteria**:
+  - [x] Each visible live-progress activity entry starts with a human-readable timestamp from `TuiLogEntry.timestamp`.
+  - [x] The timestamp uses short date plus time with seconds, with a documented fixed format such as `YYYY-MM-DD HH:MM:SS`.
+  - [x] The old stage-name prefix, such as `implementation |`, no longer appears in activity log rows.
+  - [x] Existing message prefixes such as `backend:`, `tool:`, `thought:`, and `debug:` remain unchanged after the timestamp.
+  - [x] Only the timestamp prefix is dimmed; the activity message text remains normal emphasis.
+  - [x] Activity messages are still rendered literally and cannot be interpreted as Rich/Textual markup.
+  - [x] Activity filtering, scrolling, and auto-follow behavior remain unchanged.
+  - [x] Current stage display in the issue summary and detailed stage summary remains unchanged.
+  - [x] Tests cover timestamp formatting and dim timestamp rendering in the live-progress activity log.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/tui.py tests/test_tui.py` passes.
+- **Non-goals**: Do not change backend observer events, timeline JSON, run manifest schema, task-card status labels, stage summaries, or footer metrics. Do not add relative time, duration badges, or a redesigned activity layout.
