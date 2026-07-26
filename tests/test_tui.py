@@ -972,6 +972,93 @@ def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
     asyncio.run(run())
 
 
+def test_terminal_states_remain_visible_until_ctrl_q() -> None:
+    async def run_case(task_status: str) -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            50,
+            "Keep TUI open until explicit Ctrl+Q",
+            source_order=0,
+            status="in_progress",
+            acceptance_completed=7,
+            acceptance_total=9,
+            current_stage_name="implementation",
+        )
+        store.state.status = "running"
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+        quit_requests: list[str] = []
+
+        app = build_harness_app(
+            store,
+            on_quit_requested=lambda: quit_requests.append(task_status),
+        )
+
+        async with app.run_test(size=(100, 20)) as pilot:
+            task.status = task_status
+            task.current_stage_name = None
+            task.finished_at = "2026-07-26T12:05:00+00:00"
+            store.state.status = task_status
+            store.state.current_task_index = None
+            if task_status != "completed":
+                task.failure_category = "interrupted"
+                task.failure_message = "run stopped"
+            store.notify_changed()
+            await pilot.pause()
+
+            detail_summary = app.query_one("#detail-summary", Static)
+            assert f"Status: {task_status.upper()}" in render_text(detail_summary)
+
+            await pilot.press("q")
+            await pilot.pause()
+
+            assert quit_requests == []
+            assert render_text(app.query_one("#detail-task-title", Static)) == (
+                "Keep TUI open until explicit Ctrl+Q"
+            )
+
+            await pilot.press("ctrl+q")
+
+        assert quit_requests == [task_status]
+
+    async def run() -> None:
+        for task_status in ("completed", "failed", "interrupted"):
+            await run_case(task_status)
+
+    asyncio.run(run())
+
+
+def test_ctrl_q_requests_quit_during_active_run() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "running"
+        store.state.tasks = [
+            make_task(
+                50,
+                "Keep TUI open until explicit Ctrl+Q",
+                source_order=0,
+                status="in_progress",
+                current_stage_name="implementation",
+            )
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+        quit_requests: list[str] = []
+
+        app = build_harness_app(
+            store,
+            on_quit_requested=lambda: quit_requests.append("quit"),
+        )
+
+        async with app.run_test(size=(100, 20)) as pilot:
+            await pilot.press("ctrl+q")
+
+        assert quit_requests == ["quit"]
+
+    asyncio.run(run())
+
+
 def test_plain_terminal_module_remains_usable_without_constructing_tui() -> None:
     renderer = LiveMessageRenderer()
 

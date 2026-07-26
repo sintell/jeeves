@@ -1417,6 +1417,7 @@ class FakeTuiApp:
     def request_quit(self) -> None:
         if self._on_quit_requested is not None:
             self._on_quit_requested()
+        self.exit()
 
     def run(self) -> None:
         if self._run_callback is not None:
@@ -3105,9 +3106,18 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
         nonlocal captured_store
         assert state_store is not None
         captured_store = state_store
+
+        def run_until_completed(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            while state_store.state.status != "completed":
+                threading.Event().wait(0.001)
+            app.request_quit()
+
         return FakeTuiApp(
             on_mount_callback=on_mount_callback,
             on_quit_requested=on_quit_requested,
+            run_callback=run_until_completed,
         )
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
@@ -3151,6 +3161,7 @@ def test_tui_mode_prints_final_failure_after_app_exit(
 
     monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    worker_finished = threading.Event()
 
     def fake_build_harness_app(
         state_store: TuiSessionStateStore | None = None,
@@ -3158,8 +3169,19 @@ def test_tui_mode_prints_final_failure_after_app_exit(
         on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
         on_quit_requested: Callable[[], None] | None = None,
     ) -> FakeTuiApp:
-        del state_store, on_quit_requested
-        return FakeTuiApp(on_mount_callback=on_mount_callback)
+        del state_store
+
+        def run_until_failed(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_finished.wait(timeout=5)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_until_failed,
+        )
 
     def fake_run_configured_main(
         _config: Config,
@@ -3169,7 +3191,10 @@ def test_tui_mode_prints_final_failure_after_app_exit(
         cancellation_handle: object = None,
     ) -> int:
         del observer, command_line_inputs, cancellation_handle
-        die("quality gate failed", classification="validation_failed")
+        try:
+            die("quality gate failed", classification="validation_failed")
+        finally:
+            worker_finished.set()
 
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(

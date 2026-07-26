@@ -172,7 +172,7 @@ class JeevesHarnessApp(App[None]):
     BINDINGS = [
         Binding("up", "select_previous_task", "Previous task"),
         Binding("down", "select_next_task", "Next task"),
-        Binding("q", "request_quit", "Quit"),
+        Binding("ctrl+q", "request_quit", "Quit"),
         Binding(
             "tab",
             "toggle_detail_view",

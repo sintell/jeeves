@@ -445,7 +445,6 @@ def run_with_tui(
                 worker_result.error = error
             finally:
                 worker_done.set()
-                dispatch_to_app(app.exit)
 
         worker_thread = threading.Thread(target=worker, daemon=True)
         worker_started.set()
