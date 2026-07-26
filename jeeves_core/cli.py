@@ -30,7 +30,11 @@ from jeeves_core.config import (
     WorktreeConfig,
 )
 from jeeves_core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.issue_locks import ActionableIssueLocksError, IssueLockOwner
+from jeeves_core.issue_locks import (
+    ActionableIssueLocksError,
+    InspectedIssueLock,
+    IssueLockOwner,
+)
 from jeeves_core.issues import (
     find_next_issue_for_planning,
     issue_source_description,
@@ -153,6 +157,88 @@ def emit_top_level_failure_event(
                 *details.artifact_paths,
             ),
         ),
+    )
+
+
+def _startup_lock_artifact_paths(lock: InspectedIssueLock) -> tuple[Path, ...]:
+    artifact_paths = [lock.lock_path]
+    if lock.artifact_path is not None:
+        artifact_paths.append(lock.artifact_path)
+    return tuple(artifact_paths)
+
+
+def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
+    lock_label = format_path(lock.lock_path)
+    if lock.record is None:
+        return (
+            f"- {lock_label}: lock file is unreadable or invalid; inspect it and "
+            "repair or remove it manually before retrying"
+        )
+
+    artifact_label = (
+        format_path(lock.artifact_path)
+        if lock.artifact_path is not None
+        else "unknown"
+    )
+    stale_reason = lock.stale_reason or "manual inspection required"
+    return (
+        f"- {lock_label}: run {lock.record.run_id} pid {lock.record.process_id} "
+        f"host {lock.record.hostname} started {lock.record.started_at} "
+        f"artifact {artifact_label}; {stale_reason}"
+    )
+
+
+def audit_startup_issue_locks(
+    repository_root: Path,
+    *,
+    observer: HarnessObserver,
+) -> None:
+    stale_locks = tuple(
+        lock
+        for lock in issue_lock_manager(repository_root).inventory()
+        if lock.stale_reason is not None
+    )
+    if not stale_locks:
+        return
+
+    details = FailureDetails(
+        classification="issue_locked",
+        message=(
+            "startup stale lock audit found actionable locks:\n"
+            + "\n".join(_format_startup_lock_audit_entry(lock) for lock in stale_locks)
+        ),
+        artifact_paths=tuple(
+            path
+            for lock in stale_locks
+            for path in _startup_lock_artifact_paths(lock)
+        ),
+    )
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="failure",
+            timestamp=utc_timestamp(),
+            status="failed",
+            failure_category=details.classification,
+            failure_message=details.message,
+            artifact_paths=details.artifact_paths,
+        ),
+    )
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="session_finished",
+            timestamp=utc_timestamp(),
+            status="failed",
+            failure_category=details.classification,
+            failure_message=details.message,
+            artifact_paths=details.artifact_paths,
+        ),
+    )
+    die(
+        details.message,
+        classification=details.classification,
+        artifact_paths=details.artifact_paths,
     )
 
 
@@ -1287,6 +1373,9 @@ def main(
 ) -> int:
     config = parse_args(argv)
     validate_config(config)
+    repository_root = git_repository_root(Path.cwd())
+    if config.runtime.resume_manifest is None:
+        audit_startup_issue_locks(repository_root, observer=observer)
     if config.runtime.dry_run:
         print_dry_run_plan(config)
         return 0

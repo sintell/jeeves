@@ -1,0 +1,23 @@
+# Issue 69: Check stale locks on startup
+
+- **Type**: Harness safety
+- **Status**: Done
+- **Blocked by**: Issue 68
+- **Related issues**: Builds directly on Issue 68's read-only inventory. Refines Issue 30's manual stale-lock guidance by surfacing stale locks before issue selection. Must preserve dry-run guarantees from Issue 31 and failure classification behavior from Issue 25 and Issue 38.
+- **Problem**: A normal Jeeves startup can proceed without noticing stale locks that are not on the next selected issue. Users only learn about stale lock state when selection exhausts available work or a resume collides with a specific lock.
+- **What to build**: Run a read-only stale-lock audit during startup after configuration validation and repository-root resolution, before backend startup or issue selection. Active locks should not block startup. Stale locks should be reported with enough detail for automatic recovery or manual recovery follow-up, while preserving no-mutation behavior for `--dry-run`.
+- **Action plan**: Add startup stale-lock audit helpers in `jeeves_core/cli.py` that inspect `repository_root / ".jeeves-locks"` before dry-run planning, backend startup, or issue selection; fail only on stale or invalid inventory entries with actionable detail and existing classified failure behavior; skip broad audit for explicit `--resume`; and cover ordering, reporting, resume bypass, and dry-run no-mutation behavior in `tests/test_cli.py` plus any needed `tests/test_issue_locks.py` assertions before running pytest, ruff, and mypy gates.
+- **Results**: Added startup stale-lock audit helpers in `jeeves_core/cli.py` that inspect `.jeeves-locks` before dry-run planning or backend startup, report stale and invalid lock entries through `issue_locked` failure classification plus observer failure/session-finished events, leave active locks non-blocking, and skip broad audit for explicit `--resume`. Extended `tests/test_cli.py` to cover active-lock pass-through, stale-lock reporting and pre-runtime ordering, invalid-lock manual-action messaging, resume bypass, and dry-run no-mutation behavior. Passed `poetry run pytest tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py`.
+- **Acceptance criteria**:
+  - [x] Normal startup audits `.jeeves-locks/` before backend startup and before selecting a new issue.
+  - [x] Active locks are reported only when needed for diagnostics and do not block startup.
+  - [x] Stale locks with readable metadata produce a clear message that includes lock path, run id, process id, host, start time, and artifact path.
+  - [x] Invalid lock files produce a clear manual-action message that includes the lock path.
+  - [x] Explicit `--resume MANIFEST_PATH` behavior remains unchanged and does not perform broad startup recovery.
+  - [x] `--dry-run` remains side-effect free: it may inspect locks but must not create manifests, logs, temp dirs, backend instances, or delete locks.
+  - [x] Startup audit failures use an existing classified failure path such as `issue_locked` or a narrowly named stale-lock classification, with observer failure behavior consistent with Issue 38.
+  - [x] Tests cover no locks, active locks, stale lock reporting, invalid lock reporting, and dry-run no-mutation behavior.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py` passes.
+- **Non-goals**: Do not resume any manifest in this issue. Do not add a CLI option. Do not automatically delete, rewrite, or steal locks.

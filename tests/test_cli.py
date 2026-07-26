@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -1167,9 +1168,11 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
     )
 
     assert result == 0
-    output = capsys.readouterr().out
+    captured = capsys.readouterr()
+    output = captured.out
     assert f"Issue file: {issue_file}" in output
     assert "Issue title: Available second" in output
+    assert captured.err == ""
 
 
 def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
@@ -1222,6 +1225,189 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
 
     assert excinfo.value.code == 1
     assert "jeeves: issue_locked:" in capsys.readouterr().err
+
+
+def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    artifact_path = tmp_path / "stale-run-manifest.json"
+    issue_file.write_text(
+        "# Issue 30: Audit stale locks\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    stale_lock = manager.lock_path_for_issue(issue_file, "Audit stale locks")
+    stale_lock.parent.mkdir(parents=True, exist_ok=True)
+    stale_lock.write_text(
+        json.dumps(
+            {
+                "issue_id": issue_identity_key(issue_file, "Audit stale locks"),
+                "issue_file": str(issue_file.resolve()),
+                "issue_title": "Audit stale locks",
+                "run_id": "run-stale",
+                "process_id": 999999,
+                "hostname": socket.gethostname(),
+                "started_at": "2026-07-26T00:00:00+00:00",
+                "artifact_path": str(artifact_path.resolve()),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def fail_print_dry_run_plan(_config: Config) -> None:
+        raise AssertionError("dry-run planning should not start before startup audit")
+
+    def fail_make_temp_dir(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("temp dir should not be created before startup audit")
+
+    class FailingBackend:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise AssertionError("backend should not start before startup audit")
+
+    observer = CollectingObserver()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr("jeeves_core.cli.print_dry_run_plan", fail_print_dry_run_plan)
+    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fail_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--issues-file",
+                str(issue_file),
+                "--dry-run",
+                str(instruction_file),
+                "1",
+            ],
+            observer=observer,
+        )
+
+    assert excinfo.value.code == 1
+    output = capsys.readouterr().err
+    assert (
+        "jeeves: issue_locked: startup stale lock audit found actionable locks:"
+        in output
+    )
+    assert ".jeeves-locks/" in output
+    assert "run run-stale" in output
+    assert "pid 999999" in output
+    assert f"host {socket.gethostname()}" in output
+    assert "started 2026-07-26T00:00:00+00:00" in output
+    assert artifact_path.name in output
+    assert observer.events and [event.event_type for event in observer.events] == [
+        "failure",
+        "session_finished",
+    ]
+    assert observer.events[0].failure_category == "issue_locked"
+    assert not (tmp_path / "jeeves.log").exists()
+    assert not (tmp_path / "run-manifest.json").exists()
+
+
+def test_main_dry_run_invalid_lock_audit_reports_manual_action_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 30: Audit invalid locks\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    invalid_lock = tmp_path / ".jeeves-locks" / "invalid.lock.json"
+    invalid_lock.parent.mkdir(parents=True, exist_ok=True)
+    invalid_lock.write_text("{not-json}\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "--issues-file",
+                str(issue_file),
+                "--dry-run",
+                str(instruction_file),
+                "1",
+            ]
+        )
+
+    assert excinfo.value.code == 1
+    output = capsys.readouterr().err
+    assert str(invalid_lock.resolve()) in output
+    assert "lock file is unreadable or invalid" in output
+    assert "repair or remove it manually before retrying" in output
+
+
+def test_main_resume_dry_run_skips_broad_startup_lock_audit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 24: Resume past stale locks\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    invalid_lock = tmp_path / ".jeeves-locks" / "invalid.lock.json"
+    invalid_lock.parent.mkdir(parents=True, exist_ok=True)
+    invalid_lock.write_text("{not-json}\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Resume past stale locks",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
+
+    result = main(["--resume", str(manifest.path), "--dry-run"])
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert f"Issue file: {issue_file}" in output
+    assert "Issue title: Resume past stale locks" in output
 
 
 def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
