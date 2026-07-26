@@ -3,6 +3,7 @@ from __future__ import annotations
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Resize
+from textual.widget import Widget
 from textual.widgets import Static
 
 from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
@@ -95,40 +96,42 @@ class JeevesHarnessApp(App[None]):
         self.state_store = state_store or TuiSessionStateStore()
 
     def compose(self) -> ComposeResult:
-        state = self.state_store.state
         with Vertical(id="harness-screen"):
             with Horizontal(id="harness-columns"):
                 with VerticalScroll(id="task-column", classes="panel"):
                     yield Static("Planned Tasks", classes="panel-title")
-                    if state.tasks:
-                        for index, task in enumerate(state.tasks):
-                            classes = "task-card"
-                            if index == state.selected_task_index:
-                                classes += " is-selected"
-                            yield Static(
-                                _format_task_summary(task),
-                                classes=classes,
-                            )
-                    else:
-                        yield Static(
-                            "No planned tasks yet.\nWaiting for planner snapshot.",
-                            id="task-empty-state",
-                            classes="placeholder",
-                        )
+                    with Vertical(id="task-list"):
+                        yield from self._task_widgets()
                 with VerticalScroll(id="detail-column", classes="panel"):
                     yield Static("Detail & Progress", classes="panel-title")
-                    yield Static(
-                        self._detail_placeholder_text(),
-                        id="detail-placeholder",
-                        classes="placeholder",
-                    )
+                    with Vertical(id="detail-body"):
+                        yield from self._detail_widgets()
             yield Static(self._footer_text(), id="harness-footer")
 
     def on_mount(self) -> None:
+        self.state_store.add_listener(self._queue_state_refresh)
         self._sync_layout_mode(self.size.width)
+        self._queue_state_refresh()
+
+    def on_unmount(self) -> None:
+        self.state_store.remove_listener(self._queue_state_refresh)
 
     def on_resize(self, event: Resize) -> None:
         self._sync_layout_mode(event.size.width)
+
+    async def refresh_from_state_store(self) -> None:
+        if not self.is_attached:
+            return
+
+        task_list = self.query_one("#task-list", Vertical)
+        detail_body = self.query_one("#detail-body", Vertical)
+        footer = self.query_one("#harness-footer", Static)
+
+        await task_list.remove_children()
+        await task_list.mount_all(self._task_widgets())
+        await detail_body.remove_children()
+        await detail_body.mount_all(self._detail_widgets())
+        footer.update(self._footer_text())
 
     def _sync_layout_mode(self, width: int) -> None:
         columns = self.query_one("#harness-columns", Horizontal)
@@ -136,6 +139,39 @@ class JeevesHarnessApp(App[None]):
             columns.add_class("compact")
             return
         columns.remove_class("compact")
+
+    def _queue_state_refresh(self) -> None:
+        if not self.is_attached:
+            return
+        self.call_after_refresh(self.refresh_from_state_store)
+
+    def _task_widgets(self) -> list[Widget]:
+        state = self.state_store.state
+        if not state.tasks:
+            return [
+                Static(
+                    "No planned tasks yet.\nWaiting for planner snapshot.",
+                    id="task-empty-state",
+                    classes="placeholder",
+                )
+            ]
+
+        widgets: list[Widget] = []
+        for index, task in enumerate(state.tasks):
+            classes = "task-card"
+            if index == state.selected_task_index:
+                classes += " is-selected"
+            widgets.append(Static(_format_task_summary(task), classes=classes))
+        return widgets
+
+    def _detail_widgets(self) -> list[Widget]:
+        return [
+            Static(
+                self._detail_placeholder_text(),
+                id="detail-placeholder",
+                classes="placeholder",
+            )
+        ]
 
     def _detail_placeholder_text(self) -> str:
         state = self.state_store.state

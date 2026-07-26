@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,173 +135,208 @@ class TuiSessionStateStore:
         self.max_live_messages = max_live_messages
         self.state = TuiSessionState()
         self._task_index_by_file: dict[Path, int] = {}
+        self._listeners: list[Callable[[], None]] = []
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        if listener in self._listeners:
+            return
+        self._listeners.append(listener)
+
+    def remove_listener(self, listener: Callable[[], None]) -> None:
+        if listener not in self._listeners:
+            return
+        self._listeners.remove(listener)
+
+    def notify_changed(self) -> None:
+        for listener in tuple(self._listeners):
+            listener()
 
     def on_event(self, event: HarnessEvent) -> None:
-        if event.run_id is not None:
-            self.state.run_id = event.run_id
+        state_changed = False
 
-        if event.event_type == "session_started":
-            self.state.status = event.status or "running"
-            self.state.started_at = event.timestamp
-            return
-        if event.event_type == "session_finished":
-            self.state.status = event.status or "completed"
-            self.state.finished_at = event.timestamp
-            return
-        if event.event_type == "planned_task_snapshot_available":
-            self._apply_planned_tasks(event.planned_tasks)
-            return
-        if event.event_type == "issue_selected":
-            task = self._ensure_task(event)
-            if event.iteration_number is not None:
-                task.iteration_number = event.iteration_number
-            task.status = "in_progress"
-            task.machine_state = event.status
-            task.started_at = task.started_at or event.timestamp
-            task.last_updated_at = event.timestamp
-            self._set_current_task(task.issue_file)
-            self.state.current_stage_name = None
-            self.state.current_task_usage_totals = UsageTotals()
-            return
-        if event.event_type == "issue_state_changed":
-            task = self._ensure_task(event)
-            if event.iteration_number is not None:
-                task.iteration_number = event.iteration_number
-            task.machine_state = event.status
-            mapped_status = _task_status_for_issue_state(event.status)
-            if mapped_status is not None:
-                task.status = mapped_status
-            if task.status == "in_progress":
-                task.failure_category = None
-                task.failure_message = None
-                task.finished_at = None
-            task.last_updated_at = event.timestamp
-            if task.status in {"completed", "failed", "interrupted"}:
-                task.finished_at = event.timestamp
-            self._set_current_task(task.issue_file)
-            if (
-                task.status in {"failed", "interrupted", "completed"}
-                and event.stage_name is not None
-            ):
-                stage = self._ensure_stage(task, event.stage_name)
-                if task.status == "completed" and stage.status == "in_progress":
-                    stage.status = "completed"
-                    stage.finished_at = event.timestamp
-                elif task.status in {"failed", "interrupted"}:
-                    stage.status = task.status
-                    stage.finished_at = event.timestamp
-            if task.status in {"completed", "failed", "interrupted"}:
+        try:
+            if event.run_id is not None:
+                self.state.run_id = event.run_id
+                state_changed = True
+
+            if event.event_type == "session_started":
+                self.state.status = event.status or "running"
+                self.state.started_at = event.timestamp
+                state_changed = True
+                return
+            if event.event_type == "session_finished":
+                self.state.status = event.status or "completed"
+                self.state.finished_at = event.timestamp
+                state_changed = True
+                return
+            if event.event_type == "planned_task_snapshot_available":
+                self._apply_planned_tasks(event.planned_tasks)
+                state_changed = True
+                return
+            if event.event_type == "issue_selected":
+                task = self._ensure_task(event)
+                if event.iteration_number is not None:
+                    task.iteration_number = event.iteration_number
+                task.status = "in_progress"
+                task.machine_state = event.status
+                task.started_at = task.started_at or event.timestamp
+                task.last_updated_at = event.timestamp
+                self._set_current_task(task.issue_file)
                 self.state.current_stage_name = None
-            self._refresh_usage_totals()
-            return
-        if event.event_type == "stage_started":
-            stage_task = self._task_for_stage_event(event)
-            if stage_task is None or event.stage_name is None:
+                self.state.current_task_usage_totals = UsageTotals()
+                state_changed = True
                 return
-            stage = self._ensure_stage(stage_task, event.stage_name)
-            self._reset_stage_for_retry(
-                stage, preserve_backend_result=event.reused_backend_result is True
-            )
-            stage.status = "in_progress"
-            stage.started_at = event.timestamp
-            stage.artifact_paths = _merge_paths(
-                stage.artifact_paths, list(event.artifact_paths)
-            )
-            stage_task.current_stage_name = event.stage_name
-            stage_task.last_updated_at = event.timestamp
-            if (
-                event.reused_backend_result is True
-                and event.final_report_text is not None
-            ):
-                self._capture_report_text(stage_task, event.final_report_text)
-            self._set_current_task(stage_task.issue_file)
-            self.state.current_stage_name = event.stage_name
-            return
-        if event.event_type == "stage_finished":
-            finished_task = self._task_for_stage_event(event)
-            if finished_task is None or event.stage_name is None:
+            if event.event_type == "issue_state_changed":
+                task = self._ensure_task(event)
+                if event.iteration_number is not None:
+                    task.iteration_number = event.iteration_number
+                task.machine_state = event.status
+                mapped_status = _task_status_for_issue_state(event.status)
+                if mapped_status is not None:
+                    task.status = mapped_status
+                if task.status == "in_progress":
+                    task.failure_category = None
+                    task.failure_message = None
+                    task.finished_at = None
+                task.last_updated_at = event.timestamp
+                if task.status in {"completed", "failed", "interrupted"}:
+                    task.finished_at = event.timestamp
+                self._set_current_task(task.issue_file)
+                if (
+                    task.status in {"failed", "interrupted", "completed"}
+                    and event.stage_name is not None
+                ):
+                    stage = self._ensure_stage(task, event.stage_name)
+                    if task.status == "completed" and stage.status == "in_progress":
+                        stage.status = "completed"
+                        stage.finished_at = event.timestamp
+                    elif task.status in {"failed", "interrupted"}:
+                        stage.status = task.status
+                        stage.finished_at = event.timestamp
+                if task.status in {"completed", "failed", "interrupted"}:
+                    self.state.current_stage_name = None
+                self._refresh_usage_totals()
+                state_changed = True
                 return
-            stage = self._ensure_stage(finished_task, event.stage_name)
-            stage.status = event.status or stage.status
-            stage.finished_at = event.timestamp
-            stage.artifact_paths = _merge_paths(
-                stage.artifact_paths, list(event.artifact_paths)
-            )
-            stage.failure_category = event.failure_category
-            stage.failure_message = event.failure_message
-            finished_task.failure_category = event.failure_category
-            finished_task.failure_message = event.failure_message
-            finished_task.last_updated_at = event.timestamp
-            if finished_task.current_stage_name == event.stage_name:
-                finished_task.current_stage_name = None
-            if self.state.current_stage_name == event.stage_name:
-                self.state.current_stage_name = None
-            self._refresh_usage_totals()
-            return
-        if event.event_type == "backend_completed":
-            current_task = self._current_task()
-            if current_task is None:
-                return
-            current_task.last_updated_at = event.timestamp
-            if current_task.current_stage_name is not None:
-                stage = self._ensure_stage(
-                    current_task, current_task.current_stage_name
+            if event.event_type == "stage_started":
+                stage_task = self._task_for_stage_event(event)
+                if stage_task is None or event.stage_name is None:
+                    return
+                stage = self._ensure_stage(stage_task, event.stage_name)
+                self._reset_stage_for_retry(
+                    stage, preserve_backend_result=event.reused_backend_result is True
                 )
-                stage.returncode = event.returncode
-                stage.elapsed_seconds = event.elapsed_seconds
-                stage.final_report_present = event.final_report_present
-                if event.output_path is not None:
-                    stage.artifact_paths = _merge_paths(
-                        stage.artifact_paths, [event.output_path]
-                    )
-                stage_usage = _copy_usage(event.total_usage)
-                if stage_usage is not None:
-                    stage.token_usage = stage_usage
-            self._refresh_usage_totals()
-            return
-        if event.event_type == "backend_tokens_updated":
-            current_task = self._current_task()
-            if current_task is None or current_task.current_stage_name is None:
+                stage.status = "in_progress"
+                stage.started_at = event.timestamp
+                stage.artifact_paths = _merge_paths(
+                    stage.artifact_paths, list(event.artifact_paths)
+                )
+                stage_task.current_stage_name = event.stage_name
+                stage_task.last_updated_at = event.timestamp
+                if (
+                    event.reused_backend_result is True
+                    and event.final_report_text is not None
+                ):
+                    self._capture_report_text(stage_task, event.final_report_text)
+                self._set_current_task(stage_task.issue_file)
+                self.state.current_stage_name = event.stage_name
+                state_changed = True
                 return
-            stage = self._ensure_stage(current_task, current_task.current_stage_name)
-            stage.token_usage = _copy_usage(event.total_usage or event.stage_usage)
-            current_task.last_updated_at = event.timestamp
-            self._refresh_usage_totals()
-            return
-        if event.event_type in {
-            "backend_started",
-            "backend_text",
-            "backend_tool_use",
-            "backend_step_started",
-            "backend_step_finished",
-            "backend_debug",
-        }:
-            self._append_log_entry(event)
-            return
-        if event.event_type in {"failure", "interruption"}:
-            failed_task = self._task_for_stage_event(event)
-            if failed_task is None:
-                return
-            failed_task.status = (
-                "failed" if event.event_type == "failure" else "interrupted"
-            )
-            failed_task.failure_category = event.failure_category
-            failed_task.failure_message = event.failure_message
-            failed_task.finished_at = event.timestamp
-            failed_task.last_updated_at = event.timestamp
-            if event.stage_name is not None:
-                stage = self._ensure_stage(failed_task, event.stage_name)
-                stage.status = failed_task.status
+            if event.event_type == "stage_finished":
+                finished_task = self._task_for_stage_event(event)
+                if finished_task is None or event.stage_name is None:
+                    return
+                stage = self._ensure_stage(finished_task, event.stage_name)
+                stage.status = event.status or stage.status
                 stage.finished_at = event.timestamp
                 stage.artifact_paths = _merge_paths(
                     stage.artifact_paths, list(event.artifact_paths)
                 )
                 stage.failure_category = event.failure_category
                 stage.failure_message = event.failure_message
-                if failed_task.current_stage_name == event.stage_name:
-                    failed_task.current_stage_name = None
-            self.state.current_stage_name = None
-            self._refresh_usage_totals()
+                finished_task.failure_category = event.failure_category
+                finished_task.failure_message = event.failure_message
+                finished_task.last_updated_at = event.timestamp
+                if finished_task.current_stage_name == event.stage_name:
+                    finished_task.current_stage_name = None
+                if self.state.current_stage_name == event.stage_name:
+                    self.state.current_stage_name = None
+                self._refresh_usage_totals()
+                state_changed = True
+                return
+            if event.event_type == "backend_completed":
+                current_task = self._current_task()
+                if current_task is None:
+                    return
+                current_task.last_updated_at = event.timestamp
+                if current_task.current_stage_name is not None:
+                    stage = self._ensure_stage(
+                        current_task, current_task.current_stage_name
+                    )
+                    stage.returncode = event.returncode
+                    stage.elapsed_seconds = event.elapsed_seconds
+                    stage.final_report_present = event.final_report_present
+                    if event.output_path is not None:
+                        stage.artifact_paths = _merge_paths(
+                            stage.artifact_paths, [event.output_path]
+                        )
+                    stage_usage = _copy_usage(event.total_usage)
+                    if stage_usage is not None:
+                        stage.token_usage = stage_usage
+                self._refresh_usage_totals()
+                state_changed = True
+                return
+            if event.event_type == "backend_tokens_updated":
+                current_task = self._current_task()
+                if current_task is None or current_task.current_stage_name is None:
+                    return
+                stage = self._ensure_stage(
+                    current_task, current_task.current_stage_name
+                )
+                stage.token_usage = _copy_usage(event.total_usage or event.stage_usage)
+                current_task.last_updated_at = event.timestamp
+                self._refresh_usage_totals()
+                state_changed = True
+                return
+            if event.event_type in {
+                "backend_started",
+                "backend_text",
+                "backend_tool_use",
+                "backend_step_started",
+                "backend_step_finished",
+                "backend_debug",
+            }:
+                self._append_log_entry(event)
+                state_changed = True
+                return
+            if event.event_type in {"failure", "interruption"}:
+                failed_task = self._task_for_stage_event(event)
+                if failed_task is None:
+                    return
+                failed_task.status = (
+                    "failed" if event.event_type == "failure" else "interrupted"
+                )
+                failed_task.failure_category = event.failure_category
+                failed_task.failure_message = event.failure_message
+                failed_task.finished_at = event.timestamp
+                failed_task.last_updated_at = event.timestamp
+                if event.stage_name is not None:
+                    stage = self._ensure_stage(failed_task, event.stage_name)
+                    stage.status = failed_task.status
+                    stage.finished_at = event.timestamp
+                    stage.artifact_paths = _merge_paths(
+                        stage.artifact_paths, list(event.artifact_paths)
+                    )
+                    stage.failure_category = event.failure_category
+                    stage.failure_message = event.failure_message
+                    if failed_task.current_stage_name == event.stage_name:
+                        failed_task.current_stage_name = None
+                self.state.current_stage_name = None
+                self._refresh_usage_totals()
+                state_changed = True
+        finally:
+            if state_changed:
+                self.notify_changed()
 
     def _apply_planned_tasks(
         self, planned_tasks: tuple[PlannedTaskObserverEntry, ...]

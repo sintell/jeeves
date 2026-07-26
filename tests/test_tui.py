@@ -118,6 +118,55 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
     asyncio.run(run())
 
 
+def test_mounted_layout_refreshes_when_state_store_changes() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            store.state.status = "running"
+            store.state.tasks = [
+                TuiTaskState(
+                    issue_file=Path("/tmp/issues/041.md"),
+                    issue_title="Build Textual two-column layout",
+                    source_order=0,
+                    acceptance_completed=3,
+                    acceptance_total=5,
+                    status="in_progress",
+                    current_stage_name="building",
+                ),
+            ]
+            store.state.selected_task_index = 0
+            store.state.current_task_index = 0
+            store.notify_changed()
+            await pilot.pause()
+
+            task_cards = [
+                widget
+                for widget in app.query(Static)
+                if widget.has_class("task-card")
+            ]
+            detail_placeholder = app.query_one("#detail-placeholder", Static)
+            footer = app.query_one("#harness-footer", Static)
+
+            assert len(task_cards) == 1
+            assert str(task_cards[0].renderable) == (
+                "Build Textual two-column layout\n"
+                "Status: in_progress\n"
+                "Acceptance: 3/5"
+            )
+            assert str(detail_placeholder.renderable) == (
+                "Build Textual two-column layout\n"
+                "Current stage: building\n"
+                "Live progress panel will attach here."
+            )
+            assert str(footer.renderable) == (
+                "Status: running | Tasks: 1 | Usage metrics pending"
+            )
+
+    asyncio.run(run())
+
+
 def test_plain_terminal_module_remains_usable_without_constructing_tui() -> None:
     renderer = LiveMessageRenderer()
 
