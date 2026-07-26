@@ -855,12 +855,7 @@ class TuiPlannedTaskRefresher:
             self._last_snapshot_signature = ()
 
     def _remaining_planned_slots(self) -> int:
-        consumed_iterations = self._state_store.consumed_iterations_snapshot()
-        return max(
-            PLANNED_TASK_PREVIEW_LIMIT
-            - max(self._completed_iterations, consumed_iterations),
-            0,
-        )
+        return PLANNED_TASK_PREVIEW_LIMIT
 
     def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:
         snapshot = planned_issue_snapshot(

@@ -2637,7 +2637,7 @@ def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
     assert observer.events == []
 
 
-def test_tui_planned_task_refresher_uses_live_task_capacity(
+def test_tui_planned_task_refresher_keeps_full_preview_after_completed_tasks(
     tmp_path: Path,
 ) -> None:
     issues_dir = tmp_path / "issues"
@@ -2647,14 +2647,12 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
     first_issue = issues_dir / "053-first.md"
     second_issue = issues_dir / "054-second.md"
     third_issue = issues_dir / "055-third.md"
-    fourth_issue = issues_dir / "056-fourth.md"
     observer = CollectingObserver()
     state_store = TuiSessionStateStore()
 
     for issue_file, title in (
         (first_issue, "First"),
         (second_issue, "Second"),
-        (third_issue, "Third"),
     ):
         issue_file.write_text(
             f"# Issue {issue_file.stem.split('-')[0]}: {title}\n"
@@ -2689,11 +2687,11 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
             status="review_done",
         )
     )
-    fourth_issue.write_text(
-        "# Issue 56: Fourth\n"
+    third_issue.write_text(
+        "# Issue 55: Third\n"
         "- **Status**: Open\n"
         "- **Acceptance criteria**:\n"
-        "  - [ ] Fourth task\n",
+        "  - [ ] Third task\n",
         encoding="utf-8",
     )
 
@@ -2701,10 +2699,11 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
     assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
         "First",
         "Second",
+        "Third",
     ]
 
 
-def test_tui_planned_task_refresher_reads_consumed_iterations_from_snapshot(
+def test_tui_planned_task_refresher_keeps_full_preview_with_in_progress_tasks(
     tmp_path: Path,
 ) -> None:
     issues_dir = tmp_path / "issues"
@@ -2720,7 +2719,6 @@ def test_tui_planned_task_refresher_reads_consumed_iterations_from_snapshot(
     for issue_file, title in (
         (first_issue, "First"),
         (second_issue, "Second"),
-        (third_issue, "Third"),
     ):
         issue_file.write_text(
             f"# Issue {issue_file.stem.split('-')[0]}: {title}\n"
@@ -2758,7 +2756,6 @@ def test_tui_planned_task_refresher_reads_consumed_iterations_from_snapshot(
     third_issue.write_text(
         "# Issue 55: Third\n"
         "- **Status**: Open\n"
-        "- **Problem**: Changed body only\n"
         "- **Acceptance criteria**:\n"
         "  - [ ] Third task\n",
         encoding="utf-8",
@@ -2770,6 +2767,7 @@ def test_tui_planned_task_refresher_reads_consumed_iterations_from_snapshot(
     assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
         "First",
         "Second",
+        "Third",
     ]
 
 
