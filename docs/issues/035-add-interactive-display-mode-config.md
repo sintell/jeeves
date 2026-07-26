@@ -6,8 +6,8 @@
 - **Related issues**: Builds on decomposed runtime configuration from Issue 20. Prepares the CLI for Textual adoption in Issue 36 and final harness integration in Issue 45. Must preserve current plain terminal behavior from Issue 8.
 - **Problem**: Jeeves currently writes directly to stdout/stderr and has no explicit display-mode configuration. Adding a TUI without a stable mode switch would make tests, CI, logs, and noninteractive runs fragile.
 - **What to build**: Add runtime display-mode configuration and CLI flags that choose between plain output and interactive TUI output.
-- **Action plan**: Add display mode field to runtime config with `auto` default, thread `--tui`/`--no-tui` through CLI parsing and resume handling, resolve effective mode from stdout TTY without changing current behavior, cover config/CLI parsing and fallback cases in tests, update README usage, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added `display_mode` to `RuntimeConfig` with `auto` default and runtime resolution helper, wired mutually exclusive `--tui` and `--no-tui` flags through CLI parsing and resume loading, documented flags in README with explicit note that full TUI support waits for Issue 45, added CLI/config coverage for defaults, flag forcing, mutual exclusion, and TTY fallback, and kept full repo gates green after hardening git-based tests against host commit-signing config.
+- **Action plan**: Finish review-note follow-up by validating `display_mode` inside runtime config construction, keep flat `Config(display_mode=...)` path failing with same contract, add regression tests for invalid values, then rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `display_mode` to `RuntimeConfig` with `auto` default and runtime resolution helper, wired mutually exclusive `--tui` and `--no-tui` flags through CLI parsing and resume loading, documented flags in README with explicit note that full TUI support waits for Issue 45, added CLI/config coverage for defaults, flag forcing, mutual exclusion, and TTY fallback, and kept full repo gates green after hardening git-based tests against host commit-signing config. Review follow-up: runtime config and flat `Config(display_mode=...)` construction now reject invalid display-mode strings at runtime, with regression coverage for both paths; `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` pass.
 - **Acceptance criteria**:
   - [x] Runtime config records display mode as `auto`, `plain`, or `tui` without changing existing issue source, budget, resume, or OpenCode settings.
   - [x] CLI accepts `--tui` to force interactive mode and `--no-tui` to force current plain output mode.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Validate `RuntimeConfig.display_mode` and `Config(display_mode=...)` at runtime so only `auto`, `plain`, or `tui` are accepted, and add a regression test that rejects invalid values.
 - **Non-goals**: Do not add Textual, render screens, or change backend execution in this issue.

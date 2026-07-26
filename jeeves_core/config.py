@@ -3,9 +3,19 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 DisplayMode = Literal["auto", "plain", "tui"]
+VALID_DISPLAY_MODES = frozenset(("auto", "plain", "tui"))
+
+
+def validate_display_mode(display_mode: str) -> DisplayMode:
+    if display_mode not in VALID_DISPLAY_MODES:
+        expected = ", ".join(sorted(VALID_DISPLAY_MODES))
+        raise ValueError(
+            f"display_mode must be one of {expected}; got {display_mode!r}"
+        )
+    return cast(DisplayMode, display_mode)
 
 
 @dataclass(frozen=True)
@@ -63,6 +73,9 @@ class RuntimeConfig:
     quality_gates: tuple[str, ...] = ()
     redaction_patterns: tuple[str, ...] = ()
     worktree: WorktreeConfig = WorktreeConfig()
+
+    def __post_init__(self) -> None:
+        validate_display_mode(self.display_mode)
 
     def resolved_display_mode(
         self, *, stdout_isatty: bool | None = None

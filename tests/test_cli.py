@@ -366,6 +366,27 @@ def test_runtime_config_auto_display_mode_can_resolve_to_tui_on_tty() -> None:
     assert runtime.resolved_display_mode(stdout_isatty=True) == "tui"
 
 
+def test_runtime_config_rejects_invalid_display_mode() -> None:
+    with pytest.raises(ValueError, match="display_mode must be one of"):
+        RuntimeConfig(
+            instruction_file=Path("instructions.md"),
+            iterations=1,
+            debug=False,
+            keep_temp=False,
+            display_mode=cast(Any, "loud"),
+        )
+
+
+def test_config_rejects_invalid_display_mode() -> None:
+    with pytest.raises(ValueError, match="display_mode must be one of"):
+        Config(
+            issues_file=Path("docs/issues.md"),
+            instruction_file=Path("instructions.md"),
+            iterations=1,
+            display_mode=cast(Any, "loud"),
+        )
+
+
 def test_parse_args_supports_dry_run_flags() -> None:
     config = parse_args(
         [
