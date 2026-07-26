@@ -1,13 +1,13 @@
 # Issue 37: Add session task planning snapshot
 
 - **Type**: Harness planning
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 17
 - **Related issues**: Builds on parsed Markdown issue sections from Issue 17. Complements dry-run planning in Issue 31 but must not implement dry-run execution semantics. Feeds task-card state in Issue 40 and Issue 42.
 - **Problem**: The desired TUI left column needs a list of all tasks planned for the current session, but the current loop calls `find_next_issue` one iteration at a time after previous agents may have edited issue files.
 - **What to build**: Add a read-only planning snapshot helper that previews the next actionable issues for the requested iteration count before backend work starts.
-- **Action plan**: Add read-only issue-planning snapshot helper in `jeeves_core/issues.py` that reuses current actionable-issue filtering and source ordering, expose per-entry heading/title/status/order plus acceptance summary counts, cover single-file and directory sources including terminal review-note cases and iteration limiting in `tests/test_issues.py`, document README snapshot behavior, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added read-only `planned_issue_snapshot` helper in `jeeves_core/issues.py` that previews actionable issues in live selection order while preserving each issue's 1-based source order and acceptance summary counts, expanded issue-selection tests for single-file and directory sources plus terminal review-note filtering and iteration limiting, documented README that planned TUI list is pre-run snapshot only, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Make `planned_issue_snapshot` optionally lock-aware without acquiring or mutating locks, reuse current issue-title identity so snapshot skips issues locked by other runs but keeps same-run resume entries, cover skip/include lock cases in tests, refresh README snapshot note, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added optional lock-aware filtering to read-only `planned_issue_snapshot` so session planning can exclude issues already locked by other runs while still keeping same-run resume entries, added lock-focused snapshot coverage in `tests/test_issue_locks.py`, refreshed README snapshot behavior note, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] A planning helper returns up to `RuntimeConfig.iterations` planned issue entries from the configured issue source.
   - [x] Each planned entry includes issue file path, heading, display title, original order, status text when present, and acceptance criteria summary counts.
@@ -20,4 +20,5 @@
   - [x] `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Make `planned_issue_snapshot` reflect `find_next_issue_with_lock` skip behavior, or explicitly exclude locked issues before using it as the session's planned-task list.
 - **Non-goals**: Do not add TUI rendering, issue locking, dry-run mode, or manifest schema changes in this issue.

@@ -15,7 +15,7 @@ from jeeves_core.issue_locks import (
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues import find_next_issue_with_lock
+from jeeves_core.issues import find_next_issue_with_lock, planned_issue_snapshot
 
 
 def write_issue(path: Path, content: str) -> Path:
@@ -206,3 +206,88 @@ def test_find_next_issue_with_lock_refuses_when_all_actionable_issues_are_locked
 
     assert len(error.value.conflicts) == 1
     assert "issue lock exists" in error.value.conflicts[0].reason
+
+
+def test_planned_issue_snapshot_skips_locked_issue_for_other_run(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issue(
+        tmp_path / "issues.md",
+        """
+        # Issue 30: Locked first
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] First task
+
+        # Issue 31: Available second
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Second task
+        """,
+    )
+    manager = IssueLockManager(tmp_path / "locks")
+    first_owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    snapshot_owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+    manager.acquire(
+        issue_file=issues_file,
+        issue_title="Locked first",
+        owner=first_owner,
+    )
+
+    planned = planned_issue_snapshot(
+        IssueSourceConfig(issues_file, None),
+        iterations=2,
+        lock_manager=manager,
+        owner=snapshot_owner,
+    )
+
+    assert [entry.heading for entry in planned] == ["# Issue 31: Available second"]
+
+
+def test_planned_issue_snapshot_keeps_issue_locked_by_same_run(tmp_path: Path) -> None:
+    issues_file = write_issue(
+        tmp_path / "issues.md",
+        """
+        # Issue 30: Resume locked issue
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] First task
+
+        # Issue 31: Available second
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Second task
+        """,
+    )
+    manager = IssueLockManager(tmp_path / "locks")
+    owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    manager.acquire(
+        issue_file=issues_file,
+        issue_title="Resume locked issue",
+        owner=owner,
+    )
+
+    planned = planned_issue_snapshot(
+        IssueSourceConfig(issues_file, None),
+        iterations=2,
+        lock_manager=manager,
+        owner=owner,
+    )
+
+    assert [entry.heading for entry in planned] == [
+        "# Issue 30: Resume locked issue",
+        "# Issue 31: Available second",
+    ]

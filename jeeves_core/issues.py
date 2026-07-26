@@ -220,17 +220,32 @@ def issue_source_description(config: IssueSourceConfig) -> str:
 
 
 def planned_issue_snapshot(
-    config: IssueSourceConfig, *, iterations: int
+    config: IssueSourceConfig,
+    *,
+    iterations: int,
+    lock_manager: IssueLockManager | None = None,
+    owner: IssueLockOwner | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     files = issue_files(config)
     priority_entries = list(
-        _planned_issue_entries(files, priority=NEXT_ISSUE_PRIORITY)
+        _planned_issue_entries(
+            files,
+            priority=NEXT_ISSUE_PRIORITY,
+            lock_manager=lock_manager,
+            owner=owner,
+        )
     )
     if len(priority_entries) >= iterations:
         return tuple(priority_entries[:iterations])
 
     general_entries = list(
-        _planned_issue_entries(files, priority=None, skip_priority=True)
+        _planned_issue_entries(
+            files,
+            priority=None,
+            skip_priority=True,
+            lock_manager=lock_manager,
+            owner=owner,
+        )
     )
     return tuple((priority_entries + general_entries)[:iterations])
 
@@ -310,7 +325,12 @@ def _iter_issue_section_entries(files: list[Path]) -> tuple[_IssueSectionEntry, 
 
 
 def _planned_issue_entries(
-    files: list[Path], *, priority: str | None, skip_priority: bool = False
+    files: list[Path],
+    *,
+    priority: str | None,
+    skip_priority: bool = False,
+    lock_manager: IssueLockManager | None = None,
+    owner: IssueLockOwner | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     planned: list[PlannedIssueEntry] = []
     for entry in _iter_issue_section_entries(files):
@@ -319,6 +339,12 @@ def _planned_issue_entries(
         if priority is not None and not issue_priority_matches(entry.section, priority):
             continue
         if not is_actionable_issue_section(entry.section):
+            continue
+        if not _issue_entry_available_for_snapshot(
+            entry,
+            lock_manager=lock_manager,
+            owner=owner,
+        ):
             continue
         planned.append(
             PlannedIssueEntry(
@@ -331,6 +357,26 @@ def _planned_issue_entries(
             )
         )
     return tuple(planned)
+
+
+def _issue_entry_available_for_snapshot(
+    entry: _IssueSectionEntry,
+    *,
+    lock_manager: IssueLockManager | None,
+    owner: IssueLockOwner | None,
+) -> bool:
+    if lock_manager is None:
+        return True
+    issue_title = entry.section.display_title
+    lock_path = lock_manager.lock_path_for_issue(entry.issue_file, issue_title)
+    if not lock_path.exists():
+        return True
+    record = lock_manager.read(lock_path)
+    if record is None:
+        return False
+    if owner is not None and record.run_id == owner.run_id:
+        return True
+    return False
 
 
 def _locked_issue_conflicts(

@@ -215,31 +215,35 @@ For every iteration, Jeeves:
    Upcoming TUI planned-task list is read-only pre-run snapshot of up to requested
    iteration count. Jeeves still re-reads issue source and selects live next issue
    at execution time, so displayed plan may be reconciled if issue files change.
-2. If `--dry-run` is set, prints the selected issue, planned stages, optional
+2. Upcoming TUI planned-task list should exclude issues already locked by other
+   runs when same run owner and lock directory are available, but it remains a
+   read-only pre-run snapshot that may still reconcile if issue files or locks
+   change during execution.
+3. If `--dry-run` is set, prints the selected issue, planned stages, optional
    artifact destinations, and backend command summary, then exits without
    starting OpenCode, creating logs, locks, or manifests.
-3. Builds a prompt from the instruction file and issue section.
-4. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
-5. Runs prompts with `opencode run --attach` against that server.
-6. Streams live assistant text to the terminal.
-7. Writes raw opencode output to a temporary file.
-8. Requires a final implementation report beginning with `Implemented issue`.
-9. Optionally runs harness-owned quality gate commands before review; failed
-   gates stop run with `validation_failed` and store stdout/stderr artifacts.
-10. Validates implementation postconditions by checking the reported branch and
+4. Builds a prompt from the instruction file and issue section.
+5. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
+6. Runs prompts with `opencode run --attach` against that server.
+7. Streams live assistant text to the terminal.
+8. Writes raw opencode output to a temporary file.
+9. Requires a final implementation report beginning with `Implemented issue`.
+10. Optionally runs harness-owned quality gate commands before review; failed
+    gates stop run with `validation_failed` and store stdout/stderr artifacts.
+11. Validates implementation postconditions by checking the reported branch and
     commit against repository state in same worktree where agent ran, requiring
     HEAD to match the reported implementation commit, and confirming the selected
     issue section changed.
-11. Re-reads the completed issue section.
-12. Runs a review prompt against the latest commit on the same server.
-13. Requires a final review report beginning with `Reviewed issue`.
-14. Validates review postconditions by checking the reviewed commit exists and
+12. Re-reads the completed issue section.
+13. Runs a review prompt against the latest commit on the same server.
+14. Requires a final review report beginning with `Reviewed issue`.
+15. Validates review postconditions by checking the reviewed commit exists and
     still matches the recorded implementation commit.
-15. Records token usage, elapsed time, harness-owned gate results,
+16. Records token usage, elapsed time, harness-owned gate results,
      postcondition results, original cwd, execution cwd, worktree branch,
      issue identity, issue status history, optional lock reference, and
      issue-file path handling in `jeeves.log` and `run-manifest.json`.
-16. Checks configured token and optional cost budgets before each new stage and
+17. Checks configured token and optional cost budgets before each new stage and
      after each completed stage, then stops with `budget_exceeded` if a limit is
      already breached.
 
