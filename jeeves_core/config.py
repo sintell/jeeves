@@ -62,9 +62,9 @@ class IssueSourceConfig:
 @dataclass(frozen=True)
 class RuntimeConfig:
     instruction_file: Path
-    iterations: int
-    debug: bool
-    keep_temp: bool
+    iterations: int | None = None
+    debug: bool = False
+    keep_temp: bool = False
     display_mode: DisplayMode = "auto"
     dry_run: bool = False
     dry_run_artifact_dir: Path | None = None
@@ -153,10 +153,9 @@ class Config:
                     "use either composed config objects or flat Config fields, not both"
                 )
         else:
-            if instruction_file is None or iterations is None:
+            if instruction_file is None:
                 raise TypeError(
-                    "instruction_file and iterations are required "
-                    "for flat Config construction"
+                    "instruction_file is required for flat Config construction"
                 )
             issue_source = IssueSourceConfig(
                 issues_file=issues_file,
@@ -203,7 +202,7 @@ class Config:
         return self.runtime.instruction_file
 
     @property
-    def iterations(self) -> int:
+    def iterations(self) -> int | None:
         return self.runtime.iterations
 
     @property

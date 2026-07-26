@@ -343,7 +343,7 @@ def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
         """,
     )
 
-    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), iterations=1)
+    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), limit=1)
 
     assert len(planned) == 1
     assert planned[0].issue_file == issues_file
@@ -397,7 +397,7 @@ def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source
         """,
     )
 
-    planned = planned_issue_snapshot(IssueSourceConfig(None, tmp_path), iterations=2)
+    planned = planned_issue_snapshot(IssueSourceConfig(None, tmp_path), limit=2)
 
     assert [entry.issue_file for entry in planned] == [priority_issue, first_issue]
     assert [entry.heading for entry in planned] == [
@@ -434,7 +434,7 @@ def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
         """,
     )
 
-    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), iterations=5)
+    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), limit=5)
 
     assert [entry.heading for entry in planned] == [
         "# Issue 2: Closed review fix",

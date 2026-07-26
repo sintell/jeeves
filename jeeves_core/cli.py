@@ -42,6 +42,7 @@ from jeeves_core.issues import (
     planned_issue_snapshot,
 )
 from jeeves_core.loop import (
+    PLANNED_TASK_PREVIEW_LIMIT,
     InterruptedRunError,
     ResumeValidationError,
     build_stage_artifact_path,
@@ -406,7 +407,11 @@ def _config_from_resume_manifest(
     if resume_args.resume is not None:
         on_error("stored resume command cannot include --resume")
     try:
-        resumed = _parse_config_args(resume_args, base_dir=manifest.cwd)
+        resumed = _parse_config_args(
+            resume_args,
+            base_dir=manifest.cwd,
+            allow_legacy_iterations=True,
+        )
     except argparse.ArgumentError as error:
         on_error(str(error))
         raise AssertionError("unreachable") from error
@@ -414,7 +419,6 @@ def _config_from_resume_manifest(
         issue_source=resumed.issue_source,
         runtime=RuntimeConfig(
             instruction_file=resumed.runtime.instruction_file,
-            iterations=resumed.runtime.iterations,
             debug=resumed.runtime.debug,
             keep_temp=resumed.runtime.keep_temp,
             display_mode=resumed.runtime.display_mode,
@@ -589,7 +593,10 @@ def load_quality_gate_commands(path: Path) -> tuple[str, ...]:
 
 
 def _parse_config_args(
-    args: argparse.Namespace, *, base_dir: Path | None = None
+    args: argparse.Namespace,
+    *,
+    base_dir: Path | None = None,
+    allow_legacy_iterations: bool = False,
 ) -> Config:
     issues_file = args.issues_file
     issues_dir = args.issues_dir
@@ -605,27 +612,38 @@ def _parse_config_args(
         )
 
     if issues_file is not None or issues_dir is not None:
-        if len(args.paths) != 2:
+        if len(args.paths) == 1:
+            instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+        elif allow_legacy_iterations and len(args.paths) == 2:
+            instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+            try:
+                positive_int(args.paths[1])
+            except argparse.ArgumentTypeError as error:
+                raise argparse.ArgumentError(
+                    None, f"argument ITERATIONS: {error}"
+                ) from error
+        else:
             raise argparse.ArgumentError(
                 None,
-                "expected INSTRUCTION_FILE ITERATIONS with --issues-file or "
-                "--issues-dir",
+                "expected INSTRUCTION_FILE with --issues-file or --issues-dir",
             )
-        instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-        iterations_arg = args.paths[1]
     else:
-        if len(args.paths) != 3:
+        if len(args.paths) == 2:
+            issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+            instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
+        elif allow_legacy_iterations and len(args.paths) == 3:
+            issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
+            instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
+            try:
+                positive_int(args.paths[2])
+            except argparse.ArgumentTypeError as error:
+                raise argparse.ArgumentError(
+                    None, f"argument ITERATIONS: {error}"
+                ) from error
+        else:
             raise argparse.ArgumentError(
-                None, "expected ISSUES_FILE INSTRUCTION_FILE ITERATIONS"
+                None, "expected ISSUES_FILE INSTRUCTION_FILE"
             )
-        issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-        instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
-        iterations_arg = args.paths[2]
-
-    try:
-        iterations = positive_int(iterations_arg)
-    except argparse.ArgumentTypeError as error:
-        raise argparse.ArgumentError(None, f"argument ITERATIONS: {error}") from error
 
     quality_gates_file = args.quality_gates_file
     if quality_gates_file is not None and base_dir is not None:
@@ -651,7 +669,6 @@ def _parse_config_args(
         ),
         runtime=RuntimeConfig(
             instruction_file=instruction_file,
-            iterations=iterations,
             debug=args.debug,
             keep_temp=args.keep_temp,
             display_mode=args.display_mode,
@@ -837,10 +854,10 @@ class TuiPlannedTaskRefresher:
         else:
             self._last_snapshot_signature = ()
 
-    def _remaining_iterations(self) -> int:
+    def _remaining_planned_slots(self) -> int:
         consumed_iterations = self._state_store.consumed_iterations_snapshot()
         return max(
-            self._config.runtime.iterations
+            PLANNED_TASK_PREVIEW_LIMIT
             - max(self._completed_iterations, consumed_iterations),
             0,
         )
@@ -848,7 +865,7 @@ class TuiPlannedTaskRefresher:
     def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:
         snapshot = planned_issue_snapshot(
             self._config.issue_source,
-            iterations=self._remaining_iterations(),
+            limit=self._remaining_planned_slots(),
             lock_manager=self._lock_manager,
             owner=None,
         )
@@ -868,7 +885,7 @@ class TuiPlannedTaskRefresher:
 
         snapshot = planned_issue_snapshot(
             self._config.issue_source,
-            iterations=self._remaining_iterations(),
+            limit=self._remaining_planned_slots(),
             lock_manager=self._lock_manager,
             owner=None,
         )
@@ -1204,8 +1221,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
         prog=Path(sys.argv[0]).name,
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
-            "INSTRUCTION_FILE ITERATIONS\n"
-            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE ITERATIONS\n"
+            "INSTRUCTION_FILE\n"
+            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE\n"
             "       %(prog)s --resume MANIFEST_PATH"
         ),
         description="Run opencode against incomplete issues from issue markdown files.",

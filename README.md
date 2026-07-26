@@ -6,8 +6,8 @@ next actionable issue, asks opencode to implement exactly that issue, then runs 
 second opencode pass to review the latest commit.
 
 The intended workflow is simple: keep a project backlog in markdown, describe how
-tasks should be handled in an instruction file, and let Jeeves process one or more
-issues end-to-end.
+tasks should be handled in an instruction file, and let Jeeves keep processing
+actionable issues until none remain or you stop it.
 
 ## Features
 
@@ -46,21 +46,20 @@ Run Jeeves from inside git repository. Harness exits before starting OpenCode if
 current working directory is not in repo.
 
 ```sh
-./jeeves.py --issues-file ISSUES.md instructions.md ITERATIONS
-./jeeves.py --issues-dir issues/ instructions.md ITERATIONS
+./jeeves.py --issues-file ISSUES.md instructions.md
+./jeeves.py --issues-dir issues/ instructions.md
 ```
 
 Example:
 
 ```sh
-./jeeves.py backlog.md instructions.md 1
+./jeeves.py backlog.md instructions.md
 ```
 
 Arguments:
 
 - `ISSUES.md`: markdown file containing issue sections.
 - `instructions.md`: task-handling instructions passed to opencode.
-- `ITERATIONS`: number of issues to process.
 
 Options:
 
@@ -107,15 +106,15 @@ Options:
 Example with options:
 
 ```sh
-./jeeves.py backlog.md instructions.md 3 --model openai/gpt-5.5 --keep-temp
-./jeeves.py --issues-dir docs/issues instructions.md 1 --dry-run
-./jeeves.py --issues-dir docs/issues instructions.md 1 \
+./jeeves.py backlog.md instructions.md --model openai/gpt-5.5 --keep-temp
+./jeeves.py --issues-dir docs/issues instructions.md --dry-run
+./jeeves.py --issues-dir docs/issues instructions.md \
   --dry-run --dry-run-artifact-dir .jeeves-preview
-./jeeves.py --issues-dir docs/issues instructions.md 1 \
+./jeeves.py --issues-dir docs/issues instructions.md \
   --quality-gate "poetry run pytest" \
   --quality-gate "poetry run ruff check ." \
   --quality-gate "poetry run mypy"
-./jeeves.py --issues-dir docs/issues instructions.md 1 \
+./jeeves.py --issues-dir docs/issues instructions.md \
   --worktree-dir .jeeves-worktrees
 ```
 

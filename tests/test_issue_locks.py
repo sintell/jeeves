@@ -331,7 +331,7 @@ def test_planned_issue_snapshot_skips_locked_issue_for_other_run(
 
     planned = planned_issue_snapshot(
         IssueSourceConfig(issues_file, None),
-        iterations=2,
+        limit=2,
         lock_manager=manager,
         owner=snapshot_owner,
     )
@@ -369,7 +369,7 @@ def test_planned_issue_snapshot_keeps_issue_locked_by_same_run(tmp_path: Path) -
 
     planned = planned_issue_snapshot(
         IssueSourceConfig(issues_file, None),
-        iterations=2,
+        limit=2,
         lock_manager=manager,
         owner=owner,
     )

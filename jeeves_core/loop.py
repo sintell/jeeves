@@ -465,6 +465,9 @@ def issue_lock_owner(manifest: RunManifest) -> IssueLockOwner:
     )
 
 
+PLANNED_TASK_PREVIEW_LIMIT = 3
+
+
 def emit_planned_snapshot_event(
     *,
     observer: HarnessObserver,
@@ -1343,7 +1346,7 @@ def run_stage(
     )
 
     stage_label = spec.name.capitalize()
-    log.line(f"=== {stage_label} {iteration_number}/{config.runtime.iterations} ===")
+    log.line(f"=== {stage_label} {iteration_number} ===")
     log.line(f"{stage_label} prompt: {prompt_snapshot}")
     log.line(f"{stage_label} output: {output_tmp}")
     if persisted_result is not None:
@@ -1880,7 +1883,7 @@ def run_selected_iteration(
         state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
 
-    log.line(f"=== Iteration {iteration_number}/{config.runtime.iterations} ===")
+    log.line(f"=== Iteration {iteration_number} ===")
     log.line(f"Issue: {issue_heading}")
     log.line(f"Issue file: {issue_file}")
     log.line(f"Original cwd: {manifest.cwd}")
@@ -2122,7 +2125,7 @@ def run_loop(
         manifest=manifest,
         snapshot=planned_issue_snapshot(
             config.issue_source,
-            iterations=max(config.runtime.iterations - completed, 0),
+            limit=PLANNED_TASK_PREVIEW_LIMIT,
             lock_manager=lock_manager,
             owner=lock_owner,
         ),
@@ -2169,7 +2172,7 @@ def run_loop(
         completed += 1
         manifest.record_completed_iterations(completed)
 
-    while completed < config.runtime.iterations:
+    while True:
         try:
             issue = find_next_issue_with_lock(
                 config.issue_source,

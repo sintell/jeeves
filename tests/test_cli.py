@@ -82,7 +82,7 @@ def make_config(
     issues_file: Path | None,
     issues_dir: Path | None,
     instruction_file: Path,
-    iterations: int,
+    iterations: int | None = None,
     model: str = "openai/gpt-5.4",
     debug: bool = False,
     keep_temp: bool = False,
@@ -300,12 +300,12 @@ def test_parse_args_supports_legacy_positional_form(
 ) -> None:
     monkeypatch.setenv("PATH", "")
 
-    config = parse_args(["docs/issues.md", "instructions.md", "3"])
+    config = parse_args(["docs/issues.md", "instructions.md"])
 
     assert config.issues_file == Path("docs/issues.md")
     assert config.issues_dir is None
     assert config.instruction_file == Path("instructions.md")
-    assert config.iterations == 3
+    assert config.iterations is None
     assert config.model == "openai/gpt-5.4"
     assert config.debug is False
     assert config.keep_temp is False
@@ -315,7 +315,6 @@ def test_parse_args_supports_legacy_positional_form(
     )
     assert config.runtime == RuntimeConfig(
         instruction_file=Path("instructions.md"),
-        iterations=3,
         debug=False,
         keep_temp=False,
         budgets=BudgetConfig(),
@@ -324,11 +323,10 @@ def test_parse_args_supports_legacy_positional_form(
     assert config.opencode == OpenCodeConfig(model="openai/gpt-5.4")
 
 
-def test_public_config_supports_legacy_flat_constructor() -> None:
+def test_public_config_supports_flat_constructor_without_iterations() -> None:
     config = Config(
         issues_file=Path("docs/issues.md"),
         instruction_file=Path("instructions.md"),
-        iterations=3,
         model="test-model",
         debug=True,
         keep_temp=True,
@@ -340,7 +338,6 @@ def test_public_config_supports_legacy_flat_constructor() -> None:
     )
     assert config.runtime == RuntimeConfig(
         instruction_file=Path("instructions.md"),
-        iterations=3,
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
@@ -349,12 +346,12 @@ def test_public_config_supports_legacy_flat_constructor() -> None:
     assert config.opencode == OpenCodeConfig(model="test-model")
 
 
-def test_public_config_supports_legacy_positional_constructor() -> None:
+def test_public_config_supports_positional_constructor_without_iterations() -> None:
     config = Config(
         Path("docs/issues.md"),
         None,
         Path("instructions.md"),
-        3,
+        None,
         "test-model",
         True,
         True,
@@ -366,7 +363,6 @@ def test_public_config_supports_legacy_positional_constructor() -> None:
     )
     assert config.runtime == RuntimeConfig(
         instruction_file=Path("instructions.md"),
-        iterations=3,
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
@@ -376,21 +372,21 @@ def test_public_config_supports_legacy_positional_constructor() -> None:
 
 
 def test_parse_args_supports_issues_file_flag_form() -> None:
-    config = parse_args(["--issues-file", "docs/issues.md", "instructions.md", "2"])
+    config = parse_args(["--issues-file", "docs/issues.md", "instructions.md"])
 
     assert config.issues_file == Path("docs/issues.md")
     assert config.issues_dir is None
     assert config.instruction_file == Path("instructions.md")
-    assert config.iterations == 2
+    assert config.iterations is None
 
 
 def test_parse_args_supports_issues_dir_flag_form() -> None:
-    config = parse_args(["--issues-dir", "docs/issues", "instructions.md", "4"])
+    config = parse_args(["--issues-dir", "docs/issues", "instructions.md"])
 
     assert config.issues_file is None
     assert config.issues_dir == Path("docs/issues")
     assert config.instruction_file == Path("instructions.md")
-    assert config.iterations == 4
+    assert config.iterations is None
 
 
 def test_parse_args_supports_optional_flags_and_model() -> None:
@@ -401,10 +397,9 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
             "--model",
             "test-model",
             "--debug",
-            "--keep-temp",
-            "instructions.md",
-            "5",
-        ]
+                "--keep-temp",
+                "instructions.md",
+            ]
     )
 
     assert config.model == "test-model"
@@ -415,7 +410,7 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
 
 def test_parse_args_supports_tui_flag() -> None:
     config = parse_args(
-        ["--issues-file", "docs/issues.md", "--tui", "instructions.md", "1"]
+        ["--issues-file", "docs/issues.md", "--tui", "instructions.md"]
     )
 
     assert config.runtime.display_mode == "tui"
@@ -423,7 +418,7 @@ def test_parse_args_supports_tui_flag() -> None:
 
 def test_parse_args_supports_no_tui_flag() -> None:
     config = parse_args(
-        ["--issues-file", "docs/issues.md", "--no-tui", "instructions.md", "1"]
+        ["--issues-file", "docs/issues.md", "--no-tui", "instructions.md"]
     )
 
     assert config.runtime.display_mode == "plain"
@@ -440,7 +435,6 @@ def test_parse_args_rejects_conflicting_display_mode_flags(
                 "--tui",
                 "--no-tui",
                 "instructions.md",
-                "1",
             ]
         )
 
@@ -451,7 +445,6 @@ def test_parse_args_rejects_conflicting_display_mode_flags(
 def test_runtime_config_auto_display_mode_falls_back_when_stdout_not_tty() -> None:
     runtime = RuntimeConfig(
         instruction_file=Path("instructions.md"),
-        iterations=1,
         debug=False,
         keep_temp=False,
     )
@@ -463,7 +456,6 @@ def test_runtime_config_auto_display_mode_falls_back_when_stdout_not_tty() -> No
 def test_runtime_config_auto_display_mode_can_resolve_to_tui_on_tty() -> None:
     runtime = RuntimeConfig(
         instruction_file=Path("instructions.md"),
-        iterations=1,
         debug=False,
         keep_temp=False,
     )
@@ -638,7 +630,6 @@ def test_parse_args_supports_dry_run_flags() -> None:
             "--dry-run-artifact-dir",
             "tmp/preview",
             "instructions.md",
-            "5",
         ]
     )
 
@@ -659,11 +650,10 @@ def test_parse_args_supports_budget_flags() -> None:
             "0.25",
             "--max-run-cost",
             "0.5",
-            "--token-price-per-million",
-            "3.5",
-            "instructions.md",
-            "1",
-        ]
+                "--token-price-per-million",
+                "3.5",
+                "instructions.md",
+            ]
     )
 
     assert config.runtime.budgets == BudgetConfig(
@@ -681,12 +671,11 @@ def test_parse_args_supports_quality_gate_flags() -> None:
             "--issues-file",
             "docs/issues.md",
             "--quality-gate",
-            "poetry run pytest",
-            "--quality-gate",
-            "poetry run ruff check .",
-            "instructions.md",
-            "1",
-        ]
+                "poetry run pytest",
+                "--quality-gate",
+                "poetry run ruff check .",
+                "instructions.md",
+            ]
     )
 
     assert config.runtime.quality_gates == (
@@ -706,11 +695,10 @@ def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
         [
             "--issues-file",
             "docs/issues.md",
-            "--quality-gates-file",
-            str(quality_gates_file),
-            "instructions.md",
-            "1",
-        ]
+                "--quality-gates-file",
+                str(quality_gates_file),
+                "instructions.md",
+            ]
     )
 
     assert config.runtime.quality_gates == (
@@ -725,12 +713,11 @@ def test_parse_args_supports_redaction_patterns() -> None:
             "--issues-file",
             "docs/issues.md",
             "--redaction-pattern",
-            "TOPSECRET-[0-9]+",
-            "--redaction-pattern",
-            "internal-[a-z]+",
-            "instructions.md",
-            "1",
-        ]
+                "TOPSECRET-[0-9]+",
+                "--redaction-pattern",
+                "internal-[a-z]+",
+                "instructions.md",
+            ]
     )
 
     assert config.runtime.redaction_patterns == (
@@ -756,7 +743,30 @@ def test_parse_args_supports_resume_manifest_form(tmp_path: Path) -> None:
 
     assert config.issues_file == issue_file
     assert config.instruction_file == instruction_file
-    assert config.iterations == 2
+    assert config.iterations is None
+    assert config.runtime.resume_manifest == manifest.path
+
+
+def test_parse_args_resume_supports_legacy_positional_manifest_inputs(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "docs" / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.parent.mkdir()
+    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=["docs/issues.md", "instructions.md", "2"],
+        repository_root=tmp_path,
+    )
+
+    config = parse_args(["--resume", str(manifest.path)])
+
+    assert config.issues_file == issue_file
+    assert config.instruction_file == instruction_file
+    assert config.iterations is None
     assert config.runtime.resume_manifest == manifest.path
 
 
@@ -804,7 +814,7 @@ def test_parse_args_rejects_non_finite_budget_floats(
     flag: str, value: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args([flag, value, "docs/issues.md", "instructions.md", "1"])
+        parse_args([flag, value, "docs/issues.md", "instructions.md"])
 
     assert excinfo.value.code == 2
     assert "must be a positive number" in capsys.readouterr().err
@@ -882,7 +892,6 @@ def test_parse_args_rejects_both_issue_source_flags(
                 "--issues-dir",
                 "docs/issues",
                 "instructions.md",
-                "1",
             ]
         )
 
@@ -890,15 +899,21 @@ def test_parse_args_rejects_both_issue_source_flags(
     assert "use exactly one of --issues-file or --issues-dir" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("iterations", ["0", "-1", "nope"])
-def test_parse_args_rejects_invalid_iterations(
-    iterations: str, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["docs/issues.md", "instructions.md", "1"],
+        ["--issues-file", "docs/issues.md", "instructions.md", "1"],
+    ],
+)
+def test_parse_args_rejects_extra_new_run_iteration_arg(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["docs/issues.md", "instructions.md", iterations])
+        parse_args(argv)
 
     assert excinfo.value.code == 2
-    assert "argument ITERATIONS: must be a positive integer" in capsys.readouterr().err
+    assert "expected" in capsys.readouterr().err
 
 
 def test_validate_config_accepts_git_repo_with_readable_issue_file(
@@ -1122,7 +1137,6 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
             "--dry-run-artifact-dir",
             str(preview_dir),
             str(instruction_file),
-            "1",
         ]
     )
 
@@ -1132,6 +1146,7 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     assert f"Issue file: {issue_file}" in output
     assert "Issue title: Add dry-run planning mode" in output
     assert "Stages: implementation, review" in output
+    assert "Iteration" not in output
     assert f"Artifact dir: {preview_dir}" in output
     assert "implementation prompt snapshot:" in output
     assert "iteration-001-implement.prompt.md" in output
@@ -1169,7 +1184,6 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
                 str(issue_file),
                 "--dry-run",
                 str(tmp_path / "missing-instructions.md"),
-                "1",
             ]
         )
 
@@ -1226,7 +1240,6 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
             str(issue_file),
             "--dry-run",
             str(instruction_file),
-            "1",
         ]
     )
 
@@ -1282,7 +1295,6 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
                 str(issue_file),
                 "--dry-run",
                 str(instruction_file),
-                "1",
             ]
         )
 
@@ -1351,7 +1363,6 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
                 str(issue_file),
                 "--dry-run",
                 str(instruction_file),
-                "1",
             ],
             observer=observer,
         )
@@ -1406,7 +1417,6 @@ def test_main_dry_run_invalid_lock_audit_reports_manual_action_path(
                 str(issue_file),
                 "--dry-run",
                 str(instruction_file),
-                "1",
             ]
         )
 
@@ -1636,7 +1646,7 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
         fake_run_configured_main,
     )
 
-    result = main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+    result = main(["--issues-file", str(issue_file), str(instruction_file)])
 
     assert result == 0
     assert len(calls) == 2
@@ -1655,7 +1665,6 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
         "--issues-file",
         str(issue_file),
         str(instruction_file),
-        "1",
     ]
     assert plain_config.runtime.resume_manifest is None
 
@@ -1777,7 +1786,7 @@ def test_main_plain_startup_skips_active_lock_recovery(
         fake_run_configured_main,
     )
 
-    result = main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+    result = main(["--issues-file", str(issue_file), str(instruction_file)])
 
     assert result == 0
     assert len(calls) == 1
@@ -1850,7 +1859,7 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(first_issue), str(instruction_file), "1"])
+        main(["--issues-file", str(first_issue), str(instruction_file)])
 
     assert excinfo.value.code == 1
     assert (
@@ -1909,7 +1918,7 @@ def test_main_plain_startup_classifies_invalid_stored_resume_args(
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(issue_file), str(instruction_file), "1"])
+        main(["--issues-file", str(issue_file), str(instruction_file)])
 
     assert excinfo.value.code == 1
     error_output = capsys.readouterr().err
@@ -2010,6 +2019,10 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
             return None
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: None,
+    )
 
     cli_module.auto_resume_startup_issue_locks(tmp_path, observer=CollectingObserver())
 
@@ -2686,7 +2699,8 @@ def test_tui_planned_task_refresher_uses_live_task_capacity(
 
     assert refresher.poll_once() is True
     assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
-        "First"
+        "First",
+        "Second",
     ]
 
 
@@ -4276,31 +4290,46 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    issue_file = tmp_path / "012-issue.md"
-    issue_text = "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
-    issue_file.write_text(issue_text, encoding="utf-8")
+    first_issue_file = tmp_path / "012-issue.md"
+    first_issue_text = (
+        "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
+    )
+    first_issue_file.write_text(first_issue_text, encoding="utf-8")
+    second_issue_file = tmp_path / "013-issue.md"
+    second_issue_text = (
+        "# Issue 13: Continue loop after first issue\n- **Status**: Open\n"
+    )
+    second_issue_file.write_text(second_issue_text, encoding="utf-8")
     config = make_config(
-        issues_file=issue_file,
+        issues_file=first_issue_file,
         issues_dir=None,
         instruction_file=instruction_file,
-        iterations=1,
         model="openai/gpt-5.4",
         debug=False,
         keep_temp=False,
     )
-    selections = [IssueSelection(issue_file=issue_file, text=issue_text), None]
+    selections = [
+        IssueSelection(issue_file=first_issue_file, text=first_issue_text),
+        IssueSelection(issue_file=second_issue_file, text=second_issue_text),
+        None,
+    ]
     calls: list[tuple[str, str]] = []
 
     class FakeLoopBackend:
         def run(self, request: AgentRequest) -> AgentResult:
             stage = request.report_prefixes[0]
             calls.append((stage, request.output_file.name))
+            issue_title = (
+                "Continue loop after first issue"
+                if request.output_file.name.startswith("iteration-002")
+                else "Extract loop and CLI entrypoint"
+            )
             return AgentResult(
                 returncode=0,
                 report=(
                     "\n".join(
                         [
-                            "Implemented issue: Extract loop and CLI entrypoint",
+                            f"Implemented issue: {issue_title}",
                             "Branch: issue-12-loop-entrypoint",
                             "Commit: abc123",
                             "Quality gates: pytest",
@@ -4311,7 +4340,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                     if stage == "Implemented issue"
                     else "\n".join(
                         [
-                            "Reviewed issue: Extract loop and CLI entrypoint",
+                            f"Reviewed issue: {issue_title}",
                             "Commit: abc123",
                             "Findings: none",
                             "Review notes: none",
@@ -4335,10 +4364,12 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     with LogWriter(tmp_path / "jeeves.log") as log:
         completed = run_loop(config, log, tmp_path, FakeLoopBackend())
 
-    assert completed == 1
+    assert completed == 2
     assert calls == [
         ("Implemented issue", "iteration-001-implement.output"),
         ("Reviewed issue", "iteration-001-review.output"),
+        ("Implemented issue", "iteration-002-implement.output"),
+        ("Reviewed issue", "iteration-002-review.output"),
     ]
 
 
@@ -4362,6 +4393,13 @@ def test_main_emits_observer_events_for_successful_iteration(
         encoding="utf-8",
     )
     observer = CollectingObserver()
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_file.read_text(encoding="utf-8"),
+        ),
+        None,
+    ]
     backend = FakeBackend(
         [],
         reports=[
@@ -4397,9 +4435,13 @@ def test_main_emits_observer_events_for_successful_iteration(
             return None
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
 
     result = main(
-        ["--issues-file", str(issue_file), str(instruction_file), "1"],
+        ["--issues-file", str(issue_file), str(instruction_file)],
         observer=observer,
     )
 
@@ -4457,6 +4499,13 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
         encoding="utf-8",
     )
     observer = CollectingObserver()
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_file.read_text(encoding="utf-8"),
+        ),
+        None,
+    ]
     backend = FakeBackend(
         [],
         reports=[
@@ -4518,9 +4567,13 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
 
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
 
     result = main(
-        ["--issues-file", str(issue_file), "--tui", str(instruction_file), "1"],
+        ["--issues-file", str(issue_file), "--tui", str(instruction_file)],
         observer=observer,
     )
 
@@ -5741,7 +5794,7 @@ def test_main_emits_single_failure_event_for_loop_failure(
 
     with pytest.raises(SystemExit):
         main(
-            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            ["--issues-file", str(issue_file), str(instruction_file)],
             observer=observer,
         )
 
@@ -5829,7 +5882,7 @@ def test_main_emits_top_level_failure_event_for_backend_startup_error(
 
     with pytest.raises(SystemExit):
         main(
-            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            ["--issues-file", str(issue_file), str(instruction_file)],
             observer=observer,
         )
 
@@ -5914,7 +5967,7 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
 
     with pytest.raises(SystemExit) as excinfo:
         main(
-            ["--issues-file", str(issue_file), str(instruction_file), "1"],
+            ["--issues-file", str(issue_file), str(instruction_file)],
             observer=ExplodingObserver(),
         )
 
@@ -5978,7 +6031,6 @@ def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal
                 str(issue_file),
                 "--dry-run",
                 str(instruction_file),
-                "1",
             ],
             observer=ExplodingObserver(),
         )
@@ -6047,6 +6099,25 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
                 ]
             ),
         ],
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    lock_owner = loop_module.issue_lock_owner(manifest)
+    lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Add issue locking",
+        owner=lock_owner,
+    )
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_file.read_text(encoding="utf-8"),
+            lock=lease,
+        ),
+        None,
+    ]
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:

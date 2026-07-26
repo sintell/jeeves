@@ -1,0 +1,27 @@
+# Issue 72: Remove iterations argument
+
+- **Type**: CLI/runtime behavior
+- **Status**: Closed
+- **Related issues**: Builds on CLI characterization from Issue 4, loop extraction from Issue 12, runtime config decomposition from Issue 20, resumable manifest command replay from Issue 24, dry-run planning from Issue 31, session planning snapshots from Issue 37, TUI runtime behavior from Issue 45, live issue refresh from Issue 53 and Issue 57, and TUI exit cancellation from Issue 62. Interacts with startup recovery from Issue 70 because recovered and fresh runs should both use the same no-fixed-iteration loop semantics.
+- **Problem**: The required `ITERATIONS` positional argument forces users to predict how many issues Jeeves should process. It also stops a healthy run while actionable issues remain, which conflicts with the desired behavior: keep working until the user stops Jeeves or all actionable issues are complete.
+- **What to build**: Remove `ITERATIONS` from the normal CLI contract and runtime planning model. A normal run should process issues continuously until issue selection finds no actionable issues or the process is interrupted/cancelled. Resume should continue from the recorded manifest and then keep using the same unbounded behavior unless the recovered run naturally reaches no remaining actionable issues.
+- **Action plan**: Remove fresh-run `ITERATIONS` parsing from `jeeves_core/cli.py` and `jeeves_core/config.py`, keep stored-manifest resume parsing backward compatible with old `command_line_inputs`, switch `jeeves_core/loop.py` and planning refreshes to loop until no actionable issue remains while using bounded preview counts only for dry-run and TUI snapshots, then update README/examples and run `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/config.py jeeves_core/loop.py tests/test_cli.py tests/test_tui_state.py`.
+- **Results**: Removed fresh-run `ITERATIONS` parsing and made `RuntimeConfig.iterations` optional, changed `run_loop()` to continue until issue selection returns no actionable issue while still recording completed iterations in the manifest, preserved legacy resume parsing for stored command lines that still include `ITERATIONS`, switched planned snapshot limits to bounded preview counts instead of run limits, updated README usage/examples, and added CLI/runtime tests for new forms, extra-argument rejection, unbounded multi-issue looping, dry-run wording, and legacy resume manifests. Passed `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy jeeves_core/cli.py jeeves_core/config.py jeeves_core/loop.py tests/test_cli.py tests/test_tui_state.py`.
+- **Acceptance criteria**:
+  - [x] New normal CLI invocations no longer require or accept an `ITERATIONS` positional argument.
+  - [x] `--issues-file` and `--issues-dir` forms require only `INSTRUCTION_FILE` after issue source flags.
+  - [x] Legacy positional issue-file form requires only `ISSUES_FILE INSTRUCTION_FILE`.
+  - [x] `RuntimeConfig` no longer exposes a mandatory finite `iterations` count for fresh runs.
+  - [x] `run_loop()` keeps selecting and processing actionable issues until no actionable issues remain or the run is interrupted/cancelled.
+  - [x] Completed iterations are still recorded in the manifest as progress, but they are not used as a configured stop limit.
+  - [x] Issue locks are still acquired and released per issue exactly as before.
+  - [x] `--dry-run` remains side-effect free and clearly reports the next issue/stages Jeeves would start, without claiming the whole run is limited to one iteration unless a preview limit is explicitly introduced.
+  - [x] Planned-task snapshots and TUI planned cards remain bounded enough for display, but no longer depend on a user-supplied run iteration count.
+  - [x] Explicit `--resume` keeps working for manifests created before this change whose `command_line_inputs` still contain an `ITERATIONS` argument.
+  - [x] Resume validation does not reject old manifests only because they recorded a finite iteration count.
+  - [x] README usage, examples, and option descriptions no longer mention `ITERATIONS` for new runs.
+  - [x] Tests cover new CLI forms, rejection of extra new-run iteration arguments, unbounded loop completion when multiple issues are available, stop when all actionable issues are complete, interrupt behavior, dry-run output, and legacy manifest resume command replay.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy jeeves_core/cli.py jeeves_core/config.py jeeves_core/loop.py tests/test_cli.py tests/test_tui_state.py` passes.
+- **Non-goals**: Do not add a replacement required count argument. Do not add daemon scheduling, sleeps, or file-watch polling beyond existing issue-folder refresh behavior. Do not change issue actionability rules. Do not remove legacy resume compatibility for already persisted manifests.
