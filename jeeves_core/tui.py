@@ -260,6 +260,11 @@ class TaskCard(Static):
         )
         self.task_index = task_index
 
+    def on_mount(self) -> None:
+        app = self.app
+        if isinstance(app, JeevesHarnessApp):
+            app._schedule_below_fold_count_refresh()
+
     def on_click(self, event: events.Click) -> None:
         app = self.app
         if isinstance(app, JeevesHarnessApp):
@@ -268,13 +273,31 @@ class TaskCard(Static):
             event.stop()
 
 
+class TaskColumn(VerticalScroll):
+    def on_mount(self) -> None:
+        app = self.app
+        if isinstance(app, JeevesHarnessApp):
+            app._schedule_below_fold_count_refresh()
+
+    def on_resize(self, event: Resize) -> None:
+        app = self.app
+        if isinstance(app, JeevesHarnessApp):
+            app._schedule_below_fold_count_refresh()
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        app = self.app
+        if isinstance(app, JeevesHarnessApp):
+            app._schedule_below_fold_count_refresh()
+
+
 class JeevesHarnessApp(App[None]):
     """Textual harness layout shell for planned tasks, progress, and footer metrics."""
 
     BINDINGS = [
-        Binding("up", "select_previous_task", "Previous task"),
-        Binding("down", "select_next_task", "Next task"),
-        Binding("c", "select_current_task", "Current task"),
+        Binding("up", "select_previous_task", "Previous task", priority=True),
+        Binding("down", "select_next_task", "Next task", priority=True),
+        Binding("c", "select_current_task", "Current task", priority=True),
         Binding("pageup", "scroll_detail_page_up", "Main pane up", priority=True),
         Binding(
             "pagedown",
@@ -318,13 +341,20 @@ class JeevesHarnessApp(App[None]):
         height: 100%;
         padding: 1;
         border: round $panel;
-        overflow-y: auto;
         background: $boost;
     }
 
     #task-column-panel {
         width: 32;
         min-width: 24;
+        overflow: hidden;
+    }
+
+    #task-column-body {
+        width: 100%;
+        height: 1fr;
+        layout: vertical;
+        overflow: hidden;
     }
 
     #task-completed-count {
@@ -333,9 +363,16 @@ class JeevesHarnessApp(App[None]):
         color: $text-muted;
     }
 
+    #task-below-fold-count {
+        height: auto;
+        margin-top: 1;
+        color: $text-muted;
+    }
+
     #task-column {
         width: 100%;
         height: 1fr;
+        min-height: 0;
         background: transparent;
     }
 
@@ -456,6 +493,7 @@ class JeevesHarnessApp(App[None]):
             str,
         ] = {}
         self._footer_timer: Timer | None = None
+        self._below_fold_count_refresh_pending = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="harness-screen"):
@@ -466,9 +504,12 @@ class JeevesHarnessApp(App[None]):
                         self._completed_count_text(),
                         id="task-completed-count",
                     )
-                    with VerticalScroll(id="task-column"):
-                        with Vertical(id="task-list"):
+                    with Vertical(id="task-column-body"):
+                        with TaskColumn(id="task-column"):
                             yield from self._task_widgets()
+                        yield Static(
+                            self._below_fold_count_text(), id="task-below-fold-count"
+                        )
                 with VerticalScroll(id="detail-column", classes="panel"):
                     yield Static("Detail & Progress", classes="panel-title")
                     with Vertical(id="detail-body"):
@@ -480,6 +521,7 @@ class JeevesHarnessApp(App[None]):
         self._footer_timer = self.set_interval(1.0, self._queue_state_refresh)
         self._sync_layout_mode(self.size.width)
         self._queue_state_refresh()
+        self.call_after_refresh(self._schedule_below_fold_count_refresh)
         if self._on_mount_callback is not None:
             self._on_mount_callback(self)
 
@@ -491,6 +533,7 @@ class JeevesHarnessApp(App[None]):
 
     def on_resize(self, event: Resize) -> None:
         self._sync_layout_mode(event.size.width)
+        self.call_after_refresh(self._schedule_below_fold_count_refresh)
 
     def action_select_next_task(self) -> None:
         self.state_store.select_next_task()
@@ -585,20 +628,22 @@ class JeevesHarnessApp(App[None]):
             if not self.is_attached:
                 return
 
-            task_list = self.query_one("#task-list", Vertical)
+            task_column = self.query_one("#task-column", TaskColumn)
             completed_count = self.query_one("#task-completed-count", Static)
+            below_fold_count = self.query_one("#task-below-fold-count", Static)
             detail_body = self.query_one("#detail-body", Vertical)
             detail_column = self.query_one("#detail-column", VerticalScroll)
             footer = self.query_one("#harness-footer", Static)
 
             completed_count.update(self._completed_count_text())
+            below_fold_count.update(self._below_fold_count_text())
 
             task_signature = self._build_task_region_signature()
             if task_signature != self._task_region_signature:
-                await task_list.remove_children()
-                await task_list.mount_all(self._task_widgets())
+                await task_column.remove_children()
+                await task_column.mount_all(self._task_widgets())
                 self._task_region_signature = task_signature
-                self._auto_follow_task_list()
+                self.call_after_refresh(self._auto_follow_task_list)
 
             detail_signature = self._build_detail_region_signature()
             if detail_signature != self._detail_region_signature:
@@ -621,6 +666,7 @@ class JeevesHarnessApp(App[None]):
             if footer_signature != self._footer_region_signature:
                 footer.update(footer_signature)
                 self._footer_region_signature = footer_signature
+            self.call_after_refresh(self._schedule_below_fold_count_refresh)
         finally:
             refresh_again = self._state_refresh_again
             self._state_refresh_pending = False
@@ -706,6 +752,29 @@ class JeevesHarnessApp(App[None]):
         )
         return f"{completed_count} completed"
 
+    def _below_fold_count_text(self) -> str:
+        return f"{self._below_fold_task_count()} more"
+
+    def _below_fold_task_count(self) -> int:
+        if not self.state_store.state.tasks:
+            return 0
+
+        try:
+            task_column = self.query_one("#task-column", VerticalScroll)
+        except NoMatches:
+            return 0
+
+        viewport_height = task_column.scrollable_content_region.height
+        if viewport_height <= 0:
+            return 0
+
+        viewport_bottom = task_column.scroll_y + viewport_height
+        return sum(
+            1
+            for task_card in task_column.query(TaskCard)
+            if task_card.virtual_region_with_margin.y >= viewport_bottom
+        )
+
     def _task_widgets(self) -> list[Widget]:
         state = self.state_store.state
         if not state.tasks:
@@ -731,8 +800,10 @@ class JeevesHarnessApp(App[None]):
 
     def _auto_follow_task_list(self) -> None:
         if self._pin_current_task_card_to_top():
+            self._schedule_below_fold_count_refresh()
             return
         self._scroll_selected_task_card_into_view()
+        self._schedule_below_fold_count_refresh()
 
     def _pin_current_task_card_to_top(self) -> bool:
         current_task_index = self._current_task_pin_index()
@@ -771,6 +842,24 @@ class JeevesHarnessApp(App[None]):
 
     def _detail_column(self) -> VerticalScroll:
         return self.query_one("#detail-column", VerticalScroll)
+
+    def _schedule_below_fold_count_refresh(self) -> None:
+        if not self.is_attached or self._below_fold_count_refresh_pending:
+            return
+
+        self._below_fold_count_refresh_pending = True
+
+        def refresh() -> None:
+            self._below_fold_count_refresh_pending = False
+            if not self.is_attached:
+                return
+            try:
+                below_fold_count = self.query_one("#task-below-fold-count", Static)
+            except NoMatches:
+                return
+            below_fold_count.update(self._below_fold_count_text())
+
+        self.call_later(refresh)
 
     def _keybinding_help_entries(self) -> tuple[tuple[str, str], ...]:
         entries: list[tuple[str, str]] = []

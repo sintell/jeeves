@@ -18,6 +18,7 @@ from jeeves_core.reports import UsageTotals
 from jeeves_core.terminal import LiveMessageRenderer
 from jeeves_core.tui import (
     JeevesHarnessApp,
+    TaskCard,
     _elapsed_seconds,
     _format_elapsed,
     _format_task_summary,
@@ -38,6 +39,10 @@ HYDRATE_ISSUE_HEADING = (
 
 def render_text(widget: Static) -> str:
     return str(widget.render())
+
+
+def render_below_fold_count(app: JeevesHarnessApp) -> str:
+    return render_text(app.query_one("#task-below-fold-count", Static))
 
 
 def keybinding_help_entries(app: JeevesHarnessApp) -> dict[str, str]:
@@ -142,6 +147,7 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
             task_panel = app.query_one("#task-column-panel", Vertical)
             detail_column = app.query_one("#detail-column", VerticalScroll)
             completed_count = app.query_one("#task-completed-count", Static)
+            below_fold_count = app.query_one("#task-below-fold-count", Static)
             footer = app.query_one("#harness-footer", Static)
             empty_state = app.query_one("#task-empty-state", Static)
             detail_placeholder = app.query_one("#detail-placeholder", Static)
@@ -151,6 +157,7 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
             assert detail_column.has_class("panel")
             assert not columns.has_class("compact")
             assert render_text(completed_count) == "0 completed"
+            assert render_text(below_fold_count) == "0 more"
             assert render_text(empty_state) == (
                 "No planned tasks yet.\nWatching issue source for changes."
             )
@@ -163,6 +170,150 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
                 "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
             )
             assert pilot.app is app
+
+    asyncio.run(run())
+
+
+def test_below_fold_count_is_zero_when_all_visible() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(600 + index, f"Task {index}", source_order=index)
+            for index in range(3)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            assert render_below_fold_count(app) == "0 more"
+
+    asyncio.run(run())
+
+
+def test_below_fold_count_updates_after_current_pin_and_manual_scroll() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(700 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        for index in range(12):
+            store.state.tasks[index].status = "completed"
+        store.state.tasks[12].status = "in_progress"
+        store.state.selected_task_index = 12
+        store.state.current_task_index = 12
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            await pilot.pause()
+
+            initial_count = app._below_fold_task_count()
+            assert render_below_fold_count(app) == f"{initial_count} more"
+            assert initial_count > 0
+
+            task_column.scroll_end(animate=False, immediate=True)
+            await pilot.pause()
+
+            assert render_below_fold_count(app) == "0 more"
+
+    asyncio.run(run())
+
+
+def test_below_fold_count_updates_after_keyboard_navigation_and_task_refresh() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(800 + index, f"Task {index}", source_order=index)
+            for index in range(20)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            initial_count = app._below_fold_task_count()
+            assert initial_count > 0
+
+            for _ in range(12):
+                await pilot.press("down")
+            await pilot.pause()
+
+            navigated_count = app._below_fold_task_count()
+            assert render_below_fold_count(app) == f"{navigated_count} more"
+            assert navigated_count < initial_count
+
+            store.state.tasks = [make_task(900, "Only task", source_order=0)]
+            store.state.selected_task_index = 0
+            store.state.current_task_index = None
+            store.notify_changed()
+            await pilot.pause()
+
+            assert render_below_fold_count(app) == "0 more"
+
+    asyncio.run(run())
+
+
+def test_below_fold_count_treats_partially_visible_cards_as_visible() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(1000 + index, f"Task {index}", source_order=index)
+            for index in range(8)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 12)) as pilot:
+            task_column = app.query_one("#task-column", VerticalScroll)
+            task_cards = list(task_column.query(TaskCard))
+            viewport_height = task_column.scrollable_content_region.height
+            partial_card = task_cards[3]
+            target_scroll = (
+                partial_card.virtual_region_with_margin.y + 1 - viewport_height
+            )
+
+            task_column.scroll_to(y=target_scroll, animate=False, immediate=True)
+            await pilot.pause()
+
+            partial_card = app.query_one("#task-card-3", TaskCard)
+            viewport_bottom = task_column.scroll_y + viewport_height
+            assert partial_card.virtual_region_with_margin.y < viewport_bottom
+            assert partial_card.virtual_region_with_margin.bottom > viewport_bottom
+            assert render_below_fold_count(app) == f"{len(task_cards) - 4} more"
+
+    asyncio.run(run())
+
+
+def test_below_fold_count_updates_after_compact_resize() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(1100 + index, f"Task {index}", source_order=index)
+            for index in range(3)
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 10)) as pilot:
+            columns = app.query_one("#harness-columns", Horizontal)
+            await pilot.pause()
+
+            assert columns.has_class("compact")
+            compact_count = app._below_fold_task_count()
+            assert compact_count > 0
+
+            await pilot.resize_terminal(120, 20)
+            await pilot.pause()
+
+            assert not columns.has_class("compact")
+            resized_count = app._below_fold_task_count()
+            assert render_below_fold_count(app) == f"{resized_count} more"
+            assert resized_count < compact_count
 
     asyncio.run(run())
 

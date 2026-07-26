@@ -1,22 +1,23 @@
 # Issue 65: Show below-fold count under TUI task list
 
 - **Type**: Harness TUI rendering
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 63
 - **Related issues**: Complements Issue 63 by exposing how much queued or later work is hidden below the current task after the task list auto-scrolls. Pairs with the top completed-count indicator from Issue 64. Builds on the layout from Issue 41, task-card rendering from Issue 42, selected-card visibility from Issue 59, and current-task navigation from Issue 60. Should remain compatible with completed-card styling from Issue 58 and main-pane scrolling from Issue 49.
 - **Problem**: Pinning the current task at the top of the left task-card viewport improves live context, but it can hide queued or later issues below the fold. Users need a persistent, low-noise indicator that more task cards exist below the visible viewport.
 - **What to build**: Add a fixed bottom line in the task column that renders `N more`, where `N` is the number of task cards below the visible task-card viewport.
-- **Action plan**: Add a small `Static` widget below the scrollable task-card viewport, keep it outside the card scroll container, and compute the count from the mounted task-card widgets after Textual layout has settled. Recalculate the value after task-list refreshes, scroll changes, current-task auto-scroll, planned-task updates, and terminal resizes. Treat partially visible cards as visible so the count represents fully hidden cards below the fold.
+- **Action plan**: Add fixed `Static` widget below `#task-column`, keep it outside scroll container, and compute `N more` from mounted `.task-card` regions after layout settles. Trigger recalculation from task-list remounts, task-column scroll changes, current-task auto-follow, state refreshes, and resize/layout changes, with partially visible cards treated as visible. Verify with `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added fixed `#task-below-fold-count` under left task viewport, moved task cards to be direct `#task-column` children so Textual scroll state reflects real card overflow, and refresh the count after card mounts, auto-follow scrolls, task-list remounts, and resizes. Added regression coverage for empty state, no-overflow, current-task pin overflow, keyboard navigation, manual scroll, partial visibility, task refresh, and compact-layout resize scenarios. Passed `poetry run pytest tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] The task column includes a fixed line below the task-card viewport with text exactly matching `N more`.
-  - [ ] The `N more` line remains visible when the task-card viewport is scrolled.
-  - [ ] The count is `0 more` when every task card at or below the current scroll position is visible.
-  - [ ] The count increases when task cards exist fully below the visible task-card viewport.
-  - [ ] Partially visible task cards are treated as visible and are not counted as below the fold.
-  - [ ] The count updates after current-task auto-scroll, manual task-list scrolling, keyboard navigation, task-list remounts, planned-task refreshes, and compact-layout resizes.
-  - [ ] Empty task lists render `0 more` without crashing or hiding the empty-state copy.
-  - [ ] Tests cover no overflow, overflow after pinning a current task, manual scroll changes, resize changes, partially visible cards, empty task lists, and compact layout.
-  - [ ] `poetry run pytest tests/test_tui.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The task column includes a fixed line below the task-card viewport with text exactly matching `N more`.
+  - [x] The `N more` line remains visible when the task-card viewport is scrolled.
+  - [x] The count is `0 more` when every task card at or below the current scroll position is visible.
+  - [x] The count increases when task cards exist fully below the visible task-card viewport.
+  - [x] Partially visible task cards are treated as visible and are not counted as below the fold.
+  - [x] The count updates after current-task auto-scroll, manual task-list scrolling, keyboard navigation, task-list remounts, planned-task refreshes, and compact-layout resizes.
+  - [x] Empty task lists render `0 more` without crashing or hiding the empty-state copy.
+  - [x] Tests cover no overflow, overflow after pinning a current task, manual scroll changes, resize changes, partially visible cards, empty task lists, and compact layout.
+  - [x] `poetry run pytest tests/test_tui.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change task ordering, task-card rendering, task selection semantics, current-task detection, or completed-count calculation. Do not implement the top `N completed` line in this issue; that is covered by Issue 64.
