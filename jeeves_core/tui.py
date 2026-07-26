@@ -10,7 +10,7 @@ from textual.events import Resize
 from textual.widget import Widget
 from textual.widgets import Static
 
-from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
+from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
 
 STATUS_LABELS = {
     "todo": "TODO",
@@ -19,6 +19,9 @@ STATUS_LABELS = {
     "failed": "FAILED",
     "interrupted": "INTERRUPTED",
 }
+
+DETAIL_VIEW = "detail"
+PROGRESS_VIEW = "progress"
 
 
 def _status_label(status: str) -> str:
@@ -63,6 +66,22 @@ def _format_failure_summary(
     return "\n".join(lines)
 
 
+def _format_log_entry(entry: TuiLogEntry) -> str:
+    prefix = ""
+    if entry.event_type == "backend_tool_use":
+        prefix = "tool: "
+    elif entry.event_type in {"backend_step_started", "backend_step_finished"}:
+        prefix = "step: "
+    elif entry.event_type == "backend_started":
+        prefix = "backend: "
+    elif entry.event_type == "backend_debug":
+        prefix = "debug: "
+
+    if entry.stage_name is None or entry.event_type == "backend_text":
+        return prefix + entry.message
+    return f"{entry.stage_name} | {prefix}{entry.message}"
+
+
 class TaskCard(Static):
     can_focus = True
 
@@ -88,6 +107,7 @@ class JeevesHarnessApp(App[None]):
     BINDINGS = [
         Binding("up", "select_previous_task", "Previous task"),
         Binding("down", "select_next_task", "Next task"),
+        Binding("tab", "toggle_detail_view", "Toggle progress/detail"),
     ]
 
     CSS = """
@@ -199,6 +219,8 @@ class JeevesHarnessApp(App[None]):
         self._task_region_signature: tuple[object, ...] | None = None
         self._detail_region_signature: tuple[object, ...] | None = None
         self._footer_region_signature: str | None = None
+        self._detail_view_overrides: dict[Path, str] = {}
+        self._detail_scroll_context: tuple[Path, str] | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="harness-screen"):
@@ -233,6 +255,18 @@ class JeevesHarnessApp(App[None]):
     def select_task(self, task_index: int) -> None:
         self.state_store.select_task_by_index(task_index)
 
+    def action_toggle_detail_view(self) -> None:
+        task = self._selected_task()
+        if task is None:
+            return
+        current_view = self._effective_detail_view(task)
+        next_view = DETAIL_VIEW if current_view == PROGRESS_VIEW else PROGRESS_VIEW
+        if next_view == self._default_detail_view(task):
+            self._detail_view_overrides.pop(task.issue_file, None)
+        else:
+            self._detail_view_overrides[task.issue_file] = next_view
+        self._queue_state_refresh()
+
     async def refresh_from_state_store(self) -> None:
         try:
             if not self.is_attached:
@@ -240,6 +274,7 @@ class JeevesHarnessApp(App[None]):
 
             task_list = self.query_one("#task-list", Vertical)
             detail_body = self.query_one("#detail-body", Vertical)
+            detail_column = self.query_one("#detail-column", VerticalScroll)
             footer = self.query_one("#harness-footer", Static)
 
             task_signature = self._build_task_region_signature()
@@ -250,9 +285,28 @@ class JeevesHarnessApp(App[None]):
 
             detail_signature = self._build_detail_region_signature()
             if detail_signature != self._detail_region_signature:
+                scroll_y = detail_column.scroll_y
+                auto_follow_progress = self._should_auto_follow_progress(detail_column)
+                detail_context = self._detail_scroll_key()
                 await detail_body.remove_children()
                 await detail_body.mount_all(self._detail_widgets())
                 self._detail_region_signature = detail_signature
+                if detail_context != self._detail_scroll_context:
+                    if (
+                        detail_context is not None
+                        and detail_context[1] == PROGRESS_VIEW
+                    ):
+                        detail_column.scroll_end(animate=False)
+                    else:
+                        detail_column.scroll_to(y=0, animate=False)
+                elif detail_context is not None and detail_context[1] == PROGRESS_VIEW:
+                    if auto_follow_progress:
+                        detail_column.scroll_end(animate=False)
+                    else:
+                        detail_column.scroll_to(y=scroll_y, animate=False)
+                else:
+                    detail_column.scroll_to(y=scroll_y, animate=False)
+                self._detail_scroll_context = detail_context
 
             footer_signature = self._footer_text()
             if footer_signature != self._footer_region_signature:
@@ -332,12 +386,19 @@ class JeevesHarnessApp(App[None]):
                     classes="placeholder",
                 )
             ]
+        if self._effective_detail_view(task) == PROGRESS_VIEW:
+            return self._progress_widgets(task)
+
+        return self._detail_view_widgets(task)
+
+    def _detail_view_widgets(self, task: TuiTaskState) -> list[Widget]:
 
         summary_lines = [
             f"File: {task.issue_file}",
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
             f"Current stage: {task.current_stage_name or 'none'}",
+            "View: details (press Tab for progress)",
         ]
         artifact_paths = self._artifact_paths_for_task(task)
 
@@ -385,19 +446,67 @@ class JeevesHarnessApp(App[None]):
             )
         return widgets
 
+    def _progress_widgets(self, task: TuiTaskState) -> list[Widget]:
+        summary_lines = [
+            f"File: {task.issue_file}",
+            f"Status: {_status_label(task.status)}",
+            f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
+            f"Current stage: {task.current_stage_name or 'none'}",
+            "View: live progress (press Tab for details)",
+        ]
+        if task.progress_log:
+            progress_text = "\n\n".join(
+                _format_log_entry(entry) for entry in task.progress_log
+            )
+        else:
+            progress_text = "No progress messages yet."
+
+        return [
+            Static(
+                task.issue_title,
+                id="detail-task-title",
+                classes="detail-heading",
+            ),
+            Static(
+                "\n".join(summary_lines),
+                id="detail-summary",
+                classes="detail-block",
+            ),
+            Static(
+                progress_text,
+                id="detail-progress-log",
+                classes="detail-block",
+                markup=False,
+            ),
+        ]
+
     def _build_detail_region_signature(self) -> tuple[object, ...]:
         task = self._selected_task()
         if task is None:
             return ("placeholder", self._detail_placeholder_text())
 
+        log_signature: tuple[object, ...] = ()
+        if self._effective_detail_view(task) == PROGRESS_VIEW:
+            log_signature = tuple(
+                (
+                    entry.timestamp,
+                    entry.event_type,
+                    entry.message,
+                    entry.stage_name,
+                )
+                for entry in task.progress_log
+            )
+
         return (
             "task",
             task.issue_file,
+            self._effective_detail_view(task),
             task.issue_title,
             task.status,
             task.acceptance_completed,
             task.acceptance_total,
             task.current_stage_name,
+            log_signature,
             task.implementation_report_text,
             task.review_report_text,
             task.failure_category,
@@ -455,6 +564,43 @@ class JeevesHarnessApp(App[None]):
                 paths.append(path)
                 seen.add(path)
         return tuple(paths)
+
+    def _default_detail_view(self, task: TuiTaskState) -> str:
+        selected_task = self._selected_task()
+        if selected_task is None:
+            return DETAIL_VIEW
+        current_task = self._current_task()
+        if current_task is None:
+            return DETAIL_VIEW
+        if (
+            selected_task.issue_file == task.issue_file
+            and current_task.issue_file == task.issue_file
+            and task.status == "in_progress"
+        ):
+            return PROGRESS_VIEW
+        return DETAIL_VIEW
+
+    def _effective_detail_view(self, task: TuiTaskState) -> str:
+        return self._detail_view_overrides.get(
+            task.issue_file, self._default_detail_view(task)
+        )
+
+    def _current_task(self) -> TuiTaskState | None:
+        state = self.state_store.state
+        if state.current_task_index is None:
+            return None
+        if not 0 <= state.current_task_index < len(state.tasks):
+            return None
+        return state.tasks[state.current_task_index]
+
+    def _detail_scroll_key(self) -> tuple[Path, str] | None:
+        task = self._selected_task()
+        if task is None:
+            return None
+        return (task.issue_file, self._effective_detail_view(task))
+
+    def _should_auto_follow_progress(self, detail_column: VerticalScroll) -> bool:
+        return detail_column.max_scroll_y - detail_column.scroll_y <= 1
 
     def _footer_text(self) -> str:
         state = self.state_store.state

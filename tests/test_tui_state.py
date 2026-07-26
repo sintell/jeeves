@@ -566,7 +566,6 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
 
     assert store.state.run_usage_totals.total_tokens == 11
     assert store.state.current_task_usage_totals.total_tokens == 11
-
     store.on_event(
         make_event(
             "backend_completed",
@@ -663,6 +662,90 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     assert task.failure_message == "quality gate failed"
     assert store.state.run_usage_totals.total_tokens == 11
     assert store.state.current_task_usage_totals.total_tokens == 11
+
+
+def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
+    store = TuiSessionStateStore(max_live_messages=4)
+    issue_file = Path("/tmp/issues/043.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Show current task progress log",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=11,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Show current task progress log",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Show current task progress log",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Show current task progress log",
+            stage_name="implementation",
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_started",
+            backend_url="http://127.0.0.1:1234",
+        )
+    )
+    store.on_event(make_event("backend_text", message="visible assistant update"))
+    store.on_event(
+        make_event(
+            "backend_tool_use",
+            tool_name="bash",
+            tool_title="Bash",
+            tool_status="completed",
+        )
+    )
+    store.on_event(make_event("backend_step_finished", step_reason="plan"))
+    store.on_event(
+        make_event(
+            "backend_debug",
+            message="raw line summary",
+            raw_line='{"type":"task"}',
+        )
+    )
+
+    task = store.state.tasks[0]
+
+    assert [entry.message for entry in task.progress_log] == [
+        "visible assistant update",
+        "Tool: Bash (bash) [completed]",
+        "Step finished: plan",
+        "raw line summary",
+    ]
+    assert [entry.event_type for entry in task.progress_log] == [
+        "backend_text",
+        "backend_tool_use",
+        "backend_step_finished",
+        "backend_debug",
+    ]
 
 
 def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() -> None:

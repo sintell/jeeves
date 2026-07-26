@@ -229,7 +229,8 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 "File: /tmp/issues/041.md\n"
                 "Status: IN PROGRESS\n"
                 "Acceptance: 3/5\n"
-                "Current stage: building"
+                "Current stage: building\n"
+                "View: live progress (press Tab for details)"
             )
             assert str(footer.renderable) == (
                 "Status: running | Tasks: 1 | Usage metrics pending"
@@ -252,8 +253,16 @@ def test_log_only_store_updates_do_not_remount_task_or_detail_regions() -> None:
                 acceptance_total=5,
                 current_stage_name="building",
             ),
+            make_task(
+                42,
+                "Queued detail task",
+                source_order=1,
+                status="todo",
+                acceptance_completed=1,
+                acceptance_total=2,
+            ),
         ]
-        store.state.selected_task_index = 0
+        store.state.selected_task_index = 1
         store.state.current_task_index = 0
 
         app = build_harness_app(store)
@@ -472,12 +481,180 @@ def test_completed_task_detail_shows_reports_and_failure_artifacts() -> None:
             assert "Implemented issue: Example" in str(implementation_report.renderable)
             assert "Reviewed issue: Example" in str(review_report.renderable)
 
+            app.action_toggle_detail_view()
+            await pilot.pause()
+
+            progress_log = app.query_one("#detail-progress-log", Static)
+            assert "No progress messages yet." in str(progress_log.renderable)
+
+            app.action_toggle_detail_view()
+            await pilot.pause()
+
             await pilot.press("down")
 
             failure = app.query_one("#detail-failure", Static)
             assert "Category: agent_error" in str(failure.renderable)
             assert "Message: backend exited non-zero" in str(failure.renderable)
             assert "/tmp/artifacts/review.txt" in str(failure.renderable)
+
+    asyncio.run(run())
+
+
+def test_current_running_task_defaults_to_live_progress_and_can_switch_views() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            43,
+            "Show current task progress log",
+            source_order=0,
+            status="in_progress",
+            acceptance_completed=3,
+            acceptance_total=11,
+            current_stage_name="implementation",
+            implementation_report_text="Implemented issue: Example",
+        )
+        task.progress_log.extend(
+            [
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:00Z",
+                    event_type="backend_started",
+                    message="Backend started: http://127.0.0.1:1234",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:01Z",
+                    event_type="backend_text",
+                    message="Working through task",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:02Z",
+                    event_type="backend_tool_use",
+                    message="Tool: Bash (bash) [completed]",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:03Z",
+                    event_type="backend_step_started",
+                    message="Step started",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:04Z",
+                    event_type="backend_step_finished",
+                    message="Step finished: plan",
+                    stage_name="implementation",
+                ),
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:00:05Z",
+                    event_type="backend_debug",
+                    message="raw event payload",
+                    stage_name="implementation",
+                ),
+            ]
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(80, 12)) as pilot:
+            progress_log = app.query_one("#detail-progress-log", Static)
+
+            assert "Working through task" in str(progress_log.renderable)
+            assert (
+                "implementation | backend: Backend started: http://127.0.0.1:1234"
+                in str(progress_log.renderable)
+            )
+            assert "implementation | tool: Tool: Bash (bash) [completed]" in str(
+                progress_log.renderable
+            )
+            assert "implementation | step: Step started" in str(
+                progress_log.renderable
+            )
+            assert "implementation | step: Step finished: plan" in str(
+                progress_log.renderable
+            )
+            assert "implementation | debug: raw event payload" in str(
+                progress_log.renderable
+            )
+
+            app.action_toggle_detail_view()
+            await pilot.pause()
+
+            detail_summary = app.query_one("#detail-summary", Static)
+            implementation_report = app.query_one(
+                "#detail-implementation-report", Static
+            )
+            assert "View: details" in str(detail_summary.renderable)
+            assert "Implemented issue: Example" in str(implementation_report.renderable)
+
+    asyncio.run(run())
+
+
+def test_live_progress_auto_scroll_stops_when_user_scrolls_away() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            43,
+            "Show current task progress log",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+        )
+        for index in range(20):
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp=f"2026-07-26T12:00:{index:02d}Z",
+                    event_type="backend_text",
+                    message=f"line {index}",
+                    stage_name="implementation",
+                )
+            )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(70, 10)) as pilot:
+            detail_column = app.query_one("#detail-column", VerticalScroll)
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
+
+            detail_column.scroll_to(y=0, animate=False)
+            await pilot.pause()
+
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:01:00Z",
+                    event_type="backend_text",
+                    message="line 20",
+                    stage_name="implementation",
+                )
+            )
+            store.notify_changed()
+            await pilot.pause()
+
+            assert detail_column.scroll_y == 0
+
+            detail_column.scroll_end(animate=False)
+            await pilot.pause()
+
+            task.progress_log.append(
+                TuiLogEntry(
+                    timestamp="2026-07-26T12:01:01Z",
+                    event_type="backend_text",
+                    message="line 21",
+                    stage_name="implementation",
+                )
+            )
+            store.notify_changed()
+            await pilot.pause()
+
+            assert detail_column.scroll_y == detail_column.max_scroll_y
 
     asyncio.run(run())
 
