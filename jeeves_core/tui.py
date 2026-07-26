@@ -541,12 +541,12 @@ class JeevesHarnessApp(App[None]):
 
     #detail-progress-activity-panel {
         height: 1fr;
-        min-height: 0;
+        min-height: 6;
     }
 
     #detail-progress-activity-scroll {
         height: 1fr;
-        min-height: 0;
+        min-height: 4;
         scrollbar-size: 0 0;
     }
 
