@@ -664,6 +664,76 @@ def test_store_handles_interrupted_resumed_and_failed_stage_sequences() -> None:
     assert store.state.current_task_usage_totals.total_tokens == 11
 
 
+def test_store_replaces_incremental_live_stage_usage_without_double_counting() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/044.md")
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Add dynamic TUI footer metrics",
+                    status="Open",
+                    source_order=0,
+                    acceptance_completed=0,
+                    acceptance_total=13,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Add dynamic TUI footer metrics",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add dynamic TUI footer metrics",
+            stage_name="implementation",
+            status="implementation_running",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=issue_file,
+            issue_title="Add dynamic TUI footer metrics",
+            stage_name="implementation",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=3),
+            total_usage=UsageTotals(total_tokens=3),
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_tokens_updated",
+            stage_usage=UsageTotals(total_tokens=5),
+            total_usage=UsageTotals(total_tokens=5),
+            timestamp="2026-07-26T12:00:01+00:00",
+        )
+    )
+
+    task = store.state.tasks[0]
+
+    assert task.stages[0].token_usage is not None
+    assert task.stages[0].token_usage.total_tokens == 5
+    assert task.usage_totals.total_tokens == 5
+    assert store.state.run_usage_totals.total_tokens == 5
+    assert store.state.current_task_usage_totals.total_tokens == 5
+
+
 def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
     store = TuiSessionStateStore(max_live_messages=4)
     issue_file = Path("/tmp/issues/043.md")

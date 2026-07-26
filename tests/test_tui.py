@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Static
 
+from jeeves_core.reports import UsageTotals
 from jeeves_core.terminal import LiveMessageRenderer
-from jeeves_core.tui import JeevesHarnessApp, build_harness_app
+from jeeves_core.tui import (
+    JeevesHarnessApp,
+    _elapsed_seconds,
+    _format_elapsed,
+    build_harness_app,
+)
 from jeeves_core.tui_state import (
     TuiLogEntry,
     TuiSessionStateStore,
@@ -55,6 +62,23 @@ def test_tui_module_imports_cleanly() -> None:
     assert module.build_harness_app is build_harness_app
 
 
+def test_elapsed_helpers_format_expected_runtime_values() -> None:
+    now = datetime(2026, 7, 26, 12, 0, 5, tzinfo=timezone.utc)
+
+    assert _elapsed_seconds("2026-07-26T12:00:00+00:00", None, now) == 5
+    assert (
+        _elapsed_seconds(
+            "2026-07-26T12:00:00+00:00",
+            "2026-07-26T12:01:01+00:00",
+            now,
+        )
+        == 61
+    )
+    assert _elapsed_seconds(None, None, now) is None
+    assert _format_elapsed(61) == "00:01:01"
+    assert _format_elapsed(None) == "00:00:00"
+
+
 def test_build_harness_app_renders_empty_layout_regions() -> None:
     async def run() -> None:
         app = build_harness_app()
@@ -81,7 +105,9 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
                 "Task details and live progress will render here once work starts."
             )
             assert str(footer.renderable) == (
-                "Status: idle | Tasks: 0 | Usage metrics pending"
+                "Status: idle | Tasks: 0 | Total runtime: 00:00:00 | "
+                "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
+                "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
             )
             assert pilot.app is app
 
@@ -103,7 +129,9 @@ def test_running_state_placeholder_renders_before_first_task_starts() -> None:
                 "Harness running.\nWaiting for first task to start."
             )
             assert str(footer.renderable) == (
-                "Status: running | Tasks: 0 | Usage metrics pending"
+                "Status: running | Tasks: 0 | Total runtime: 00:00:00 | "
+                "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
+                "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
             )
 
     asyncio.run(run())
@@ -233,8 +261,139 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
                 "View: live progress (press Tab for details)"
             )
             assert str(footer.renderable) == (
-                "Status: running | Tasks: 1 | Usage metrics pending"
+                "Status: running | Tasks: 1 | Total runtime: 00:00:00 | "
+                "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
+                "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
             )
+
+    asyncio.run(run())
+
+
+def test_footer_shows_runtime_and_token_totals_for_current_task(
+    monkeypatch,
+) -> None:
+    now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "running"
+        store.state.started_at = "2026-07-26T12:00:00+00:00"
+        store.state.run_usage_totals = UsageTotals(
+            input_tokens=11,
+            output_tokens=6,
+            reasoning_tokens=1,
+            total_tokens=17,
+            cache_read_tokens=2,
+            cache_write_tokens=3,
+        )
+        store.state.current_task_usage_totals = UsageTotals(
+            input_tokens=4,
+            output_tokens=2,
+            reasoning_tokens=1,
+            total_tokens=7,
+            cache_read_tokens=1,
+            cache_write_tokens=0,
+        )
+        store.state.tasks = [
+            make_task(
+                44,
+                "Add dynamic TUI footer metrics",
+                status="in_progress",
+            )
+        ]
+        store.state.tasks[0].started_at = "2026-07-26T12:00:04+00:00"
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            footer = app.query_one("#harness-footer", Static)
+
+            assert str(footer.renderable) == (
+                "Status: running | Tasks: 1 | Total runtime: 00:00:10 | "
+                "Task runtime: 00:00:06 | Total tokens: 17 (i:11 o:6 r:1 c:2/3) | "
+                "Task tokens: 7 (i:4 o:2 r:1 c:1/0)"
+            )
+
+    asyncio.run(run())
+
+
+def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
+    monkeypatch,
+) -> None:
+    current_time = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
+
+    def fake_now() -> datetime:
+        return current_time
+
+    monkeypatch.setattr("jeeves_core.tui._utc_now", fake_now)
+
+    async def run() -> None:
+        nonlocal current_time
+        store = TuiSessionStateStore()
+        store.state.status = "completed"
+        store.state.started_at = "2026-07-26T12:00:00+00:00"
+        store.state.finished_at = "2026-07-26T12:00:10+00:00"
+        store.state.run_usage_totals = UsageTotals(total_tokens=9)
+        first_task = make_task(44, "First task", status="completed")
+        first_task.started_at = "2026-07-26T12:00:02+00:00"
+        first_task.finished_at = "2026-07-26T12:00:05+00:00"
+        first_task.usage_totals = UsageTotals(total_tokens=9)
+        store.state.current_task_usage_totals = UsageTotals(total_tokens=9)
+        store.state.tasks = [first_task, make_task(45, "Second task", source_order=1)]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            footer = app.query_one("#harness-footer", Static)
+            assert "Task runtime: 00:00:03" in str(footer.renderable)
+
+            store.state.status = "running"
+            current_time = current_time + timedelta(seconds=2)
+            store.state.current_task_index = 1
+            store.state.selected_task_index = 1
+            store.state.current_task_usage_totals = UsageTotals()
+            store.state.tasks[1].status = "in_progress"
+            store.state.tasks[1].started_at = "2026-07-26T12:00:12+00:00"
+            store.notify_changed()
+            await pilot.pause()
+
+            footer = app.query_one("#harness-footer", Static)
+            assert "Task runtime: 00:00:00" in str(footer.renderable)
+            assert "Task tokens: 0 (i:0 o:0 r:0 c:0/0)" in str(footer.renderable)
+
+    asyncio.run(run())
+
+
+def test_footer_timer_refreshes_without_backend_events(monkeypatch) -> None:
+    current_time = datetime(2026, 7, 26, 12, 0, 1, tzinfo=timezone.utc)
+
+    def fake_now() -> datetime:
+        return current_time
+
+    monkeypatch.setattr("jeeves_core.tui._utc_now", fake_now)
+
+    async def run() -> None:
+        nonlocal current_time
+        store = TuiSessionStateStore()
+        store.state.status = "running"
+        store.state.started_at = "2026-07-26T12:00:00+00:00"
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)) as pilot:
+            footer = app.query_one("#harness-footer", Static)
+            assert "Total runtime: 00:00:01" in str(footer.renderable)
+
+            current_time = current_time + timedelta(seconds=1)
+            await pilot.pause(1.1)
+
+            footer = app.query_one("#harness-footer", Static)
+            assert "Total runtime: 00:00:02" in str(footer.renderable)
 
     asyncio.run(run())
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from textual import events
@@ -7,9 +8,11 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Resize
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
 
+from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
 
 STATUS_LABELS = {
@@ -80,6 +83,48 @@ def _format_log_entry(entry: TuiLogEntry) -> str:
     if entry.stage_name is None or entry.event_type == "backend_text":
         return prefix + entry.message
     return f"{entry.stage_name} | {prefix}{entry.message}"
+
+
+def _parse_timestamp(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _elapsed_seconds(
+    started_at: str | None, finished_at: str | None, now: datetime
+) -> int | None:
+    started = _parse_timestamp(started_at)
+    if started is None:
+        return None
+    finished = _parse_timestamp(finished_at) or now
+    seconds = int((finished - started).total_seconds())
+    return max(seconds, 0)
+
+
+def _format_elapsed(seconds: int | None) -> str:
+    if seconds is None:
+        return "00:00:00"
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def _format_usage_summary(usage: UsageTotals) -> str:
+    cache_summary = f"{usage.cache_read_tokens}/{usage.cache_write_tokens}"
+    return (
+        f"{usage.total_tokens} "
+        f"(i:{usage.input_tokens} o:{usage.output_tokens} "
+        f"r:{usage.reasoning_tokens} c:{cache_summary})"
+    )
 
 
 class TaskCard(Static):
@@ -226,6 +271,7 @@ class JeevesHarnessApp(App[None]):
         self._footer_region_signature: str | None = None
         self._detail_view_overrides: dict[Path, str] = {}
         self._detail_scroll_context: tuple[Path, str] | None = None
+        self._footer_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="harness-screen"):
@@ -242,11 +288,15 @@ class JeevesHarnessApp(App[None]):
 
     def on_mount(self) -> None:
         self.state_store.add_listener(self._queue_state_refresh)
+        self._footer_timer = self.set_interval(1.0, self._queue_state_refresh)
         self._sync_layout_mode(self.size.width)
         self._queue_state_refresh()
 
     def on_unmount(self) -> None:
         self.state_store.remove_listener(self._queue_state_refresh)
+        if self._footer_timer is not None:
+            self._footer_timer.stop()
+            self._footer_timer = None
 
     def on_resize(self, event: Resize) -> None:
         self._sync_layout_mode(event.size.width)
@@ -609,10 +659,25 @@ class JeevesHarnessApp(App[None]):
 
     def _footer_text(self) -> str:
         state = self.state_store.state
+        now = _utc_now()
+        total_runtime = _format_elapsed(
+            _elapsed_seconds(state.started_at, state.finished_at, now)
+        )
+        current_task = self._current_task()
+        current_task_runtime = _format_elapsed(
+            _elapsed_seconds(
+                current_task.started_at if current_task is not None else None,
+                current_task.finished_at if current_task is not None else None,
+                now,
+            )
+        )
         return (
             f"Status: {state.status} | "
             f"Tasks: {len(state.tasks)} | "
-            "Usage metrics pending"
+            f"Total runtime: {total_runtime} | "
+            f"Task runtime: {current_task_runtime} | "
+            f"Total tokens: {_format_usage_summary(state.run_usage_totals)} | "
+            f"Task tokens: {_format_usage_summary(state.current_task_usage_totals)}"
         )
 
 
