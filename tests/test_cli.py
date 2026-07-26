@@ -42,7 +42,12 @@ from jeeves_core.loop import (
     run_iteration,
     run_loop,
 )
-from jeeves_core.observer import HarnessEvent, emit_observer_event, utc_timestamp
+from jeeves_core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    emit_observer_event,
+    utc_timestamp,
+)
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -4397,6 +4402,85 @@ def test_run_with_tui_preserves_real_worker_interrupt_if_catch_delayed_until_req
         )
 
 
+def test_run_with_tui_preserves_app_error_over_stage_interrupt_from_backend_cancel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "062-issue.md"
+    issue_text = "# Issue 62: Exit Jeeves loop when TUI exits\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_started = threading.Event()
+    cancel_requested = threading.Event()
+    selections = [IssueSelection(issue_file=issue_file, text=issue_text)]
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            self.observer = NO_OP_HARNESS_OBSERVER
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def run(self, _request: AgentRequest) -> AgentResult:
+            worker_started.set()
+            assert cancel_requested.wait(timeout=5)
+            raise KeyboardInterrupt
+
+        def cancel(self) -> None:
+            cancel_requested.set()
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store, on_quit_requested
+
+        def run_and_fail(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_started.wait(timeout=5)
+            raise RuntimeError("app boom")
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            run_callback=run_and_fail,
+        )
+
+    def fake_find_next_issue_with_lock(
+        *_args: object, **_kwargs: object
+    ) -> object | None:
+        if selections:
+            return selections.pop(0)
+        return None
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        fake_find_next_issue_with_lock,
+    )
+
+    with pytest.raises(RuntimeError, match="app boom"):
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+
 def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -4551,6 +4635,7 @@ def test_main_emits_single_failure_event_for_loop_failure(
         backend: object,
         manifest: RunManifest,
         _resume_plan: object = None,
+        **_kwargs: object,
     ) -> int:
         emit_observer_event(
             cast(Any, backend).observer,
@@ -6982,13 +7067,19 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr(
-        "jeeves_core.cli.run_loop",
-        lambda _config, _log, _tmp_dir, _backend, manifest, _resume_plan=None: (
-            manifest.record_completed_iterations(2),
-            2,
-        )[1],
-    )
+    def fake_completed_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        _backend: object,
+        manifest: RunManifest,
+        _resume_plan: object = None,
+        **_kwargs: object,
+    ) -> int:
+        manifest.record_completed_iterations(2)
+        return 2
+
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_completed_run_loop)
 
     assert (
         jeeves.main(
@@ -7507,6 +7598,7 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
         _backend: object,
         _manifest: object,
         _resume_plan: object = None,
+        **_kwargs: object,
     ) -> int:
         (tmp_dir / "iteration-001-implement.output").write_text(
             "partial output\n", encoding="utf-8"

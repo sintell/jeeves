@@ -1097,6 +1097,10 @@ def _run_configured_main(
                             backend,
                             manifest,
                             resume_plan,
+                            interruption_is_teardown_caused=(
+                                lambda: cancellation_handle is not None
+                                and cancellation_handle.requested
+                            ),
                         )
                     finally:
                         if cancellation_handle is not None:

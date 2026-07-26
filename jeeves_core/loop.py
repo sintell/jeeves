@@ -369,6 +369,7 @@ def interrupt_guard(
     issue_heading: str,
     stage: str,
     output_file: Path,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ):
     try:
         yield
@@ -376,7 +377,22 @@ def interrupt_guard(
         log_stage_interrupt(
             log, issue_heading=issue_heading, stage=stage, output_file=output_file
         )
-        raise InterruptedRunError(issue_heading=issue_heading, stage=stage) from exc
+        raise InterruptedRunError(
+            issue_heading=issue_heading,
+            stage=stage,
+            teardown_caused=_teardown_interrupt_requested(
+                interruption_is_teardown_caused
+            ),
+        ) from exc
+
+
+def _teardown_interrupt_requested(
+    interruption_is_teardown_caused: Callable[[], bool] | None,
+) -> bool:
+    return bool(
+        interruption_is_teardown_caused is not None
+        and interruption_is_teardown_caused()
+    )
 
 
 def build_stage_artifact_path(
@@ -1141,6 +1157,7 @@ def run_resumed_quality_gates_before_review(
     issue_index: int,
     state_machine: IterationStateMachine,
     observer: HarnessObserver,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
     try:
         run_quality_gates(
@@ -1173,7 +1190,11 @@ def run_resumed_quality_gates_before_review(
             message="interrupted during quality_gates",
         )
         raise InterruptedRunError(
-            issue_heading=issue_heading, stage="quality_gates"
+            issue_heading=issue_heading,
+            stage="quality_gates",
+            teardown_caused=_teardown_interrupt_requested(
+                interruption_is_teardown_caused
+            ),
         ) from exc
     except InterruptedRunError:
         record_issue_failure(
@@ -1252,6 +1273,7 @@ def run_stage(
     manifest: RunManifest,
     issue_index: int,
     observer: HarnessObserver,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
     original_issue_file, execution_issue_file = observer_issue_paths(
         manifest, issue_index, issue_file
@@ -1339,6 +1361,7 @@ def run_stage(
         issue_heading=issue_heading,
         stage=spec.name,
         output_file=output_tmp,
+        interruption_is_teardown_caused=interruption_is_teardown_caused,
     ):
         try:
             result = (
@@ -1720,6 +1743,7 @@ def run_iteration(
     manifest: RunManifest | None = None,
     issue_lock: IssueLockLease | None = None,
     observer: HarnessObserver | None = None,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -1812,6 +1836,7 @@ def run_iteration(
                 start_stage_index=0,
                 state_before_resume=None,
                 observer=observer,
+                interruption_is_teardown_caused=interruption_is_teardown_caused,
             )
             iteration_completed = True
         finally:
@@ -1837,6 +1862,7 @@ def run_selected_iteration(
     start_stage_index: int,
     state_before_resume: StageState | None,
     observer: HarnessObserver,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
@@ -1888,6 +1914,7 @@ def run_selected_iteration(
             issue_index=issue_index,
             state_machine=state_machine,
             observer=observer,
+            interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
 
     stage_issue_text = issue_text
@@ -1924,6 +1951,7 @@ def run_selected_iteration(
                 manifest=manifest,
                 issue_index=issue_index,
                 observer=observer,
+                interruption_is_teardown_caused=interruption_is_teardown_caused,
             )
             updated_issue_text = extract_issue_by_title(issue_file, issue_heading)
             if updated_issue_text is not None:
@@ -1964,7 +1992,11 @@ def run_selected_iteration(
                 message=f"interrupted during {spec.name}",
             )
             raise InterruptedRunError(
-                issue_heading=issue_heading, stage=spec.name
+                issue_heading=issue_heading,
+                stage=spec.name,
+                teardown_caused=_teardown_interrupt_requested(
+                    interruption_is_teardown_caused
+                ),
             ) from exc
         except InterruptedRunError:
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
@@ -2069,6 +2101,7 @@ def run_loop(
     manifest: RunManifest | None = None,
     resume_plan: ResumePlan | None = None,
     observer: HarnessObserver | None = None,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> int:
     observer = cast(
         HarnessObserver,
@@ -2127,6 +2160,7 @@ def run_loop(
                     start_stage_index=resume_plan.start_stage_index,
                     state_before_resume=resume_plan.resume_state,
                     observer=observer,
+                    interruption_is_teardown_caused=interruption_is_teardown_caused,
                 )
             resumed_completed = True
         finally:
@@ -2167,6 +2201,7 @@ def run_loop(
             manifest,
             issue.lock,
             observer,
+            interruption_is_teardown_caused,
         )
         completed += 1
         manifest.record_completed_iterations(completed)
