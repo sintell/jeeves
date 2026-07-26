@@ -19,6 +19,7 @@ from jeeves_core.tui import (
     JeevesHarnessApp,
     _elapsed_seconds,
     _format_elapsed,
+    _format_task_summary,
     build_harness_app,
 )
 from jeeves_core.tui_state import (
@@ -269,6 +270,51 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
                 "TODO | Acceptance 2/5"
             )
             assert app.query_one("#detail-summary", Static)
+
+    asyncio.run(run())
+
+
+def test_task_summary_uses_visible_order_label_not_source_order() -> None:
+    task = make_task(
+        41,
+        "Visible order label",
+        source_order=5,
+        status="in_progress",
+        acceptance_completed=2,
+        acceptance_total=4,
+        iteration_number=3,
+    )
+
+    assert _format_task_summary(task, 0) == (
+        "Visible order label\n"
+        "Task 1 | Iteration 3\n"
+        "IN PROGRESS | Acceptance 2/4"
+    )
+
+
+def test_task_cards_render_visible_order_for_sparse_source_orders() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(41, "Sparse first", source_order=5),
+            make_task(42, "Sparse second", source_order=6, status="in_progress"),
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 1
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            task_cards = [
+                widget
+                for widget in app.query(Static)
+                if widget.has_class("task-card")
+            ]
+
+            assert [render_text(card) for card in task_cards] == [
+                "Sparse first\nTask 1\nTODO | Acceptance 0/0",
+                "Sparse second\nTask 2\nIN PROGRESS | Acceptance 0/0",
+            ]
 
     asyncio.run(run())
 

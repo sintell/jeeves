@@ -669,6 +669,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     assert task.issue_file == original_issue
     assert set(task.issue_file_aliases) == {execution_issue, original_issue}
     assert task.status == "in_progress"
+    assert task.source_order == 1
     assert task.iteration_number == 1
     assert task.issue_heading == "# Issue 45: Integrate TUI with harness runtime"
     assert task.acceptance_completed == 5

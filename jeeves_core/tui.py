@@ -42,8 +42,8 @@ def _status_label(status: str) -> str:
     return STATUS_LABELS.get(status, status.replace("_", " ").upper())
 
 
-def _format_task_summary(task: TuiTaskState) -> str:
-    order_label = f"Task {task.source_order + 1}"
+def _format_task_summary(task: TuiTaskState, visible_index: int) -> str:
+    order_label = f"Task {visible_index + 1}"
     if task.iteration_number is not None:
         order_label += f" | Iteration {task.iteration_number}"
     status_line = (
@@ -254,7 +254,7 @@ class TaskCard(Static):
 
     def __init__(self, task_index: int, task: TuiTaskState, *, classes: str) -> None:
         super().__init__(
-            _format_task_summary(task),
+            _format_task_summary(task, task_index),
             id=f"task-card-{task_index}",
             classes=classes,
         )
