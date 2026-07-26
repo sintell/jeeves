@@ -369,6 +369,43 @@ def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
     asyncio.run(run())
 
 
+def test_footer_shows_selected_completed_task_metrics(monkeypatch) -> None:
+    now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.status = "completed"
+        store.state.started_at = "2026-07-26T12:00:00+00:00"
+        store.state.finished_at = "2026-07-26T12:00:10+00:00"
+        store.state.run_usage_totals = UsageTotals(total_tokens=16)
+
+        first_task = make_task(44, "First task", source_order=0, status="completed")
+        first_task.started_at = "2026-07-26T12:00:01+00:00"
+        first_task.finished_at = "2026-07-26T12:00:05+00:00"
+        first_task.usage_totals = UsageTotals(total_tokens=9)
+
+        second_task = make_task(45, "Second task", source_order=1, status="completed")
+        second_task.started_at = "2026-07-26T12:00:03+00:00"
+        second_task.finished_at = "2026-07-26T12:00:09+00:00"
+        second_task.usage_totals = UsageTotals(total_tokens=7)
+
+        store.state.tasks = [first_task, second_task]
+        store.state.current_task_index = 0
+        store.state.selected_task_index = 1
+        store.state.current_task_usage_totals = UsageTotals(total_tokens=9)
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            footer = app.query_one("#harness-footer", Static)
+
+            assert "Task runtime: 00:00:06" in str(footer.renderable)
+            assert "Task tokens: 7 (i:0 o:0 r:0 c:0/0)" in str(footer.renderable)
+
+    asyncio.run(run())
+
+
 def test_footer_timer_refreshes_without_backend_events(monkeypatch) -> None:
     current_time = datetime(2026, 7, 26, 12, 0, 1, tzinfo=timezone.utc)
 

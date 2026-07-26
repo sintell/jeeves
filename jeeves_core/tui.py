@@ -664,20 +664,31 @@ class JeevesHarnessApp(App[None]):
             _elapsed_seconds(state.started_at, state.finished_at, now)
         )
         current_task = self._current_task()
+        footer_task = self._selected_task() or current_task
         current_task_runtime = _format_elapsed(
             _elapsed_seconds(
-                current_task.started_at if current_task is not None else None,
-                current_task.finished_at if current_task is not None else None,
+                footer_task.started_at if footer_task is not None else None,
+                footer_task.finished_at if footer_task is not None else None,
                 now,
             )
         )
+        if (
+            current_task is not None
+            and footer_task is not None
+            and current_task.issue_file == footer_task.issue_file
+        ):
+            task_usage = state.current_task_usage_totals
+        else:
+            task_usage = (
+                footer_task.usage_totals if footer_task is not None else UsageTotals()
+            )
         return (
             f"Status: {state.status} | "
             f"Tasks: {len(state.tasks)} | "
             f"Total runtime: {total_runtime} | "
             f"Task runtime: {current_task_runtime} | "
             f"Total tokens: {_format_usage_summary(state.run_usage_totals)} | "
-            f"Task tokens: {_format_usage_summary(state.current_task_usage_totals)}"
+            f"Task tokens: {_format_usage_summary(task_usage)}"
         )
 
 
