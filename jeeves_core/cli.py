@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import os
@@ -9,9 +10,11 @@ import shlex
 import shutil
 import subprocess
 import sys
-from contextlib import nullcontext
+import threading
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 from jeeves_core.agent.opencode import (
     OpenCodeBackend,
@@ -48,6 +51,8 @@ from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
+from jeeves_core.tui import build_harness_app
+from jeeves_core.tui_state import TuiSessionStateStore
 
 
 def positive_int(value: str) -> int:
@@ -290,6 +295,146 @@ class DryRunPlan:
     server_command: list[str]
 
 
+class BackendCancellationHandle:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._backend: OpenCodeBackend | None = None
+        self._requested = False
+
+    @property
+    def requested(self) -> bool:
+        with self._lock:
+            return self._requested
+
+    def bind(self, backend: OpenCodeBackend) -> None:
+        with self._lock:
+            self._backend = backend
+            requested = self._requested
+        if requested:
+            self.cancel()
+
+    def unbind(self, backend: OpenCodeBackend) -> None:
+        with self._lock:
+            if self._backend is backend:
+                self._backend = None
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._requested = True
+            backend = self._backend
+        if backend is None:
+            return
+        cancel = getattr(backend, "cancel", None)
+        if callable(cancel):
+            cancel()
+            return
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
+
+
+@dataclass
+class TuiWorkerResult:
+    exit_code: int | None = None
+    error: BaseException | None = None
+
+
+class TuiObserverBridge:
+    def __init__(
+        self,
+        *,
+        state_store: TuiSessionStateStore,
+        downstream: HarnessObserver,
+        dispatch_to_app: Callable[..., None],
+    ) -> None:
+        self._state_store = state_store
+        self._downstream = downstream
+        self._dispatch_to_app = dispatch_to_app
+
+    def on_event(self, event: HarnessEvent) -> None:
+        self._dispatch_to_app(self._state_store.on_event, event)
+        self._downstream.on_event(event)
+
+
+def hydrate_tui_state_from_manifest(
+    state_store: TuiSessionStateStore,
+    manifest: RunManifest,
+) -> None:
+    state_store.hydrate_from_manifest(
+        manifest_data=manifest.data,
+        artifact_dir=manifest.artifact_dir,
+    )
+
+
+def run_with_tui(
+    config: Config,
+    *,
+    observer: HarnessObserver,
+    command_line_inputs: list[str],
+) -> int:
+    state_store = TuiSessionStateStore()
+    if config.runtime.resume_manifest is not None:
+        hydrate_tui_state_from_manifest(
+            state_store,
+            load_resume_manifest(config.runtime.resume_manifest),
+        )
+
+    cancellation_handle = BackendCancellationHandle()
+    worker_result = TuiWorkerResult()
+
+    def start_worker(app: Any) -> None:
+        def dispatch_to_app(callback: Any, *args: object) -> None:
+            try:
+                app.call_from_thread(callback, *args)
+            except RuntimeError:
+                callback(*args)
+
+        bridge = TuiObserverBridge(
+            state_store=state_store,
+            downstream=observer,
+            dispatch_to_app=dispatch_to_app,
+        )
+
+        def worker() -> None:
+            suppressed_output = io.StringIO()
+            try:
+                with redirect_stdout(suppressed_output), redirect_stderr(
+                    suppressed_output
+                ):
+                    worker_result.exit_code = _run_configured_main(
+                        config,
+                        observer=bridge,
+                        command_line_inputs=command_line_inputs,
+                        cancellation_handle=cancellation_handle,
+                    )
+            except BaseException as error:
+                worker_result.error = error
+            finally:
+                dispatch_to_app(app.exit)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    app = build_harness_app(
+        state_store,
+        on_mount_callback=start_worker,
+        on_quit_requested=cancellation_handle.cancel,
+    )
+    app.run()
+
+    if worker_result.error is not None:
+        if isinstance(worker_result.error, JeevesExit):
+            details = worker_result.error.details
+            die(
+                details.message,
+                classification=details.classification,
+                issue_title=details.issue_title,
+                stage=details.stage,
+                artifact_paths=details.artifact_paths,
+            )
+        raise worker_result.error
+    return worker_result.exit_code or 0
+
+
 def build_dry_run_plan(config: Config) -> DryRunPlan | None:
     issue = find_next_issue(config.issue_source)
     if issue is None:
@@ -402,7 +547,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
         action="store_const",
         dest="display_mode",
         const="tui",
-        help="force interactive display mode; current release still uses plain output",
+        help="force interactive Textual display mode",
     )
     display_mode_group.add_argument(
         "--no-tui",
@@ -577,17 +722,15 @@ def validate_config(config: Config) -> None:
         )
 
 
-def main(
-    argv: list[str] | None = None,
+def _run_configured_main(
+    config: Config,
     *,
-    observer: HarnessObserver = NO_OP_HARNESS_OBSERVER,
+    observer: HarnessObserver,
+    command_line_inputs: list[str] | None = None,
+    cancellation_handle: BackendCancellationHandle | None = None,
 ) -> int:
-    config = parse_args(argv)
-    validate_config(config)
-    if config.runtime.dry_run:
-        print_dry_run_plan(config)
-        return 0
-    command_line_inputs = list(sys.argv[1:] if argv is None else argv)
+    if command_line_inputs is None:
+        command_line_inputs = list(sys.argv[1:])
     log_file = Path.cwd() / "jeeves.log"
     repository_root = git_repository_root(Path.cwd())
     resume_manifest = (
@@ -689,14 +832,25 @@ def main(
                     observer,
                 ) as backend:
                     setattr(backend, "observer", observer)
-                    completed = run_loop(
-                        config,
-                        log,
-                        tmp_dir,
-                        backend,
-                        manifest,
-                        resume_plan,
-                    )
+                    if cancellation_handle is not None:
+                        cancellation_handle.bind(backend)
+                    try:
+                        if (
+                            cancellation_handle is not None
+                            and cancellation_handle.requested
+                        ):
+                            raise KeyboardInterrupt
+                        completed = run_loop(
+                            config,
+                            log,
+                            tmp_dir,
+                            backend,
+                            manifest,
+                            resume_plan,
+                        )
+                    finally:
+                        if cancellation_handle is not None:
+                            cancellation_handle.unbind(backend)
             except InterruptedRunError as error:
                 manifest.mark_finished(
                     status="interrupted",
@@ -774,6 +928,8 @@ def main(
                 )
                 raise InterruptedRunError() from error
             except JeevesExit as error:
+                if cancellation_handle is not None and cancellation_handle.requested:
+                    raise InterruptedRunError() from error
                 manifest.mark_finished(
                     status="failed",
                     completed_iterations=completed,
@@ -805,6 +961,8 @@ def main(
                 )
                 raise
             except Exception as error:
+                if cancellation_handle is not None and cancellation_handle.requested:
+                    raise InterruptedRunError() from error
                 details = FailureDetails(
                     classification="internal_error",
                     message=f"internal harness error: {error}",
@@ -858,6 +1016,39 @@ def main(
                     artifact_paths=(manifest.path, manifest.timeline_path, log.path),
                 ),
             )
+    except BaseException:
+        raise
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    observer: HarnessObserver = NO_OP_HARNESS_OBSERVER,
+) -> int:
+    config = parse_args(argv)
+    validate_config(config)
+    if config.runtime.dry_run:
+        print_dry_run_plan(config)
+        return 0
+
+    display_mode = config.runtime.resolved_display_mode(
+        stdout_isatty=sys.stdout.isatty()
+    )
+    command_line_inputs = list(sys.argv[1:] if argv is None else argv)
+
+    try:
+        if display_mode == "tui":
+            return run_with_tui(
+                config,
+                observer=observer,
+                command_line_inputs=command_line_inputs,
+            )
+        return _run_configured_main(
+            config,
+            observer=observer,
+            command_line_inputs=command_line_inputs,
+        )
     except InterruptedRunError as error:
         die(error.message(), classification="interrupted")
     except Exception as error:
@@ -865,4 +1056,3 @@ def main(
             f"internal harness error: {error}",
             classification="internal_error",
         )
-    return 0

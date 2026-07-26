@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,6 +37,7 @@ from jeeves_core.observer import HarnessEvent, emit_observer_event, utc_timestam
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
+from jeeves_core.tui_state import TuiSessionStateStore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -68,6 +70,7 @@ def make_config(
     model: str = "openai/gpt-5.4",
     debug: bool = False,
     keep_temp: bool = False,
+    display_mode: str = "auto",
     dry_run: bool = False,
     dry_run_artifact_dir: Path | None = None,
     resume_manifest: Path | None = None,
@@ -85,6 +88,7 @@ def make_config(
             iterations=iterations,
             debug=debug,
             keep_temp=keep_temp,
+            display_mode=cast(Any, display_mode),
             dry_run=dry_run,
             dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=resume_manifest,
@@ -365,6 +369,66 @@ def test_runtime_config_auto_display_mode_can_resolve_to_tui_on_tty() -> None:
     )
 
     assert runtime.resolved_display_mode(stdout_isatty=True) == "tui"
+
+
+def test_main_routes_display_mode_before_starting_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+    )
+    routes: list[str] = []
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+
+    def fake_plain(_config: Config, **_kwargs: object) -> int:
+        routes.append("plain")
+        return 0
+
+    def fake_tui(_config: Config, **_kwargs: object) -> int:
+        routes.append("tui")
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
+    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+
+    assert main(["ignored"]) == 0
+    assert routes == ["plain"]
+
+
+def test_main_routes_to_tui_when_display_mode_resolves_interactive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+    )
+    routes: list[str] = []
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    def fake_plain(_config: Config, **_kwargs: object) -> int:
+        routes.append("plain")
+        return 0
+
+    def fake_tui(_config: Config, **_kwargs: object) -> int:
+        routes.append("tui")
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
+    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+
+    assert main(["ignored"]) == 0
+    assert routes == ["tui"]
 
 
 def test_runtime_config_rejects_invalid_display_mode() -> None:
@@ -965,6 +1029,38 @@ class CollectingObserver:
 
     def on_event(self, event: HarnessEvent) -> None:
         self.events.append(event)
+
+
+class FakeTuiApp:
+    def __init__(
+        self,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+        run_callback: Callable[[FakeTuiApp], None] | None = None,
+    ) -> None:
+        self._on_mount_callback = on_mount_callback
+        self._on_quit_requested = on_quit_requested
+        self._run_callback = run_callback
+        self._exit_event = threading.Event()
+
+    def call_from_thread(self, callback: Callable[..., None], *args: object) -> None:
+        callback(*args)
+
+    def exit(self) -> None:
+        self._exit_event.set()
+
+    def request_quit(self) -> None:
+        if self._on_quit_requested is not None:
+            self._on_quit_requested()
+
+    def run(self) -> None:
+        if self._run_callback is not None:
+            self._run_callback(self)
+            return
+        if self._on_mount_callback is not None:
+            self._on_mount_callback(self)
+        assert self._exit_event.wait(timeout=5)
 
 
 def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
@@ -2566,6 +2662,210 @@ def test_main_emits_observer_events_for_successful_iteration(
     )
     assert observer.events[5].stage_name == "implementation"
     assert observer.events[12].status == "completed"
+
+
+def test_tui_mode_runs_harness_in_background_and_updates_state_store(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-45-tui-runtime"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "045-issue.md"
+    issue_file.write_text(
+        "# Issue 45: Integrate TUI with harness runtime\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Integrate runtime\n",
+        encoding="utf-8",
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Integrate TUI with harness runtime",
+                    "Branch: issue-45-tui-runtime",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Integrate TUI with harness runtime",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=lambda: print("backend print should stay off the TUI screen"),
+    )
+    captured_store: TuiSessionStateStore | None = None
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> FakeBackend:
+            return backend
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        nonlocal captured_store
+        assert state_store is not None
+        captured_store = state_store
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+        )
+
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+
+    result = main(
+        ["--issues-file", str(issue_file), "--tui", str(instruction_file), "1"],
+        observer=observer,
+    )
+
+    assert result == 0
+    assert captured_store is not None
+    assert captured_store.state.status == "completed"
+    assert len(captured_store.state.tasks) == 1
+    task = captured_store.state.tasks[0]
+    assert task.issue_title == "Integrate TUI with harness runtime"
+    assert task.status == "completed"
+    assert [stage.stage_name for stage in task.stages] == ["implementation", "review"]
+    assert [event.event_type for event in observer.events[:3]] == [
+        "session_started",
+        "planned_task_snapshot_available",
+        "issue_selected",
+    ]
+    output = capsys.readouterr()
+    assert "backend print should stay off the TUI screen" not in output.out
+    assert "Implemented issue: Integrate TUI with harness runtime" not in output.out
+
+
+def test_tui_mode_prints_final_failure_after_app_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store, on_quit_requested
+        return FakeTuiApp(on_mount_callback=on_mount_callback)
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del observer, command_line_inputs, cancellation_handle
+        die("quality gate failed", classification="validation_failed")
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["ignored"])
+
+    assert excinfo.value.code == 1
+    assert "jeeves: validation_failed: quality gate failed" in capsys.readouterr().err
+
+
+def test_tui_quit_requests_cancel_active_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        def run_and_quit(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            app.request_quit()
+            assert app._exit_event.wait(timeout=5)
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_and_quit,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del observer, command_line_inputs
+        assert cancellation_handle is not None
+        while not cancellation_handle.requested:
+            threading.Event().wait(0.001)
+        raise InterruptedRunError()
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["ignored"])
+
+    assert excinfo.value.code == 1
+    assert "jeeves: interrupted: interrupted" in capsys.readouterr().err
 
 
 def test_run_iteration_emits_failure_event_when_quality_gate_fails(

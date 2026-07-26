@@ -342,6 +342,13 @@ class OpenCodeRunner:
         self._log = log
         self._output_file = output_file
         self._server_url = server_url
+        self._cancel_requested = threading.Event()
+        self._active_session: PtyProcessSession | None = None
+
+    def cancel(self) -> None:
+        self._cancel_requested.set()
+        if self._active_session is not None:
+            self._active_session.stop()
 
     @staticmethod
     def _stop_process(process: subprocess.Popen[bytes]) -> None:
@@ -358,6 +365,7 @@ class OpenCodeRunner:
     def run(self, request: AgentRequest) -> OpenCodeResult:
         started_at = time.monotonic()
         returncode = 1
+        self._cancel_requested.clear()
 
         with LiveMessageRenderer() as live_renderer:
             collector = RunCollector(
@@ -376,13 +384,20 @@ class OpenCodeRunner:
                 session = PtyProcessSession.start(
                     self._command(request.prompt, request.cwd)
                 )
+                self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
                 returncode = session.wait()
+                if self._cancel_requested.is_set():
+                    raise KeyboardInterrupt
             except KeyboardInterrupt:
                 if session is not None:
                     session.stop()
                 raise
             except Exception:
+                if self._cancel_requested.is_set():
+                    if session is not None:
+                        session.stop()
+                    raise KeyboardInterrupt
                 elapsed_seconds = time.monotonic() - started_at
                 self._emit_backend_completed(
                     request.observer or NO_OP_HARNESS_OBSERVER,
@@ -396,8 +411,12 @@ class OpenCodeRunner:
                 )
                 raise
             finally:
+                self._active_session = None
                 if session is not None:
                     session.close()
+
+        if self._cancel_requested.is_set():
+            raise KeyboardInterrupt
 
         elapsed_seconds = time.monotonic() - started_at
         result = collector.result(returncode, elapsed_seconds)
@@ -502,6 +521,8 @@ class OpenCodeBackend:
         self.observer = observer
         self._server: OpenCodeServer | None = None
         self._server_url: str | None = None
+        self._active_runner: OpenCodeRunner | None = None
+        self._cancel_requested = threading.Event()
 
     def __enter__(self) -> OpenCodeBackend:
         return self
@@ -510,7 +531,11 @@ class OpenCodeBackend:
         self.close()
 
     def run(self, request: AgentRequest) -> OpenCodeResult:
+        if self._cancel_requested.is_set():
+            raise KeyboardInterrupt
         server_url = self._ensure_server_url()
+        if self._cancel_requested.is_set():
+            raise KeyboardInterrupt
         print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
         if request.observer is None:
             request = AgentRequest(
@@ -539,12 +564,23 @@ class OpenCodeBackend:
             request.output_file,
             server_url,
         )
-        return runner.run(request)
+        self._active_runner = runner
+        try:
+            return runner.run(request)
+        finally:
+            self._active_runner = None
 
     def close(self) -> None:
         if self._server is not None:
             self._server.stop()
             self._server = None
+
+    def cancel(self) -> None:
+        self._cancel_requested.set()
+        if self._active_runner is not None:
+            self._active_runner.cancel()
+        elif self._server is not None:
+            self._server.stop()
 
     def _ensure_server_url(self) -> str:
         if self._server_url is not None:

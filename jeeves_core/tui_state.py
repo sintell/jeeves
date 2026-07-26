@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
@@ -48,6 +49,43 @@ def _merge_paths(
         merged.append(path)
         seen.add(path)
     return tuple(merged)
+
+
+def _resolve_manifest_path(artifact_dir: Path, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return artifact_dir / path
+
+
+def _usage_from_mapping(value: object) -> UsageTotals | None:
+    if not isinstance(value, dict):
+        return None
+    return UsageTotals(
+        input_tokens=int(value.get("input_tokens", 0) or 0),
+        output_tokens=int(value.get("output_tokens", 0) or 0),
+        reasoning_tokens=int(value.get("reasoning_tokens", 0) or 0),
+        total_tokens=int(value.get("total_tokens", 0) or 0),
+        cache_write_tokens=int(value.get("cache_write_tokens", 0) or 0),
+        cache_read_tokens=int(value.get("cache_read_tokens", 0) or 0),
+    )
+
+
+def _issue_started_finished(status_history: object) -> tuple[str | None, str | None]:
+    if not isinstance(status_history, list) or not status_history:
+        return None, None
+    first = status_history[0]
+    last = status_history[-1]
+    started_at = (
+        first.get("recorded_at") if isinstance(first, dict) else None
+    )
+    finished_at = last.get("recorded_at") if isinstance(last, dict) else None
+    return (
+        started_at if isinstance(started_at, str) else None,
+        finished_at if isinstance(finished_at, str) else None,
+    )
 
 
 def _task_status_for_issue_state(state: str | None) -> TaskStatus | None:
@@ -364,6 +402,167 @@ class TuiSessionStateStore:
         finally:
             if state_changed:
                 self.notify_changed()
+
+    def hydrate_from_manifest(
+        self,
+        *,
+        manifest_data: dict[str, Any],
+        artifact_dir: Path,
+    ) -> None:
+        run_status = manifest_data.get("status")
+        self.state.run_id = (
+            manifest_data.get("run_id")
+            if isinstance(manifest_data.get("run_id"), str)
+            else None
+        )
+        self.state.status = run_status if isinstance(run_status, str) else "idle"
+        self.state.started_at = (
+            manifest_data.get("started_at")
+            if isinstance(manifest_data.get("started_at"), str)
+            else None
+        )
+        self.state.finished_at = (
+            manifest_data.get("finished_at")
+            if isinstance(manifest_data.get("finished_at"), str)
+            else None
+        )
+
+        selected_issues = manifest_data.get("selected_issues")
+        tasks: list[TuiTaskState] = []
+        if isinstance(selected_issues, list):
+            for source_order, issue_entry in enumerate(selected_issues, start=1):
+                if not isinstance(issue_entry, dict):
+                    continue
+                issue_file = _resolve_manifest_path(
+                    artifact_dir,
+                    issue_entry.get("execution_issue_file")
+                    or issue_entry.get("issue_file"),
+                )
+                if issue_file is None:
+                    continue
+                issue_title = issue_entry.get("issue_title")
+                if not isinstance(issue_title, str) or not issue_title:
+                    issue_title = issue_file.name
+                current_state = issue_entry.get("current_state")
+                if not isinstance(current_state, str):
+                    current_state = None
+                started_at, terminal_recorded_at = _issue_started_finished(
+                    issue_entry.get("status_history")
+                )
+                task = TuiTaskState(
+                    issue_file=issue_file,
+                    issue_title=issue_title,
+                    source_order=source_order,
+                    acceptance_completed=0,
+                    acceptance_total=0,
+                    iteration_number=(
+                        issue_entry.get("iteration_number")
+                        if isinstance(issue_entry.get("iteration_number"), int)
+                        else None
+                    ),
+                    status=_task_status_for_issue_state(current_state) or "todo",
+                    machine_state=current_state,
+                    failure_category=(
+                        issue_entry.get("failure_category")
+                        if isinstance(issue_entry.get("failure_category"), str)
+                        else None
+                    ),
+                    failure_message=(
+                        issue_entry.get("failure_message")
+                        if isinstance(issue_entry.get("failure_message"), str)
+                        else None
+                    ),
+                    started_at=started_at,
+                    finished_at=(
+                        terminal_recorded_at
+                        if current_state in {"review_done", "failed", "interrupted"}
+                        else None
+                    ),
+                    last_updated_at=terminal_recorded_at,
+                )
+                stages = issue_entry.get("stages")
+                if isinstance(stages, list):
+                    for stage_entry in stages:
+                        if not isinstance(stage_entry, dict):
+                            continue
+                        stage_name = stage_entry.get("stage_name")
+                        if not isinstance(stage_name, str) or not stage_name:
+                            continue
+                        stage_status = stage_entry.get("status")
+                        stage_elapsed = stage_entry.get("elapsed_time_seconds")
+                        backend_return_code = stage_entry.get("backend_return_code")
+                        artifact_paths = tuple(
+                            path
+                            for path in (
+                                _resolve_manifest_path(
+                                    artifact_dir,
+                                    stage_entry.get("prompt_snapshot_path"),
+                                ),
+                                _resolve_manifest_path(
+                                    artifact_dir,
+                                    stage_entry.get("raw_output_path"),
+                                ),
+                            )
+                            if path is not None
+                        )
+                        stage = TuiStageState(
+                            stage_name=stage_name,
+                            status=(
+                                stage_status
+                                if isinstance(stage_status, str)
+                                else "todo"
+                            ),
+                            artifact_paths=artifact_paths,
+                            elapsed_seconds=(
+                                float(stage_elapsed)
+                                if isinstance(stage_elapsed, (int, float))
+                                else None
+                            ),
+                            token_usage=_usage_from_mapping(
+                                stage_entry.get("token_usage")
+                            ),
+                            returncode=(
+                                int(backend_return_code)
+                                if isinstance(backend_return_code, int)
+                                else None
+                            ),
+                            final_report_present=stage_entry.get("final_report_text")
+                            is not None,
+                            failure_category=(
+                                stage_entry.get("failure_category")
+                                if isinstance(stage_entry.get("failure_category"), str)
+                                else None
+                            ),
+                            failure_message=(
+                                stage_entry.get("failure_message")
+                                if isinstance(stage_entry.get("failure_message"), str)
+                                else None
+                            ),
+                        )
+                        task.stages.append(stage)
+                        final_report_text = stage_entry.get("final_report_text")
+                        if isinstance(final_report_text, str):
+                            self._capture_report_text(task, final_report_text)
+                        if stage.status == "running":
+                            task.current_stage_name = stage_name
+                tasks.append(task)
+
+        self.state.tasks = tasks
+        self._reindex_tasks()
+        self.state.current_task_index = None
+        for index, task in enumerate(self.state.tasks):
+            if task.status == "in_progress":
+                self.state.current_task_index = index
+        if self.state.current_task_index is None and self.state.tasks:
+            self.state.current_task_index = len(self.state.tasks) - 1
+        self.state.selected_task_index = self.state.current_task_index
+        self._selection_follows_current = True
+        current_task = self._current_task()
+        self.state.current_stage_name = (
+            current_task.current_stage_name if current_task is not None else None
+        )
+        self._refresh_usage_totals()
+        self.notify_changed()
 
     def _apply_planned_tasks(
         self, planned_tasks: tuple[PlannedTaskObserverEntry, ...]

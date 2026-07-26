@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -152,6 +153,7 @@ class JeevesHarnessApp(App[None]):
     BINDINGS = [
         Binding("up", "select_previous_task", "Previous task"),
         Binding("down", "select_next_task", "Next task"),
+        Binding("q", "request_quit", "Quit"),
         Binding(
             "tab",
             "toggle_detail_view",
@@ -261,9 +263,17 @@ class JeevesHarnessApp(App[None]):
 
     COMPACT_WIDTH = 80
 
-    def __init__(self, state_store: TuiSessionStateStore | None = None) -> None:
+    def __init__(
+        self,
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[["JeevesHarnessApp"], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__()
         self.state_store = state_store or TuiSessionStateStore()
+        self._on_mount_callback = on_mount_callback
+        self._on_quit_requested = on_quit_requested
         self._state_refresh_pending = False
         self._state_refresh_again = False
         self._task_region_signature: tuple[object, ...] | None = None
@@ -291,6 +301,8 @@ class JeevesHarnessApp(App[None]):
         self._footer_timer = self.set_interval(1.0, self._queue_state_refresh)
         self._sync_layout_mode(self.size.width)
         self._queue_state_refresh()
+        if self._on_mount_callback is not None:
+            self._on_mount_callback(self)
 
     def on_unmount(self) -> None:
         self.state_store.remove_listener(self._queue_state_refresh)
@@ -321,6 +333,11 @@ class JeevesHarnessApp(App[None]):
         else:
             self._detail_view_overrides[task.issue_file] = next_view
         self._queue_state_refresh()
+
+    def action_request_quit(self) -> None:
+        if self._on_quit_requested is not None:
+            self._on_quit_requested()
+        self.exit()
 
     async def refresh_from_state_store(self) -> None:
         try:
@@ -694,5 +711,12 @@ class JeevesHarnessApp(App[None]):
 
 def build_harness_app(
     state_store: TuiSessionStateStore | None = None,
+    *,
+    on_mount_callback: Callable[[JeevesHarnessApp], None] | None = None,
+    on_quit_requested: Callable[[], None] | None = None,
 ) -> JeevesHarnessApp:
-    return JeevesHarnessApp(state_store=state_store)
+    return JeevesHarnessApp(
+        state_store=state_store,
+        on_mount_callback=on_mount_callback,
+        on_quit_requested=on_quit_requested,
+    )

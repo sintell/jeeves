@@ -167,6 +167,92 @@ def test_selection_noop_keeps_auto_follow_enabled() -> None:
     assert store.state.selected_task_index == 1
 
 
+def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -> None:
+    store = TuiSessionStateStore()
+    artifact_dir = Path("/tmp/artifacts")
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-123",
+            "status": "running",
+            "started_at": "2026-07-26T12:00:00+00:00",
+            "finished_at": None,
+            "selected_issues": [
+                {
+                    "issue_file": "docs/issues/045.md",
+                    "execution_issue_file": "docs/issues/045.md",
+                    "issue_title": "Integrate TUI with harness runtime",
+                    "iteration_number": 1,
+                    "current_state": "implementation_done",
+                    "failure_category": None,
+                    "failure_message": None,
+                    "status_history": [
+                        {"recorded_at": "2026-07-26T12:00:01+00:00"},
+                        {"recorded_at": "2026-07-26T12:00:10+00:00"},
+                    ],
+                    "stages": [
+                        {
+                            "stage_name": "implementation",
+                            "status": "completed",
+                            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+                            "raw_output_path": "iteration-001-implement.output",
+                            "final_report_text": "\n".join(
+                                [
+                                    (
+                                        "Implemented issue: Integrate TUI with "
+                                        "harness runtime"
+                                    ),
+                                    "Branch: issue-45-tui-runtime",
+                                    "Commit: abc123",
+                                    "Quality gates: none",
+                                    "Assumptions: none",
+                                    "Follow-up: none",
+                                ]
+                            ),
+                            "token_usage": {"total_tokens": 7},
+                            "elapsed_time_seconds": 2.5,
+                            "backend_return_code": 0,
+                            "failure_category": None,
+                            "failure_message": None,
+                        }
+                    ],
+                }
+            ],
+        },
+        artifact_dir=artifact_dir,
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=artifact_dir / "docs/issues/045.md",
+                    issue_title="Integrate TUI with harness runtime",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=5,
+                    acceptance_total=15,
+                ),
+            ),
+        )
+    )
+
+    assert store.state.run_id == "run-123"
+    assert len(store.state.tasks) == 1
+    task = store.state.tasks[0]
+    assert task.status == "in_progress"
+    assert task.iteration_number == 1
+    assert task.acceptance_completed == 5
+    assert task.acceptance_total == 15
+    assert task.implementation_report_text is not None
+    assert task.usage_totals.total_tokens == 7
+    assert task.stages[0].artifact_paths == (
+        artifact_dir / "iteration-001-implement.prompt.md",
+        artifact_dir / "iteration-001-implement.output",
+    )
+
+
 def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     store = TuiSessionStateStore(max_live_messages=2)
     issue_file = Path("/tmp/issues/040.md")

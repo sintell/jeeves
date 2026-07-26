@@ -86,8 +86,8 @@ Options:
   non-empty line from file. Lines starting with `#` are ignored.
 - `--redaction-pattern REGEX`: add extra regex redaction for normalized logs
   and `run-manifest.json`. Repeat flag for multiple project-specific patterns.
-- `--tui`: force interactive display mode selection. Current release still uses
-  plain terminal output until full TUI work lands in Issue 45.
+- `--tui`: force the interactive Textual TUI with planned task cards, live
+  progress/detail pane, and footer metrics.
 - `--no-tui`: force plain terminal output.
 - Use exactly one of `--issues-file` or `--issues-dir`.
 - `--debug`: print parsed opencode event diagnostics while streaming.
@@ -128,6 +128,26 @@ Use dry-run mode to inspect what Jeeves would do before enabling agent
 execution. Dry run still performs normal preflight validation, including git,
 issue-source, instruction-file, and `opencode` availability checks, so invalid
 configurations still exit non-zero.
+
+Textual TUI example:
+
+```text
+Planned Tasks                     Detail & Progress
+Issue 45: Integrate TUI runtime   File: docs/issues/045-...md
+Task 1 | Iteration 1              Status: IN PROGRESS
+IN PROGRESS | Acceptance 5/15     Current stage: implementation
+
+Issue 46: Future task             implementation | backend: Backend started...
+Task 2                            implementation | tool: Read (functions.read)
+TODO | Acceptance 0/6             implementation | Step finished: plan
+
+Status: running | Tasks: 2 | Total runtime: 00:03:12 | Task runtime: 00:01:08 |
+Total tokens: 18432 (i:9011 o:6320 r:2101 c:220/780) |
+Task tokens: 9231 (i:4512 o:3110 r:1609 c:120/340)
+```
+
+Use `--no-tui` when you want the original plain stdout/stderr stream instead of
+the interactive screen, for example in CI logs or when piping output.
 
 ## Issue Locking
 
@@ -225,25 +245,33 @@ For every iteration, Jeeves:
 4. Builds a prompt from the instruction file and issue section.
 5. Starts one `opencode web --hostname 192.168.50.166 --port 0 --mdns --print-logs` server if work exists.
 6. Runs prompts with `opencode run --attach` against that server.
-7. Streams live assistant text to the terminal.
-8. Writes raw opencode output to a temporary file.
-9. Requires a final implementation report beginning with `Implemented issue`.
-10. Optionally runs harness-owned quality gate commands before review; failed
+7. In plain mode, streams live assistant text to the terminal.
+8. In TUI mode, shows a two-column Textual interface with planned task cards on
+   the left, live progress or detail view for the selected task on the right,
+   and footer metrics for run/task runtime plus token totals. Keybindings:
+   `Up`/`Down` move task selection, `Tab` toggles progress vs detail for the
+   selected task, and `q` exits the TUI and interrupts the active backend.
+9. `--no-tui` keeps the existing plain stdout/stderr experience, while TUI mode
+   still preserves `jeeves.log`, raw output artifacts, prompt snapshots, and
+   run-manifest updates.
+10. Writes raw opencode output to a temporary file.
+11. Requires a final implementation report beginning with `Implemented issue`.
+12. Optionally runs harness-owned quality gate commands before review; failed
     gates stop run with `validation_failed` and store stdout/stderr artifacts.
-11. Validates implementation postconditions by checking the reported branch and
+13. Validates implementation postconditions by checking the reported branch and
     commit against repository state in same worktree where agent ran, requiring
     HEAD to match the reported implementation commit, and confirming the selected
     issue section changed.
-12. Re-reads the completed issue section.
-13. Runs a review prompt against the latest commit on the same server.
-14. Requires a final review report beginning with `Reviewed issue`.
-15. Validates review postconditions by checking the reviewed commit exists and
+14. Re-reads the completed issue section.
+15. Runs a review prompt against the latest commit on the same server.
+16. Requires a final review report beginning with `Reviewed issue`.
+17. Validates review postconditions by checking the reviewed commit exists and
     still matches the recorded implementation commit.
-16. Records token usage, elapsed time, harness-owned gate results,
+18. Records token usage, elapsed time, harness-owned gate results,
      postcondition results, original cwd, execution cwd, worktree branch,
      issue identity, issue status history, optional lock reference, and
      issue-file path handling in `jeeves.log` and `run-manifest.json`.
-17. Checks configured token and optional cost budgets before each new stage and
+19. Checks configured token and optional cost budgets before each new stage and
      after each completed stage, then stops with `budget_exceeded` if a limit is
      already breached.
 

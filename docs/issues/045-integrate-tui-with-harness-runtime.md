@@ -1,27 +1,27 @@
 # Issue 45: Integrate TUI with harness runtime
 
 - **Type**: Harness TUI integration
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 35, Issue 36, Issue 37, Issue 38, Issue 39, Issue 40, Issue 41, Issue 42, Issue 43, Issue 44
 - **Related issues**: Final integration point for display-mode config from Issue 35, Textual runtime from Issue 36, planning snapshot from Issue 37, observer events from Issue 38 and Issue 39, state store from Issue 40, layout/detail/progress/footer work from Issue 41 through Issue 44, resumable runs from Issue 24, and failure classification from Issue 25.
 - **Problem**: The TUI pieces must be wired into the real CLI lifecycle without breaking plain mode, manifests, logs, temp artifacts, resume behavior, interrupts, or OpenCode process cleanup.
 - **What to build**: Run the harness inside the Textual app when display mode resolves to TUI, route observer events into the TUI state store, and preserve existing plain-mode behavior otherwise.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Resolve display mode in CLI before backend startup, extract shared harness execution so plain mode keeps the current path, add a TUI runtime that starts the harness in a background worker with thread-safe observer delivery into the Textual state store, suppress direct stdout/stderr writes during TUI execution, preload planned-task state for fresh and resumed runs, surface final failures after app exit, update README examples for TUI vs `--no-tui`, and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Integrated real display-mode routing in `jeeves_core.cli`, extracted the shared harness runner, and added a TUI runtime that launches the harness in a background thread, dispatches observer events safely into the Textual store, suppresses direct `print` output while the screen is active, and replays final classified failures after TUI exit. Added manifest hydration for resumed TUI sessions so existing task/stage state appears before new work continues, added cooperative OpenCode cancellation hooks for TUI quit requests, updated README with the two-column/keybinding/`--no-tui` docs and textual example, and added regression coverage for routing, TUI worker completion, deferred failure printing, quit-triggered cancellation, and resume hydration. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] CLI resolves display mode before starting the run and chooses either current plain path or TUI path.
-  - [ ] TUI path creates the planning snapshot before backend execution and displays planned task cards before the first OpenCode stage starts.
-  - [ ] Harness execution runs in a Textual worker/thread/process pattern that keeps the UI responsive.
-  - [ ] Observer events are delivered to the Textual app safely from the harness execution context.
-  - [ ] Direct `print` calls from loop/backend are suppressed, redirected, or replaced in TUI mode so they do not corrupt the Textual screen.
-  - [ ] Plain mode keeps existing stdout/stderr output, `jeeves.log`, raw output, manifest, and exit-code behavior.
-  - [ ] TUI mode preserves `jeeves.log`, raw output files, prompt snapshots, run manifest updates, budget enforcement, and final exit status.
-  - [ ] KeyboardInterrupt or TUI quit requests stop the backend using the same cleanup path as current interrupt handling.
-  - [ ] Resume mode displays already-known manifest state and continues remaining stages without duplicating completed task cards.
-  - [ ] Failures classified by Issue 25 appear in the selected task detail view and still print an appropriate final error after the TUI exits.
-  - [ ] Tests cover display-mode routing, observer-to-state integration, plain-mode regression, TUI worker completion, failure propagation, and interrupt cleanup with fake backends.
-  - [ ] README includes screenshots or textual examples of the two-column UI, footer metrics, keybindings, and `--no-tui` fallback.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] CLI resolves display mode before starting the run and chooses either current plain path or TUI path.
+  - [x] TUI path creates the planning snapshot before backend execution and displays planned task cards before the first OpenCode stage starts.
+  - [x] Harness execution runs in a Textual worker/thread/process pattern that keeps the UI responsive.
+  - [x] Observer events are delivered to the Textual app safely from the harness execution context.
+  - [x] Direct `print` calls from loop/backend are suppressed, redirected, or replaced in TUI mode so they do not corrupt the Textual screen.
+  - [x] Plain mode keeps existing stdout/stderr output, `jeeves.log`, raw output, manifest, and exit-code behavior.
+  - [x] TUI mode preserves `jeeves.log`, raw output files, prompt snapshots, run manifest updates, budget enforcement, and final exit status.
+  - [x] KeyboardInterrupt or TUI quit requests stop the backend using the same cleanup path as current interrupt handling.
+  - [x] Resume mode displays already-known manifest state and continues remaining stages without duplicating completed task cards.
+  - [x] Failures classified by Issue 25 appear in the selected task detail view and still print an appropriate final error after the TUI exits.
+  - [x] Tests cover display-mode routing, observer-to-state integration, plain-mode regression, TUI worker completion, failure propagation, and interrupt cleanup with fake backends.
+  - [x] README includes screenshots or textual examples of the two-column UI, footer metrics, keybindings, and `--no-tui` fallback.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add new task execution semantics, change issue selection order, or replace Markdown issues with a database.
