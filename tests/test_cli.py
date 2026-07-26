@@ -4164,6 +4164,77 @@ def test_run_with_tui_preserves_real_worker_interrupt_over_app_error(
     assert teardown_cancel_called.is_set()
 
 
+def test_run_with_tui_preserves_worker_interrupt_during_inflight_cancel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = make_config(
+        issues_file=tmp_path / "issues.md",
+        issues_dir=None,
+        instruction_file=tmp_path / "instructions.md",
+        iterations=1,
+        display_mode="tui",
+    )
+    worker_started = threading.Event()
+    cancel_started = threading.Event()
+    worker_unwinding = threading.Event()
+    original_cancel = cli_module.BackendCancellationHandle.cancel
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store, on_quit_requested
+
+        def run_and_fail(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert worker_started.wait(timeout=5)
+            raise RuntimeError("app boom")
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            run_callback=run_and_fail,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: Any = None,
+    ) -> int:
+        del observer, command_line_inputs, cancellation_handle
+        worker_started.set()
+        assert cancel_started.wait(timeout=5)
+        worker_unwinding.set()
+        raise InterruptedRunError()
+
+    def block_cancel_until_worker_interrupts(self: Any) -> None:
+        cancel_started.set()
+        assert worker_unwinding.wait(timeout=5)
+        original_cancel(self)
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        block_cancel_until_worker_interrupts,
+    )
+
+    with pytest.raises(InterruptedRunError):
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+
 def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -537,7 +537,7 @@ def run_with_tui(
     refresh_thread: threading.Thread | None = None
     cleanup_lock = threading.Lock()
     cancellation_requested = False
-    teardown_interrupt_requested = threading.Event()
+    teardown_cancel_propagated = threading.Event()
 
     def start_worker(app: Any) -> None:
         nonlocal refresh_thread, worker_thread
@@ -570,7 +570,7 @@ def run_with_tui(
             except (InterruptedRunError, KeyboardInterrupt) as error:
                 worker_result.error = error
                 worker_result.teardown_interrupt_requested = (
-                    teardown_interrupt_requested.is_set()
+                    teardown_cancel_propagated.is_set()
                 )
             except BaseException as error:
                 worker_result.error = error
@@ -607,8 +607,8 @@ def run_with_tui(
                 and not cancellation_requested
             ):
                 cancellation_requested = True
-                teardown_interrupt_requested.set()
                 cancellation_handle.cancel()
+                teardown_cancel_propagated.set()
             if worker_started.is_set():
                 worker_done.wait()
 
