@@ -164,3 +164,55 @@ def test_capture_current_thread_output_keeps_uncaptured_threads_on_real_stream(
     assert default_stderr.getvalue() == "thread stderr\n"
     assert sys.stdout is default_stdout
     assert sys.stderr is default_stderr
+
+
+def test_capture_current_thread_output_restores_real_streams_after_cross_thread_overlap(
+    monkeypatch,
+) -> None:
+    terminal._STDOUT_PROXY = None
+    terminal._STDERR_PROXY = None
+    terminal._THREAD_STREAM_PROXY_DEPTH = 0
+    terminal._REAL_STDOUT = sys.stdout
+    terminal._REAL_STDERR = sys.stderr
+
+    default_stdout = io.StringIO()
+    default_stderr = io.StringIO()
+    first_stdout = io.StringIO()
+    second_stdout = io.StringIO()
+    first_entered = threading.Event()
+    second_ready_to_exit = threading.Event()
+    first_done = threading.Event()
+
+    monkeypatch.setattr(sys, "stdout", default_stdout)
+    monkeypatch.setattr(sys, "stderr", default_stderr)
+
+    def first_worker() -> None:
+        with capture_current_thread_output(first_stdout):
+            first_entered.set()
+            second_ready_to_exit.wait(timeout=1)
+            print("first")
+        first_done.set()
+
+    def second_worker() -> None:
+        first_entered.wait(timeout=1)
+        with capture_current_thread_output(second_stdout):
+            print("second")
+        second_ready_to_exit.set()
+        first_done.wait(timeout=1)
+
+    first = threading.Thread(target=first_worker)
+    second = threading.Thread(target=second_worker)
+    first.start()
+    second.start()
+    first.join()
+    second.join()
+
+    print("after overlap")
+    print("after overlap err", file=sys.stderr)
+
+    assert first_stdout.getvalue() == "first\n"
+    assert second_stdout.getvalue() == "second\n"
+    assert default_stdout.getvalue() == "after overlap\n"
+    assert default_stderr.getvalue() == "after overlap err\n"
+    assert sys.stdout is default_stdout
+    assert sys.stderr is default_stderr

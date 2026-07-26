@@ -66,6 +66,8 @@ _STDOUT_PROXY: ThreadScopedStreamProxy | None = None
 _STDERR_PROXY: ThreadScopedStreamProxy | None = None
 _THREAD_STREAM_PROXY_LOCK = threading.Lock()
 _THREAD_STREAM_PROXY_DEPTH = 0
+_REAL_STDOUT: TextIO = sys.stdout
+_REAL_STDERR: TextIO = sys.stderr
 
 
 def terminal_output_suppressed() -> bool:
@@ -75,14 +77,18 @@ def terminal_output_suppressed() -> bool:
 def _ensure_thread_scoped_stream_proxies() -> tuple[
     ThreadScopedStreamProxy, ThreadScopedStreamProxy
 ]:
-    global _STDOUT_PROXY, _STDERR_PROXY
+    global _STDOUT_PROXY, _STDERR_PROXY, _REAL_STDOUT, _REAL_STDERR
     if _STDOUT_PROXY is None:
+        _REAL_STDOUT = sys.stdout
         _STDOUT_PROXY = ThreadScopedStreamProxy(sys.stdout)
     elif sys.stdout is not _STDOUT_PROXY:
+        _REAL_STDOUT = sys.stdout
         _STDOUT_PROXY.set_default_stream(sys.stdout)
     if _STDERR_PROXY is None:
+        _REAL_STDERR = sys.stderr
         _STDERR_PROXY = ThreadScopedStreamProxy(sys.stderr)
     elif sys.stderr is not _STDERR_PROXY:
+        _REAL_STDERR = sys.stderr
         _STDERR_PROXY.set_default_stream(sys.stderr)
     return _STDOUT_PROXY, _STDERR_PROXY
 
@@ -94,8 +100,6 @@ def capture_current_thread_output(
     global _THREAD_STREAM_PROXY_DEPTH
     stderr = stderr or stdout
     stdout_proxy, stderr_proxy = _ensure_thread_scoped_stream_proxies()
-    original_stdout = sys.stdout
-    original_stderr = sys.stderr
     with _THREAD_STREAM_PROXY_LOCK:
         if _THREAD_STREAM_PROXY_DEPTH == 0:
             sys.stdout = stdout_proxy
@@ -111,8 +115,8 @@ def capture_current_thread_output(
         with _THREAD_STREAM_PROXY_LOCK:
             _THREAD_STREAM_PROXY_DEPTH -= 1
             if _THREAD_STREAM_PROXY_DEPTH == 0:
-                sys.stdout = original_stdout
-                sys.stderr = original_stderr
+                sys.stdout = _REAL_STDOUT
+                sys.stderr = _REAL_STDERR
 
 
 @contextmanager
