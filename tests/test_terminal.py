@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import io
+import sys
+import threading
 from pathlib import Path
 
 from jeeves_core import terminal
@@ -9,6 +12,7 @@ from jeeves_core.terminal import (
     MUTED,
     RESET,
     LiveMessageRenderer,
+    capture_current_thread_output,
     strip_ansi,
     style,
     suppress_terminal_output,
@@ -117,3 +121,46 @@ def test_log_writer_preserves_existing_output_format(tmp_path: Path) -> None:
         log.block("text", "world")
 
     assert log_path.read_text(encoding="utf-8") == "[raw] hello\n[text]\nworld\n"
+
+
+def test_capture_current_thread_output_keeps_uncaptured_threads_on_real_stream(
+    monkeypatch,
+) -> None:
+    terminal._STDOUT_PROXY = None
+    terminal._STDERR_PROXY = None
+    terminal._THREAD_STREAM_PROXY_DEPTH = 0
+
+    outer_stdout = io.StringIO()
+    outer_stderr = io.StringIO()
+    inner_stdout = io.StringIO()
+    inner_stderr = io.StringIO()
+    default_stdout = io.StringIO()
+    default_stderr = io.StringIO()
+
+    monkeypatch.setattr(sys, "stdout", default_stdout)
+    monkeypatch.setattr(sys, "stderr", default_stderr)
+
+    with capture_current_thread_output(outer_stdout, outer_stderr):
+        print("outer stdout")
+        print("outer stderr", file=sys.stderr)
+        with capture_current_thread_output(inner_stdout, inner_stderr):
+            print("inner stdout")
+            print("inner stderr", file=sys.stderr)
+
+            worker = threading.Thread(target=lambda: print("thread stdout"))
+            err_worker = threading.Thread(
+                target=lambda: print("thread stderr", file=sys.stderr)
+            )
+            worker.start()
+            err_worker.start()
+            worker.join()
+            err_worker.join()
+
+    assert outer_stdout.getvalue() == "outer stdout\n"
+    assert outer_stderr.getvalue() == "outer stderr\n"
+    assert inner_stdout.getvalue() == "inner stdout\n"
+    assert inner_stderr.getvalue() == "inner stderr\n"
+    assert default_stdout.getvalue() == "thread stdout\n"
+    assert default_stderr.getvalue() == "thread stderr\n"
+    assert sys.stdout is default_stdout
+    assert sys.stderr is default_stderr

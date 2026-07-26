@@ -6,8 +6,8 @@
 - **Related issues**: Builds on the TUI runtime integration from Issue 45 and complements the live progress rendering work in Issue 47.
 - **Problem**: Plain CLI output can still appear above or over the Textual screen while TUI mode is active, making the interface visually noisy and hard to read.
 - **What to build**: Ensure stdout/stderr produced by the harness and backend while the TUI is running does not leak onto the terminal screen.
-- **Action plan**: Replace the TUI worker's process-global stdio redirection with thread-scoped capture layered on the existing terminal suppression guard, prove main-thread output still reaches the active TUI while worker prints stay hidden, and verify with `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added thread-scoped stdout/stderr proxy capture for the TUI worker so worker prints stay off the terminal without swallowing main-thread or Textual writes, kept the earlier observer-based TUI rendering behavior intact, and added regression coverage that main-thread output still passes through while worker output is suppressed. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Keep thread-scoped stdout/stderr capture in place, prevent proxy default-stream refresh from ever self-pointing at installed proxies during nested or concurrent capture, add regression coverage for uncaptured-thread writes during re-entered capture, and verify with `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added thread-scoped stdout/stderr proxy capture for the TUI worker so worker prints stay off the terminal without swallowing main-thread or Textual writes, kept the earlier observer-based TUI rendering behavior intact, and added regression coverage that main-thread output still passes through while worker output is suppressed. Followed up by preventing proxy default-stream refresh from rebinding to installed proxies during nested capture, plus regression coverage that uncaptured-thread stdout/stderr still reach real streams during re-entered capture. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] No plain CLI output appears above or inside the Textual screen while TUI mode is active.
   - [x] Backend web URL, assistant text, thoughts, tool calls, debug diagnostics, and failures remain visible through TUI state instead of direct terminal output.
@@ -19,4 +19,5 @@
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
   - [x] [Review note] Replace the TUI worker's process-global `redirect_stdout`/`redirect_stderr` wrapper with worker-scoped suppression/capture so main-thread or Textual writes from other threads cannot be swallowed while the TUI is active.
+  - [x] [Review note] Keep `capture_current_thread_output()` from resetting a proxy's default stream to `sys.stdout`/`sys.stderr` while that proxy is already installed, so re-entered or concurrent capture contexts cannot self-reference and recurse when uncaptured threads write during TUI mode.
 - **Non-goals**: Do not hide final CLI errors after the TUI exits. Do not change non-TUI terminal rendering.

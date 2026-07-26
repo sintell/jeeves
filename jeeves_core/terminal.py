@@ -78,11 +78,11 @@ def _ensure_thread_scoped_stream_proxies() -> tuple[
     global _STDOUT_PROXY, _STDERR_PROXY
     if _STDOUT_PROXY is None:
         _STDOUT_PROXY = ThreadScopedStreamProxy(sys.stdout)
-    else:
+    elif sys.stdout is not _STDOUT_PROXY:
         _STDOUT_PROXY.set_default_stream(sys.stdout)
     if _STDERR_PROXY is None:
         _STDERR_PROXY = ThreadScopedStreamProxy(sys.stderr)
-    else:
+    elif sys.stderr is not _STDERR_PROXY:
         _STDERR_PROXY.set_default_stream(sys.stderr)
     return _STDOUT_PROXY, _STDERR_PROXY
 
