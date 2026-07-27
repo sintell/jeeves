@@ -1,26 +1,28 @@
 # Issue 88: Add provider registry and CLI configuration
 
 - **Type**: CLI configuration
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83
 - **Related issues**: Extends configuration decomposition from Issue 20 and CLI characterization from Issue 4. Unblocks remote label lifecycle in Issue 89 and provider implementations in Issue 91, Issue 92, and Issue 93.
 - **Problem**: The CLI only knows `--issues-file`, `--issues-dir`, and positional `ISSUES_FILE INSTRUCTION_FILE`. Users need to select local, GitHub, Forgejo, or JIRA providers and configure provider-specific labels and credentials without ambiguous combinations.
 - **What to build**: Add provider config dataclasses, a provider registry/factory, and CLI parsing/validation for all four providers. Keep current local flags and positional form as local-provider shortcuts.
 - **Configuration**: GitHub should accept repo, repeatable eligibility labels, claim label, done label, and token env name. Forgejo should accept base URL, repo, repeatable eligibility labels, claim label, done label, and token env name. JIRA should accept base URL, JQL, repeatable eligibility labels, claim label, done label, and auth env settings. Eligibility labels use all-labels semantics.
 - **Nuances**: Exactly one issue source/provider should be configured. Remote provider validation should check required config shape and credentials presence when runtime needs network access. Defaults should be safe: claim label `jeeves/in-progress`, done label `jeeves/done` where allowed by provider syntax. JIRA label names may reject slashes, so provider-specific defaults may need `jeeves-in-progress` and `jeeves-done`. Stored command-line inputs must be sufficient for resume.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Move remote-provider runtime guard into `_run_configured_main()` so plain execution, startup recovery, TUI recovery, and resumed manifests share one fail-fast path; add CLI regressions for stale startup recovery and TUI recovery manifests; rerun `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added provider-aware issue-source config dataclasses for local file, local directory, GitHub, Forgejo, and JIRA sources plus a registry-backed selector in CLI parsing. The CLI now accepts provider-specific flags, enforces exactly one configured source/provider, preserves legacy local positional and flag shortcuts, replays remote provider arguments through resume and `--resume --dry-run`, validates required remote credential env vars, and documents remote usage without implying remote issue body edits. Updated CLI coverage for valid and invalid provider combinations, help text, and resume replay. Passed `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`. Review fix: remote-provider execution guard now lives in `_run_configured_main()`, so dry-run, live execution, stale startup auto-resume, TUI startup recovery, and resumed manifests all fail fast with same unsupported remote-provider message instead of falling through local issue selection. Review notes: none.
 - **Acceptance criteria**:
-  - [ ] `IssueSourceConfig` or successor can represent local file, local directory, GitHub, Forgejo, and JIRA providers.
-  - [ ] Existing `jeeves ISSUES_FILE INSTRUCTION_FILE`, `--issues-file`, and `--issues-dir` behavior remains accepted.
-  - [ ] CLI rejects multiple provider/source configurations in one run with a clear error.
-  - [ ] GitHub config supports repeatable labels with all-label semantics, claim label, done label, repo, and token env.
-  - [ ] Forgejo config supports base URL, repo, repeatable labels with all-label semantics, claim label, done label, and token env.
-  - [ ] JIRA config supports base URL, JQL, repeatable labels with all-label semantics, claim label, done label, and auth/token env configuration.
-  - [ ] Dry-run and resume parse stored provider arguments correctly.
-  - [ ] Help text describes local and remote provider forms without implying remote issue bodies are modified.
-  - [ ] Tests cover valid and invalid CLI combinations for all providers.
-  - [ ] `poetry run pytest tests/test_cli.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `IssueSourceConfig` or successor can represent local file, local directory, GitHub, Forgejo, and JIRA providers.
+  - [x] Existing `jeeves ISSUES_FILE INSTRUCTION_FILE`, `--issues-file`, and `--issues-dir` behavior remains accepted.
+  - [x] CLI rejects multiple provider/source configurations in one run with a clear error.
+  - [x] GitHub config supports repeatable labels with all-label semantics, claim label, done label, repo, and token env.
+  - [x] Forgejo config supports base URL, repo, repeatable labels with all-label semantics, claim label, done label, and token env.
+  - [x] JIRA config supports base URL, JQL, repeatable labels with all-label semantics, claim label, done label, and auth/token env configuration.
+  - [x] Dry-run and resume parse stored provider arguments correctly.
+  - [x] Help text describes local and remote provider forms without implying remote issue bodies are modified.
+  - [x] Tests cover valid and invalid CLI combinations for all providers.
+  - [x] `poetry run pytest tests/test_cli.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+  - [x] [Review note] Fail fast or route through provider-backed selection when `github`, `forgejo`, or `jira` is configured; today non-local providers pass CLI/config validation, but `IssueSourceConfig.issue_files()` returns no inputs so dry-run and execution misleadingly report no actionable issue.
+  - [x] [Review note] Apply the same remote-provider runtime guard to startup recovery and resume worker paths; `_run_plain_startup_recovery_if_needed()` and `run_with_tui()` call `_run_configured_main()` with recovered configs directly, so stale/resumed GitHub, Forgejo, or JIRA manifests still bypass the new fail-fast check.
 - **Non-goals**: Do not implement network API calls in this issue. Do not support multiple providers in one run yet. Do not add config files unless necessary.

@@ -25,7 +25,10 @@ from jeeves_core.config import (
     ISSUE_SOURCE_POLL_SECONDS,
     BudgetConfig,
     Config,
+    ForgejoIssueSourceConfig,
+    GitHubIssueSourceConfig,
     IssueSourceConfig,
+    JiraIssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
     WorktreeConfig,
@@ -362,6 +365,24 @@ def _stored_resume_parser(
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--issues-file", type=Path)
     parser.add_argument("--issues-dir", type=Path)
+    parser.add_argument("--github-repo")
+    parser.add_argument("--github-label", action="append")
+    parser.add_argument("--github-claim-label")
+    parser.add_argument("--github-done-label")
+    parser.add_argument("--github-token-env")
+    parser.add_argument("--forgejo-base-url")
+    parser.add_argument("--forgejo-repo")
+    parser.add_argument("--forgejo-label", action="append")
+    parser.add_argument("--forgejo-claim-label")
+    parser.add_argument("--forgejo-done-label")
+    parser.add_argument("--forgejo-token-env")
+    parser.add_argument("--jira-base-url")
+    parser.add_argument("--jira-jql")
+    parser.add_argument("--jira-label", action="append")
+    parser.add_argument("--jira-claim-label")
+    parser.add_argument("--jira-done-label")
+    parser.add_argument("--jira-username-env")
+    parser.add_argument("--jira-token-env")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     display_mode_group = parser.add_mutually_exclusive_group()
@@ -577,6 +598,222 @@ def _resolve_path_arg(value: str, *, base_dir: Path | None) -> Path:
     return (base_dir / path).resolve()
 
 
+def _parse_optional_legacy_iteration(
+    path_args: list[str],
+    *,
+    allow_legacy_iterations: bool,
+) -> None:
+    if not allow_legacy_iterations or len(path_args) != 2:
+        raise argparse.ArgumentError(None, "expected INSTRUCTION_FILE")
+    try:
+        positive_int(path_args[1])
+    except argparse.ArgumentTypeError as error:
+        raise argparse.ArgumentError(None, f"argument ITERATIONS: {error}") from error
+
+
+def _provider_args_present(args: argparse.Namespace, prefix: str) -> bool:
+    for suffix in (
+        "repo",
+        "label",
+        "claim_label",
+        "done_label",
+        "token_env",
+        "base_url",
+        "jql",
+        "username_env",
+    ):
+        value = getattr(args, f"{prefix}_{suffix}", None)
+        if value is None:
+            continue
+        if isinstance(value, list) and not value:
+            continue
+        return True
+    return False
+
+
+def _build_issue_source_config(
+    args: argparse.Namespace,
+    *,
+    base_dir: Path | None,
+    allow_legacy_iterations: bool,
+) -> tuple[IssueSourceConfig, Path]:
+    issues_file = args.issues_file
+    issues_dir = args.issues_dir
+
+    if issues_file is not None and base_dir is not None:
+        issues_file = _resolve_path_arg(str(issues_file), base_dir=base_dir)
+    if issues_dir is not None and base_dir is not None:
+        issues_dir = _resolve_path_arg(str(issues_dir), base_dir=base_dir)
+
+    configured_sources: list[str] = []
+    if issues_file is not None:
+        configured_sources.append("--issues-file")
+    if issues_dir is not None:
+        configured_sources.append("--issues-dir")
+    if _provider_args_present(args, "github"):
+        configured_sources.append("github")
+    if _provider_args_present(args, "forgejo"):
+        configured_sources.append("forgejo")
+    if _provider_args_present(args, "jira"):
+        configured_sources.append("jira")
+
+    if len(configured_sources) > 1:
+        raise argparse.ArgumentError(
+            None,
+            "configure exactly one issue source/provider; got "
+            + ", ".join(configured_sources),
+        )
+
+    path_args = list(args.paths)
+    if issues_file is not None and issues_dir is not None:
+        raise argparse.ArgumentError(
+            None,
+            (
+                "configure exactly one issue source/provider; got "
+                "--issues-file, --issues-dir"
+            ),
+        )
+
+    if issues_file is not None or issues_dir is not None:
+        if len(path_args) == 1:
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        else:
+            _parse_optional_legacy_iteration(
+                path_args,
+                allow_legacy_iterations=allow_legacy_iterations,
+            )
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        return (
+            IssueSourceConfig(issues_file=issues_file, issues_dir=issues_dir),
+            instruction_file,
+        )
+
+    if _provider_args_present(args, "github"):
+        if args.github_repo is None:
+            raise argparse.ArgumentError(
+                None,
+                "--github-repo is required when configuring the GitHub provider",
+            )
+        if len(path_args) == 1:
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        else:
+            _parse_optional_legacy_iteration(
+                path_args,
+                allow_legacy_iterations=allow_legacy_iterations,
+            )
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        return (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                github=GitHubIssueSourceConfig(
+                    repo=args.github_repo,
+                    eligibility_labels=tuple(args.github_label or []),
+                    claim_label=args.github_claim_label or "jeeves/in-progress",
+                    done_label=args.github_done_label or "jeeves/done",
+                    token_env=args.github_token_env or "GITHUB_TOKEN",
+                ),
+            ),
+            instruction_file,
+        )
+
+    if _provider_args_present(args, "forgejo"):
+        if args.forgejo_base_url is None or args.forgejo_repo is None:
+            missing = []
+            if args.forgejo_base_url is None:
+                missing.append("--forgejo-base-url")
+            if args.forgejo_repo is None:
+                missing.append("--forgejo-repo")
+            raise argparse.ArgumentError(
+                None,
+                "Forgejo provider requires " + " and ".join(missing),
+            )
+        if len(path_args) == 1:
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        else:
+            _parse_optional_legacy_iteration(
+                path_args,
+                allow_legacy_iterations=allow_legacy_iterations,
+            )
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        return (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                forgejo=ForgejoIssueSourceConfig(
+                    base_url=args.forgejo_base_url,
+                    repo=args.forgejo_repo,
+                    eligibility_labels=tuple(args.forgejo_label or []),
+                    claim_label=args.forgejo_claim_label or "jeeves/in-progress",
+                    done_label=args.forgejo_done_label or "jeeves/done",
+                    token_env=args.forgejo_token_env or "FORGEJO_TOKEN",
+                ),
+            ),
+            instruction_file,
+        )
+
+    if _provider_args_present(args, "jira"):
+        if args.jira_base_url is None or args.jira_jql is None:
+            missing = []
+            if args.jira_base_url is None:
+                missing.append("--jira-base-url")
+            if args.jira_jql is None:
+                missing.append("--jira-jql")
+            raise argparse.ArgumentError(
+                None,
+                "JIRA provider requires " + " and ".join(missing),
+            )
+        if len(path_args) == 1:
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        else:
+            _parse_optional_legacy_iteration(
+                path_args,
+                allow_legacy_iterations=allow_legacy_iterations,
+            )
+            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
+        return (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                jira=JiraIssueSourceConfig(
+                    base_url=args.jira_base_url,
+                    jql=args.jira_jql,
+                    eligibility_labels=tuple(args.jira_label or []),
+                    claim_label=args.jira_claim_label or "jeeves-in-progress",
+                    done_label=args.jira_done_label or "jeeves-done",
+                    username_env=args.jira_username_env or "JIRA_EMAIL",
+                    token_env=args.jira_token_env or "JIRA_TOKEN",
+                ),
+            ),
+            instruction_file,
+        )
+
+    if len(path_args) == 2:
+        return (
+            IssueSourceConfig(
+                issues_file=_resolve_path_arg(path_args[0], base_dir=base_dir),
+                issues_dir=None,
+            ),
+            _resolve_path_arg(path_args[1], base_dir=base_dir),
+        )
+    if allow_legacy_iterations and len(path_args) == 3:
+        try:
+            positive_int(path_args[2])
+        except argparse.ArgumentTypeError as error:
+            raise argparse.ArgumentError(
+                None,
+                f"argument ITERATIONS: {error}",
+            ) from error
+        return (
+            IssueSourceConfig(
+                issues_file=_resolve_path_arg(path_args[0], base_dir=base_dir),
+                issues_dir=None,
+            ),
+            _resolve_path_arg(path_args[1], base_dir=base_dir),
+        )
+    raise argparse.ArgumentError(None, "expected ISSUES_FILE INSTRUCTION_FILE")
+
+
 def load_quality_gate_commands(path: Path) -> tuple[str, ...]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -600,52 +837,11 @@ def _parse_config_args(
     base_dir: Path | None = None,
     allow_legacy_iterations: bool = False,
 ) -> Config:
-    issues_file = args.issues_file
-    issues_dir = args.issues_dir
-
-    if issues_file is not None and base_dir is not None:
-        issues_file = _resolve_path_arg(str(issues_file), base_dir=base_dir)
-    if issues_dir is not None and base_dir is not None:
-        issues_dir = _resolve_path_arg(str(issues_dir), base_dir=base_dir)
-
-    if issues_file is not None and issues_dir is not None:
-        raise argparse.ArgumentError(
-            None, "use exactly one of --issues-file or --issues-dir"
-        )
-
-    if issues_file is not None or issues_dir is not None:
-        if len(args.paths) == 1:
-            instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-        elif allow_legacy_iterations and len(args.paths) == 2:
-            instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-            try:
-                positive_int(args.paths[1])
-            except argparse.ArgumentTypeError as error:
-                raise argparse.ArgumentError(
-                    None, f"argument ITERATIONS: {error}"
-                ) from error
-        else:
-            raise argparse.ArgumentError(
-                None,
-                "expected INSTRUCTION_FILE with --issues-file or --issues-dir",
-            )
-    else:
-        if len(args.paths) == 2:
-            issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-            instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
-        elif allow_legacy_iterations and len(args.paths) == 3:
-            issues_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
-            instruction_file = _resolve_path_arg(args.paths[1], base_dir=base_dir)
-            try:
-                positive_int(args.paths[2])
-            except argparse.ArgumentTypeError as error:
-                raise argparse.ArgumentError(
-                    None, f"argument ITERATIONS: {error}"
-                ) from error
-        else:
-            raise argparse.ArgumentError(
-                None, "expected ISSUES_FILE INSTRUCTION_FILE"
-            )
+    issue_source, instruction_file = _build_issue_source_config(
+        args,
+        base_dir=base_dir,
+        allow_legacy_iterations=allow_legacy_iterations,
+    )
 
     quality_gates_file = args.quality_gates_file
     if quality_gates_file is not None and base_dir is not None:
@@ -665,10 +861,7 @@ def _parse_config_args(
         )
 
     return Config(
-        issue_source=IssueSourceConfig(
-            issues_file=issues_file,
-            issues_dir=issues_dir,
-        ),
+        issue_source=issue_source,
         runtime=RuntimeConfig(
             instruction_file=instruction_file,
             debug=args.debug,
@@ -1270,16 +1463,37 @@ def print_dry_run_plan(config: Config) -> None:
         print(f"Backend {stage.name} command: {shlex_join(stage.run_command)}")
 
 
+def validate_runtime_issue_source_support(config: Config) -> None:
+    if config.issue_source.is_local:
+        return
+    die(
+        "remote issue provider execution is not implemented yet for "
+        f"{config.issue_source.provider_definition.label}; use --issues-file "
+        "or --issues-dir for execution and dry-run",
+        classification="invalid_config",
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
             "INSTRUCTION_FILE\n"
+            "       %(prog)s --github-repo OWNER/REPO [--github-label LABEL ...] "
+            "INSTRUCTION_FILE\n"
+            "       %(prog)s --forgejo-base-url URL --forgejo-repo OWNER/REPO "
+            "[--forgejo-label LABEL ...] INSTRUCTION_FILE\n"
+            "       %(prog)s --jira-base-url URL --jira-jql JQL "
+            "[--jira-label LABEL ...] INSTRUCTION_FILE\n"
             "       %(prog)s ISSUES_FILE INSTRUCTION_FILE\n"
             "       %(prog)s --resume MANIFEST_PATH"
         ),
-        description="Run opencode against incomplete issues from issue markdown files.",
+        description=(
+            "Run opencode against incomplete issues from local Markdown files or "
+            "configured remote issue providers. Remote configuration only selects "
+            "issues and labels; it does not imply editing remote issue bodies."
+        ),
     )
     parser.add_argument(
         "paths",
@@ -1290,6 +1504,84 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--issues-file", type=Path, help="read issues from one file")
     parser.add_argument(
         "--issues-dir", type=Path, help="read issues from files in a directory"
+    )
+    parser.add_argument(
+        "--github-repo",
+        help=(
+            "read issues from GitHub OWNER/REPO; repeat --github-label "
+            "for all required labels"
+        ),
+    )
+    parser.add_argument(
+        "--github-label",
+        action="append",
+        help="GitHub eligibility label; repeat to require all listed labels",
+    )
+    parser.add_argument(
+        "--github-claim-label",
+        help=(
+            "GitHub label to add while a run owns the issue "
+            "(default: jeeves/in-progress)"
+        ),
+    )
+    parser.add_argument(
+        "--github-done-label",
+        help="GitHub label to add after successful completion (default: jeeves/done)",
+    )
+    parser.add_argument(
+        "--github-token-env",
+        help="environment variable holding the GitHub token (default: GITHUB_TOKEN)",
+    )
+    parser.add_argument(
+        "--forgejo-base-url",
+        help="Forgejo base URL, for example https://forgejo.example.com",
+    )
+    parser.add_argument("--forgejo-repo", help="Forgejo OWNER/REPO")
+    parser.add_argument(
+        "--forgejo-label",
+        action="append",
+        help="Forgejo eligibility label; repeat to require all listed labels",
+    )
+    parser.add_argument(
+        "--forgejo-claim-label",
+        help="Forgejo claim label (default: jeeves/in-progress)",
+    )
+    parser.add_argument(
+        "--forgejo-done-label",
+        help="Forgejo completion label (default: jeeves/done)",
+    )
+    parser.add_argument(
+        "--forgejo-token-env",
+        help="environment variable holding the Forgejo token (default: FORGEJO_TOKEN)",
+    )
+    parser.add_argument("--jira-base-url", help="JIRA base URL")
+    parser.add_argument("--jira-jql", help="JIRA search JQL")
+    parser.add_argument(
+        "--jira-label",
+        action="append",
+        help="JIRA eligibility label; repeat to require all listed labels",
+    )
+    parser.add_argument(
+        "--jira-claim-label",
+        help="JIRA claim label (default: jeeves-in-progress)",
+    )
+    parser.add_argument(
+        "--jira-done-label",
+        help="JIRA completion label (default: jeeves-done)",
+    )
+    parser.add_argument(
+        "--jira-username-env",
+        help=(
+            "environment variable holding the JIRA username or email "
+            "(default: JIRA_EMAIL)"
+        ),
+    )
+    parser.add_argument(
+        "--jira-token-env",
+        help=(
+            "environment variable holding the JIRA API token or password "
+            "(default: JIRA_TOKEN)"
+        ),
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
@@ -1356,7 +1648,14 @@ def parse_args(argv: list[str] | None = None) -> Config:
     args = parser.parse_args(argv)
 
     if args.resume is not None:
-        if args.issues_file is not None or args.issues_dir is not None or args.paths:
+        if (
+            args.issues_file is not None
+            or args.issues_dir is not None
+            or _provider_args_present(args, "github")
+            or _provider_args_present(args, "forgejo")
+            or _provider_args_present(args, "jira")
+            or args.paths
+        ):
             parser.error(
                 "--resume cannot be combined with issue source, instruction, "
                 "or iteration arguments"
@@ -1383,7 +1682,30 @@ def validate_config(config: Config) -> None:
             f"{format_path(Path.cwd())}"
         )
 
-    if config.issue_source.issues_file is not None:
+    if config.github is not None:
+        if not os.environ.get(config.github.token_env):
+            die(
+                f"GitHub token env is not set: {config.github.token_env}",
+                classification="invalid_config",
+            )
+    elif config.forgejo is not None:
+        if not os.environ.get(config.forgejo.token_env):
+            die(
+                f"Forgejo token env is not set: {config.forgejo.token_env}",
+                classification="invalid_config",
+            )
+    elif config.jira is not None:
+        if not os.environ.get(config.jira.username_env):
+            die(
+                f"JIRA username env is not set: {config.jira.username_env}",
+                classification="invalid_config",
+            )
+        if not os.environ.get(config.jira.token_env):
+            die(
+                f"JIRA token env is not set: {config.jira.token_env}",
+                classification="invalid_config",
+            )
+    elif config.issue_source.issues_file is not None:
         if not config.issue_source.issues_file.is_file() or not os.access(
             config.issue_source.issues_file, os.R_OK
         ):
@@ -1407,7 +1729,7 @@ def validate_config(config: Config) -> None:
                 f"{format_path(config.issue_source.issues_dir)}"
             )
     else:
-        die("issues file or issues dir is required")
+        die("exactly one issue source/provider is required")
 
     if not config.runtime.instruction_file.is_file() or not os.access(
         config.runtime.instruction_file, os.R_OK
@@ -1460,6 +1782,7 @@ def _run_configured_main(
     command_line_inputs: list[str] | None = None,
     cancellation_handle: BackendCancellationHandle | None = None,
 ) -> int:
+    validate_runtime_issue_source_support(config)
     if command_line_inputs is None:
         command_line_inputs = list(sys.argv[1:])
     log_file = Path.cwd() / "jeeves.log"
@@ -1769,6 +2092,7 @@ def main(
     config = parse_args(argv)
     try:
         validate_config(config)
+        validate_runtime_issue_source_support(config)
         repository_root = git_repository_root(Path.cwd())
         display_mode = config.runtime.resolved_display_mode(
             stdout_isatty=sys.stdout.isatty()

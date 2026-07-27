@@ -31,7 +31,10 @@ from jeeves_core.cli import (
 from jeeves_core.config import (
     BudgetConfig,
     Config,
+    ForgejoIssueSourceConfig,
+    GitHubIssueSourceConfig,
     IssueSourceConfig,
+    JiraIssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
 )
@@ -298,6 +301,10 @@ def test_help_output() -> None:
 
     assert result.returncode == 0
     assert "Run opencode against incomplete issues" in result.stdout
+    assert "--github-repo" in result.stdout
+    assert "--forgejo-base-url" in result.stdout
+    assert "--jira-base-url" in result.stdout
+    assert "does not imply editing remote issue bodies" in result.stdout
 
 
 def test_cli_module_import_does_not_require_textual() -> None:
@@ -418,6 +425,97 @@ def test_parse_args_supports_issues_dir_flag_form() -> None:
     assert config.issues_dir == Path("docs/issues")
     assert config.instruction_file == Path("instructions.md")
     assert config.iterations is None
+
+
+def test_parse_args_supports_github_provider_form() -> None:
+    config = parse_args(
+        [
+            "--github-repo",
+            "acme/widgets",
+            "--github-label",
+            "ready",
+            "--github-label",
+            "backend",
+            "--github-claim-label",
+            "custom/claim",
+            "--github-done-label",
+            "custom/done",
+            "--github-token-env",
+            "ACME_GITHUB_TOKEN",
+            "instructions.md",
+        ]
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github=GitHubIssueSourceConfig(
+            repo="acme/widgets",
+            eligibility_labels=("ready", "backend"),
+            claim_label="custom/claim",
+            done_label="custom/done",
+            token_env="ACME_GITHUB_TOKEN",
+        ),
+    )
+    assert config.instruction_file == Path("instructions.md")
+
+
+def test_parse_args_supports_forgejo_provider_form() -> None:
+    config = parse_args(
+        [
+            "--forgejo-base-url",
+            "https://forgejo.example.com",
+            "--forgejo-repo",
+            "acme/widgets",
+            "--forgejo-label",
+            "ready",
+            "--forgejo-label",
+            "ops",
+            "instructions.md",
+        ]
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready", "ops"),
+        ),
+    )
+
+
+def test_parse_args_supports_jira_provider_form() -> None:
+    config = parse_args(
+        [
+            "--jira-base-url",
+            "https://jira.example.com",
+            "--jira-jql",
+            "project = APP AND status = 'Ready'",
+            "--jira-label",
+            "backend",
+            "--jira-label",
+            "ready",
+            "--jira-username-env",
+            "JIRA_USER",
+            "--jira-token-env",
+            "JIRA_SECRET",
+            "instructions.md",
+        ]
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        jira=JiraIssueSourceConfig(
+            base_url="https://jira.example.com",
+            jql="project = APP AND status = 'Ready'",
+            eligibility_labels=("backend", "ready"),
+            username_env="JIRA_USER",
+            token_env="JIRA_SECRET",
+        ),
+    )
 
 
 def test_parse_args_supports_optional_flags_and_model() -> None:
@@ -809,6 +907,75 @@ def test_parse_args_resume_supports_legacy_positional_manifest_inputs(
     assert config.runtime.resume_manifest == manifest.path
 
 
+def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            "--github-label",
+            "ready",
+            "--github-label",
+            "backend",
+            "--github-token-env",
+            "ACME_GITHUB_TOKEN",
+            "instructions.md",
+        ],
+        repository_root=tmp_path,
+    )
+
+    config = parse_args(["--resume", str(manifest.path)])
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github=GitHubIssueSourceConfig(
+            repo="acme/widgets",
+            eligibility_labels=("ready", "backend"),
+            token_env="ACME_GITHUB_TOKEN",
+        ),
+    )
+    assert config.instruction_file == instruction_file
+
+
+def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
+    tmp_path: Path,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--jira-base-url",
+            "https://jira.example.com",
+            "--jira-jql",
+            "project = APP",
+            "--jira-label",
+            "ready",
+            "instructions.md",
+        ],
+        repository_root=tmp_path,
+    )
+
+    config = parse_args(["--resume", str(manifest.path), "--dry-run"])
+
+    assert config.runtime.dry_run is True
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        jira=JiraIssueSourceConfig(
+            base_url="https://jira.example.com",
+            jql="project = APP",
+            eligibility_labels=("ready",),
+        ),
+    )
+    assert config.instruction_file == instruction_file
+
+
 def test_validate_config_rejects_cost_budget_without_pricing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -839,6 +1006,214 @@ def test_validate_config_rejects_cost_budget_without_pricing(
         "cost budgets require --token-price-per-million pricing"
         in capsys.readouterr().err
     )
+
+
+def test_validate_config_accepts_github_provider_with_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+
+    validate_config(config)
+
+
+@pytest.mark.parametrize(
+    ("argv", "env_vars", "provider_label"),
+    [
+        (
+            ["--github-repo", "acme/widgets"],
+            {"GITHUB_TOKEN": "secret"},
+            "GitHub repository",
+        ),
+        (
+            [
+                "--forgejo-base-url",
+                "https://forgejo.example.com",
+                "--forgejo-repo",
+                "acme/widgets",
+            ],
+            {"FORGEJO_TOKEN": "secret"},
+            "Forgejo repository",
+        ),
+        (
+            [
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+            ],
+            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
+            "JIRA search",
+        ),
+    ],
+)
+def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exists(
+    argv: list[str],
+    env_vars: dict[str, str],
+    provider_label: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    for name, value in env_vars.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main([*argv, "--dry-run", str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for "
+        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "env_vars", "provider_label"),
+    [
+        (
+            ["--github-repo", "acme/widgets"],
+            {"GITHUB_TOKEN": "secret"},
+            "GitHub repository",
+        ),
+        (
+            [
+                "--forgejo-base-url",
+                "https://forgejo.example.com",
+                "--forgejo-repo",
+                "acme/widgets",
+            ],
+            {"FORGEJO_TOKEN": "secret"},
+            "Forgejo repository",
+        ),
+        (
+            [
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+            ],
+            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
+            "JIRA search",
+        ),
+    ],
+)
+def test_main_rejects_remote_issue_providers_until_runtime_support_exists(
+    argv: list[str],
+    env_vars: dict[str, str],
+    provider_label: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        lambda *_args, **_kwargs: None,
+    )
+    for name, value in env_vars.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main([*argv, str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for "
+        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
+def test_validate_config_rejects_missing_github_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert "GitHub token env is not set: GITHUB_TOKEN" in capsys.readouterr().err
+
+
+def test_validate_config_rejects_missing_jira_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            jira=JiraIssueSourceConfig(
+                base_url="https://jira.example.com",
+                jql="project = APP",
+            ),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.delenv("JIRA_EMAIL", raising=False)
+    monkeypatch.delenv("JIRA_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert "JIRA username env is not set: JIRA_EMAIL" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -935,7 +1310,75 @@ def test_parse_args_rejects_both_issue_source_flags(
         )
 
     assert excinfo.value.code == 2
-    assert "use exactly one of --issues-file or --issues-dir" in capsys.readouterr().err
+    assert "configure exactly one issue source/provider" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_mixed_local_and_remote_provider_flags(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(
+            [
+                "--issues-file",
+                "docs/issues.md",
+                "--github-repo",
+                "acme/widgets",
+                "instructions.md",
+            ]
+        )
+
+    assert excinfo.value.code == 2
+    assert "configure exactly one issue source/provider" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_multiple_remote_providers(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(
+            [
+                "--github-repo",
+                "acme/widgets",
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+                "instructions.md",
+            ]
+        )
+
+    assert excinfo.value.code == 2
+    assert "configure exactly one issue source/provider" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_incomplete_github_provider_config(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--github-label", "ready", "instructions.md"])
+
+    assert excinfo.value.code == 2
+    assert "--github-repo is required" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_incomplete_forgejo_provider_config(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--forgejo-repo", "acme/widgets", "instructions.md"])
+
+    assert excinfo.value.code == 2
+    assert "Forgejo provider requires --forgejo-base-url" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_incomplete_jira_provider_config(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--jira-base-url", "https://jira.example.com", "instructions.md"])
+
+    assert excinfo.value.code == 2
+    assert "JIRA provider requires --jira-jql" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -1784,6 +2227,56 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     assert plain_config.runtime.resume_manifest is None
 
 
+def test_auto_resume_startup_rejects_remote_provider_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "070-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 70: Recover remote stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "recovery-remote",
+        issue_file=issue_file,
+        issue_title="Recover remote stale lock",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            str(instruction_file),
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "Recover remote stale lock"),
+        issue_file=issue_file,
+        issue_title="Recover remote stale lock",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_module.auto_resume_startup_issue_locks(
+            tmp_path,
+            observer=CollectingObserver(),
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for GitHub "
+        "repository; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
 def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2400,6 +2893,84 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     assert [event.event_type for event in observer.events].count("backend_text") == 2
     assert (
         [event.event_type for event in observer.events].count("session_finished") == 2
+    )
+
+
+def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "071-issue.md"
+    issue_file.write_text(
+        "# Issue 71: TUI remote recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "tui-remote-recovery",
+        issue_file=issue_file,
+        issue_title="TUI remote recover",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            str(instruction_file),
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "TUI remote recover"),
+        issue_file=issue_file,
+        issue_title="TUI remote recover",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store
+
+        def run_callback(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_callback,
+        )
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for GitHub "
+        "repository; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
     )
 
 
