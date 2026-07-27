@@ -12,12 +12,12 @@ class IssueWorkContext:
     provider_type: str
     source_display_ref: str
     editable_workfile: Path
-    source_issue_file: Path | None = None
     workfile_path: Path
-    provider_ref: str | None = None
     source_display_label: str
-    selected_issue_text: str | None = None
     editable_file: Path
+    source_issue_file: Path | None = None
+    provider_ref: str | None = None
+    selected_issue_text: str | None = None
     source_ref: object | None = None
     original_source_ref: object | None = None
     execution_issue_text: str | None = None

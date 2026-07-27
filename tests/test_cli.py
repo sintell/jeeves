@@ -1069,16 +1069,6 @@ def test_validate_config_accepts_github_provider_with_credentials(
             {"FORGEJO_TOKEN": "secret"},
             "Forgejo repository",
         ),
-        (
-            [
-                "--jira-base-url",
-                "https://jira.example.com",
-                "--jira-jql",
-                "project = APP",
-            ],
-            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
-            "JIRA search",
-        ),
     ],
 )
 def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exists(
@@ -1123,16 +1113,6 @@ def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exist
             ],
             {"FORGEJO_TOKEN": "secret"},
             "Forgejo repository",
-        ),
-        (
-            [
-                "--jira-base-url",
-                "https://jira.example.com",
-                "--jira-jql",
-                "project = APP",
-            ],
-            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
-            "JIRA search",
         ),
     ],
 )

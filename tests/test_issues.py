@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import textwrap
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from jeeves_core.config import GitHubIssueSourceConfig, IssueSourceConfig
+from jeeves_core.config import (
+    GitHubIssueSourceConfig,
+    IssueSourceConfig,
+    JiraIssueSourceConfig,
+)
 from jeeves_core.github_issues import (
     SYNTHETIC_ACCEPTANCE_CRITERION,
     GitHubIssueProvider,
@@ -30,7 +35,16 @@ from jeeves_core.issues import (
     remote_issue_matches_labels,
     synthesize_issue_document_acceptance,
 )
-from jeeves_core.provider_http import JsonResponse, build_provider_url
+from jeeves_core.jira import (
+    JiraAuth,
+    JiraIssueProvider,
+    JiraProviderConfig,
+)
+from jeeves_core.provider_http import (
+    JsonResponse,
+    ProviderHttpError,
+    build_provider_url,
+)
 
 
 def write_issues(tmp_path: Path, content: str) -> Path:
@@ -768,6 +782,7 @@ def test_materialize_remote_issue_work_context_creates_resume_safe_workfile(
     assert first_context.workfile_path == second_context.workfile_path
     assert first_context.workfile_path.parent == tmp_path / ISSUE_WORKFILE_DIRECTORY
     assert first_context.selected_issue_text != issue_text
+    assert first_context.selected_issue_text is not None
     assert SYNTHETIC_ACCEPTANCE_TEXT in first_context.selected_issue_text
     assert issue_text == textwrap.dedent(
         """
@@ -822,6 +837,8 @@ def test_ensure_local_issue_file_acceptance_is_idempotent(tmp_path: Path) -> Non
     first_text = issues_file.read_text(encoding="utf-8")
     assert ensure_local_issue_file_acceptance(issues_file) is False
     assert issues_file.read_text(encoding="utf-8") == first_text
+
+
 def test_remote_issue_matches_labels_requires_all_eligibility_labels() -> None:
     assert (
         remote_issue_matches_labels(
@@ -1153,3 +1170,561 @@ def test_github_issue_source_selection_uses_provider_identity(
     assert selection.issue_ref.provider_source == "acme/widgets"
     assert selection.issue_ref.native_issue_id == "401"
     assert planned[0].heading == "# Issue acme/widgets#401: Ship fix"
+
+
+class FakeJiraTransport:
+    def __init__(self, responses: dict[tuple[str, str], list[object] | object]) -> None:
+        self._responses: dict[tuple[str, str], list[object]] = {}
+        for key, value in responses.items():
+            if isinstance(value, list):
+                self._responses[key] = list(value)
+            else:
+                self._responses[key] = [value]
+        self.calls: list[tuple[str, str, object | None]] = []
+
+    def get_json(
+        self,
+        *path_segments: str,
+        query: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del headers, bearer_token, require_auth
+        return self._json_response("GET", path_segments, query=query)
+
+    def put_json(
+        self,
+        *path_segments: str,
+        body: object | None = None,
+        query: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del query, headers, bearer_token, require_auth
+        return self._json_response("PUT", path_segments, body=body)
+
+    def _json_response(
+        self,
+        method: str,
+        path_segments: tuple[str, ...],
+        *,
+        query: Mapping[str, object] | None = None,
+        body: object | None = None,
+    ) -> JsonResponse:
+        path = "/".join(path_segments)
+        self.calls.append((method, path, query if query is not None else body))
+        key = (method, path)
+        if key not in self._responses or not self._responses[key]:
+            raise AssertionError(f"unexpected JIRA call: {method} {path}")
+        result = self._responses[key].pop(0)
+        if isinstance(result, Exception):
+            raise result
+        url = build_provider_url(
+            "https://jira.example.com", *path_segments, query=query
+        )
+        return JsonResponse(status_code=200, url=url, headers={}, data=result)
+
+
+def jira_http_error(method: str, path: str, status_code: int) -> ProviderHttpError:
+    return ProviderHttpError(
+        classification="request_failed",
+        message=f"JIRA request failed with HTTP {status_code}",
+        method=method,
+        url=f"https://jira.example.com/{path}",
+        status_code=status_code,
+    )
+
+
+def make_jira_provider(
+    transport: FakeJiraTransport, *, required_labels: tuple[str, ...] = ("ready",)
+) -> JiraIssueProvider:
+    return JiraIssueProvider(
+        JiraProviderConfig(
+            base_url="https://jira.example.com/",
+            jql="project = APP ORDER BY created ASC",
+            required_labels=required_labels,
+            claim_label="jeeves-in-progress",
+            done_label="jeeves-done",
+            page_size=2,
+        ),
+        transport=transport,
+        auth=JiraAuth(bearer_token="test-token"),
+    )
+
+
+def test_jira_provider_fetches_paginated_eligible_issues_and_materializes_plain_text(
+) -> None:
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/3/search"): [
+                jira_http_error("GET", "rest/api/3/search", 404),
+                jira_http_error("GET", "rest/api/3/search", 404),
+            ],
+            ("GET", "rest/api/2/search"): [
+                {
+                    "startAt": 0,
+                    "maxResults": 2,
+                    "total": 4,
+                    "issues": [
+                        {
+                            "key": "APP-1",
+                            "fields": {
+                                "summary": "Eligible first",
+                                "description": "Investigate root cause.",
+                                "status": {"name": "To Do"},
+                                "priority": {"name": "High"},
+                                "labels": ["ready", "bug"],
+                            },
+                        },
+                        {
+                            "key": "APP-2",
+                            "fields": {
+                                "summary": "Missing label",
+                                "description": "Should skip.",
+                                "status": {"name": "To Do"},
+                                "priority": {"name": "Low"},
+                                "labels": ["bug"],
+                            },
+                        },
+                    ],
+                },
+                {
+                    "startAt": 2,
+                    "maxResults": 2,
+                    "total": 4,
+                    "issues": [
+                        {
+                            "key": "APP-3",
+                            "fields": {
+                                "summary": "Already claimed",
+                                "description": "Skip claimed.",
+                                "status": {"name": "In Progress"},
+                                "priority": {"name": "Medium"},
+                                "labels": ["ready", "jeeves-in-progress"],
+                            },
+                        },
+                        {
+                            "key": "APP-4",
+                            "fields": {
+                                "summary": "Eligible second",
+                                "description": None,
+                                "status": {"name": "Backlog"},
+                                "priority": None,
+                                "labels": ["ready"],
+                            },
+                        },
+                    ],
+                },
+            ],
+        }
+    )
+
+    provider = make_jira_provider(transport)
+
+    issues = provider.fetch_issues()
+
+    assert [issue.key for issue in issues] == ["APP-1", "APP-4"]
+    assert issues[0].identity == "jira:https://jira.example.com:APP-1"
+    assert issues[1].identity == "jira:https://jira.example.com:APP-4"
+    materialized = provider.materialize_issue(issues[0])
+    assert "# Issue APP-1: Eligible first" in materialized
+    assert "- **Status**: To Do" in materialized
+    assert "- **Priority**: High" in materialized
+    assert "- **URL**: https://jira.example.com/browse/APP-1" in materialized
+    assert "- **Labels**: ready, bug" in materialized
+    assert "Investigate root cause." in materialized
+    assert "Define acceptance criteria locally before implementation." in materialized
+
+
+def test_jira_provider_materializes_missing_description_with_synthetic_acceptance(
+) -> None:
+    transport = FakeJiraTransport({})
+    provider = make_jira_provider(transport)
+    issue = provider.get_issue  # keep type-checker happy about provider construction
+    del issue
+
+    materialized = provider.materialize_issue(
+        next(
+            iter(
+                [
+                    provider._issue_from_api(
+                        {
+                            "key": "APP-9",
+                            "fields": {
+                                "summary": "No description",
+                                "description": None,
+                                "status": {"name": "To Do"},
+                                "priority": None,
+                                "labels": ["ready"],
+                            },
+                        }
+                    )
+                ]
+            )
+        )
+    )
+
+    assert "No description provided." in materialized
+    assert "Define acceptance criteria locally before implementation." in materialized
+
+
+def test_jira_provider_materializes_structured_description_and_reuses_checklist(
+) -> None:
+    transport = FakeJiraTransport({})
+    provider = make_jira_provider(transport)
+    issue = provider._issue_from_api(
+        {
+            "key": "APP-7",
+            "fields": {
+                "summary": "ADF description",
+                "description": {
+                    "type": "doc",
+                    "content": [
+                        {
+                            "type": "heading",
+                            "attrs": {"level": 2},
+                            "content": [{"type": "text", "text": "Context"}],
+                        },
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {"type": "text", "text": "User cannot save draft."}
+                            ],
+                        },
+                        {
+                            "type": "taskList",
+                            "content": [
+                                {
+                                    "type": "taskItem",
+                                    "attrs": {"state": "TODO"},
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": (
+                                                        "Keep existing checklist "
+                                                        "item"
+                                                    ),
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                },
+                                {
+                                    "type": "taskItem",
+                                    "attrs": {"state": "DONE"},
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": (
+                                                        "Verify completed "
+                                                        "checklist item"
+                                                    ),
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "- [ ] Save draft works after refresh",
+                                }
+                            ],
+                        },
+                    ],
+                },
+                "status": {"name": "Selected"},
+                "priority": {"name": "Highest"},
+                "labels": ["ready", "ux"],
+            },
+        }
+    )
+
+    materialized = provider.materialize_issue(issue)
+
+    assert "## Context" in materialized
+    assert "User cannot save draft." in materialized
+    assert "  - [ ] Keep existing checklist item" in materialized
+    assert "  - [x] Verify completed checklist item" in materialized
+    assert "  - [ ] Save draft works after refresh" in materialized
+    assert (
+        "Define acceptance criteria locally before implementation."
+        not in materialized
+    )
+
+
+def test_jira_provider_claim_adds_only_claim_label() -> None:
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/2/issue/APP-1"): [
+                {
+                    "key": "APP-1",
+                    "fields": {
+                        "summary": "Eligible",
+                        "description": "Text",
+                        "status": {"name": "To Do"},
+                        "priority": {"name": "High"},
+                        "labels": ["ready"],
+                    },
+                },
+                {
+                    "key": "APP-1",
+                    "fields": {
+                        "summary": "Eligible",
+                        "description": "Text",
+                        "status": {"name": "To Do"},
+                        "priority": {"name": "High"},
+                        "labels": ["ready"],
+                    },
+                },
+            ],
+            ("PUT", "rest/api/2/issue/APP-1"): {},
+        }
+    )
+    provider = make_jira_provider(transport)
+    issue = provider.get_issue("APP-1")
+
+    provider.claim_issue(issue)
+
+    assert transport.calls[-1] == (
+        "PUT",
+        "rest/api/2/issue/APP-1",
+        {"update": {"labels": [{"add": "jeeves-in-progress"}]}},
+    )
+
+
+def test_jira_provider_completion_removes_claim_and_adds_done() -> None:
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
+            ("PUT", "rest/api/2/issue/APP-1"): {},
+        }
+    )
+    provider = make_jira_provider(transport)
+    issue = provider._issue_from_api(
+        {
+            "key": "APP-1",
+            "fields": {
+                "summary": "Claimed",
+                "description": "Text",
+                "status": {"name": "Done"},
+                "priority": {"name": "High"},
+                "labels": ["ready", "jeeves-in-progress"],
+            },
+        }
+    )
+
+    provider.complete_issue(issue)
+
+    assert transport.calls == [
+        (
+            "GET",
+            "rest/api/2/issue/APP-1",
+            {"fields": "summary,description,status,priority,labels"},
+        ),
+        (
+            "PUT",
+            "rest/api/2/issue/APP-1",
+            {
+                "update": {
+                    "labels": [
+                        {"remove": "jeeves-in-progress"},
+                        {"add": "jeeves-done"},
+                    ]
+                }
+            },
+        )
+    ]
+
+
+def test_jira_provider_completion_refreshes_remote_labels_before_updating() -> None:
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed remotely",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
+            ("PUT", "rest/api/2/issue/APP-1"): {},
+        }
+    )
+    provider = make_jira_provider(transport)
+    stale_issue = provider._issue_from_api(
+        {
+            "key": "APP-1",
+            "fields": {
+                "summary": "Claimed remotely",
+                "description": "Text",
+                "status": {"name": "Done"},
+                "priority": {"name": "High"},
+                "labels": ["ready"],
+            },
+        }
+    )
+
+    provider.complete_issue(stale_issue)
+
+    assert transport.calls[-1] == (
+        "PUT",
+        "rest/api/2/issue/APP-1",
+        {
+            "update": {
+                "labels": [
+                    {"remove": "jeeves-in-progress"},
+                    {"add": "jeeves-done"},
+                ]
+            }
+        },
+    )
+
+
+def test_jira_provider_surfaces_search_and_label_update_errors() -> None:
+    search_error = jira_http_error("GET", "rest/api/2/search", 401)
+    update_error = jira_http_error("PUT", "rest/api/2/issue/APP-1", 409)
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/3/search"): jira_http_error(
+                "GET", "rest/api/3/search", 404
+            ),
+            ("GET", "rest/api/2/search"): search_error,
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
+            ("PUT", "rest/api/2/issue/APP-1"): update_error,
+        }
+    )
+    provider = make_jira_provider(transport)
+
+    with pytest.raises(ProviderHttpError, match="JIRA request failed"):
+        provider.fetch_issues()
+
+    issue = provider._issue_from_api(
+        {
+            "key": "APP-1",
+            "fields": {
+                "summary": "Claimed",
+                "description": "Text",
+                "status": {"name": "Done"},
+                "priority": {"name": "High"},
+                "labels": ["ready", "jeeves-in-progress"],
+            },
+        }
+    )
+    with pytest.raises(ProviderHttpError, match="JIRA request failed"):
+        provider.complete_issue(issue)
+
+
+def test_jira_issue_source_selection_uses_provider_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JIRA_BEARER_TOKEN", "test-token")
+    search_payload = {
+        "startAt": 0,
+        "maxResults": 2,
+        "total": 1,
+        "issues": [
+            {
+                "key": "APP-401",
+                "fields": {
+                    "summary": "Ship Jira fix",
+                    "description": "Investigate Jira behavior.",
+                    "status": {"name": "To Do"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready"],
+                },
+            }
+        ],
+    }
+    transport = FakeJiraTransport(
+        {("GET", "rest/api/3/search"): [search_payload, search_payload]}
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        jira=JiraIssueSourceConfig(
+            base_url="https://jira.example.com/",
+            jql="project = APP",
+            eligibility_labels=("ready",),
+        ),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.jira.ProviderHttpClient", lambda **_kwargs: transport
+    )
+
+    selection = find_next_issue(config)
+    planned = planned_issue_snapshot(config)
+
+    assert selection is not None
+    assert selection.issue_ref is not None
+    assert selection.issue_ref.provider_name == "jira"
+    assert selection.issue_ref.provider_source == "https://jira.example.com"
+    assert selection.issue_ref.native_issue_id == "APP-401"
+    assert selection.source_url == "https://jira.example.com/browse/APP-401"
+    assert selection.work_context is not None
+    assert selection.work_context.mode == "remote"
+    assert selection.issue_file == (
+        tmp_path / ".jeeves" / "jira-issues" / "jira.example.com" / "APP-401.md"
+    )
+    assert planned[0].heading == "# Issue APP-401: Ship Jira fix"
+
+
+def test_jira_auth_supports_bearer_or_email_token_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JIRA_BEARER_TOKEN", "bearer-secret")
+    auth = JiraAuth.from_env()
+    assert auth.headers() == {"Authorization": "Bearer bearer-secret"}
+
+    monkeypatch.delenv("JIRA_BEARER_TOKEN")
+    monkeypatch.setenv("JIRA_EMAIL", "bot@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", "token-secret")
+    auth = JiraAuth.from_env()
+    assert auth.headers()["Authorization"].startswith("Basic ")
+
+
+def test_jira_auth_requires_explicit_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JIRA_BEARER_TOKEN", raising=False)
+    monkeypatch.delenv("JIRA_EMAIL", raising=False)
+    monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
+
+    with pytest.raises(
+        ValueError,
+        match="JIRA auth requires bearer token or JIRA email plus API token",
+    ):
+        JiraAuth.from_env()

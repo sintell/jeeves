@@ -1,5 +1,12 @@
 from .config import Config, IssueSourceConfig, OpenCodeConfig, RuntimeConfig
 from .errors import die
+from .jira import (
+    JiraAuth,
+    JiraIssue,
+    JiraIssueProvider,
+    JiraProviderConfig,
+    JiraTransportError,
+)
 from .observer import NO_OP_HARNESS_OBSERVER, HarnessEvent, HarnessObserver
 from .prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
@@ -14,6 +21,11 @@ __all__ = [
     "HarnessEvent",
     "HarnessObserver",
     "IssueSourceConfig",
+    "JiraAuth",
+    "JiraIssue",
+    "JiraIssueProvider",
+    "JiraProviderConfig",
+    "JiraTransportError",
     "NO_OP_HARNESS_OBSERVER",
     "OpenCodeConfig",
     "IMPLEMENTATION_REPORT_PREFIXES",

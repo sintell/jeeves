@@ -380,6 +380,7 @@ def _stored_resume_parser(
     parser.add_argument("--jira-label", action="append")
     parser.add_argument("--jira-claim-label")
     parser.add_argument("--jira-done-label")
+    parser.add_argument("--jira-bearer-token-env")
     parser.add_argument("--jira-username-env")
     parser.add_argument("--jira-token-env")
     parser.add_argument("--debug", action="store_true")
@@ -640,6 +641,7 @@ def _provider_args_present(args: argparse.Namespace, prefix: str) -> bool:
         "token_env",
         "base_url",
         "jql",
+        "bearer_token_env",
         "username_env",
     ):
         value = getattr(args, f"{prefix}_{suffix}", None)
@@ -801,6 +803,9 @@ def _build_issue_source_config(
                     eligibility_labels=tuple(args.jira_label or []),
                     claim_label=args.jira_claim_label or "jeeves-in-progress",
                     done_label=args.jira_done_label or "jeeves-done",
+                    bearer_token_env=(
+                        args.jira_bearer_token_env or "JIRA_BEARER_TOKEN"
+                    ),
                     username_env=args.jira_username_env or "JIRA_EMAIL",
                     token_env=args.jira_token_env or "JIRA_TOKEN",
                 ),
@@ -1402,8 +1407,9 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
             issue.issue_file, issue.text
         )
         issue_file = issue_work_context.workfile_path
+        selected_issue_text = issue_work_context.selected_issue_text or issue.text
         _issue_heading, issue_title = issue_heading_title(
-            issue_work_context.selected_issue_text
+            selected_issue_text
         )
 
     artifact_dir = config.runtime.dry_run_artifact_dir
@@ -1484,7 +1490,11 @@ def print_dry_run_plan(config: Config) -> None:
 
 
 def validate_runtime_issue_source_support(config: Config) -> None:
-    if config.issue_source.is_local or config.issue_source.github is not None:
+    if (
+        config.issue_source.is_local
+        or config.issue_source.github is not None
+        or config.issue_source.jira is not None
+    ):
         return
     die(
         "remote issue provider execution is not implemented yet for "
@@ -1588,6 +1598,13 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument(
         "--jira-done-label",
         help="JIRA completion label (default: jeeves-done)",
+    )
+    parser.add_argument(
+        "--jira-bearer-token-env",
+        help=(
+            "environment variable holding a JIRA bearer token "
+            "(default: JIRA_BEARER_TOKEN)"
+        ),
     )
     parser.add_argument(
         "--jira-username-env",
@@ -1715,12 +1732,14 @@ def validate_config(config: Config) -> None:
                 classification="invalid_config",
             )
     elif config.jira is not None:
-        if not os.environ.get(config.jira.username_env):
+        if os.environ.get(config.jira.bearer_token_env):
+            pass
+        elif not os.environ.get(config.jira.username_env):
             die(
                 f"JIRA username env is not set: {config.jira.username_env}",
                 classification="invalid_config",
             )
-        if not os.environ.get(config.jira.token_env):
+        elif not os.environ.get(config.jira.token_env):
             die(
                 f"JIRA token env is not set: {config.jira.token_env}",
                 classification="invalid_config",

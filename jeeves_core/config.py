@@ -62,6 +62,7 @@ class JiraIssueSourceConfig:
     eligibility_labels: tuple[str, ...] = ()
     claim_label: str = "jeeves-in-progress"
     done_label: str = "jeeves-done"
+    bearer_token_env: str = "JIRA_BEARER_TOKEN"
     username_env: str = "JIRA_EMAIL"
     token_env: str = "JIRA_TOKEN"
 
