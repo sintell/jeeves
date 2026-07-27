@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, cast
+from typing import IO, Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
@@ -419,6 +422,108 @@ def build_quality_gate_artifact_path(
         tmp_dir
         / f"iteration-{iteration_number:03d}-quality-gate-{gate_index:02d}.{suffix}"
     )
+
+
+def _stream_quality_gate_output(stream: IO[bytes], output_path: Path) -> None:
+    with output_path.open("wb") as output:
+        while True:
+            chunk = stream.read(4096)
+            if not chunk:
+                return
+            output.write(chunk)
+            output.flush()
+
+
+def _signal_quality_gate_process_group(
+    process: subprocess.Popen[bytes], signal_number: int, fallback: Callable[[], None]
+) -> None:
+    pid = getattr(process, "pid", None)
+    if isinstance(pid, int):
+        try:
+            os.killpg(pid, signal_number)
+            return
+        except OSError:
+            pass
+    fallback()
+
+
+def _stop_quality_gate_process(
+    process: subprocess.Popen[bytes], *, timeout_seconds: float
+) -> None:
+    if process.poll() is not None:
+        return
+
+    _signal_quality_gate_process_group(
+        process, signal.SIGTERM, process.terminate
+    )
+    try:
+        process.wait(timeout=timeout_seconds)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+
+    _signal_quality_gate_process_group(process, signal.SIGKILL, process.kill)
+    process.wait()
+
+
+def run_quality_gate_command(
+    *,
+    command: str,
+    cwd: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    poll_interval_seconds: float = 0.1,
+    termination_timeout_seconds: float = 5.0,
+) -> tuple[int, float]:
+    started_at = time.perf_counter()
+    process = subprocess.Popen(
+        command,
+        shell=True,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+
+    stdout_thread = threading.Thread(
+        target=_stream_quality_gate_output,
+        args=(process.stdout, stdout_path),
+        daemon=True,
+    )
+    stderr_thread = threading.Thread(
+        target=_stream_quality_gate_output,
+        args=(process.stderr, stderr_path),
+        daemon=True,
+    )
+    stdout_thread.start()
+    stderr_thread.start()
+
+    try:
+        while True:
+            if _teardown_interrupt_requested(interruption_is_teardown_caused):
+                _stop_quality_gate_process(
+                    process, timeout_seconds=termination_timeout_seconds
+                )
+                raise InterruptedRunError(
+                    stage="quality_gates", teardown_caused=True
+                )
+            try:
+                returncode = process.wait(timeout=poll_interval_seconds)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except KeyboardInterrupt:
+        _stop_quality_gate_process(process, timeout_seconds=termination_timeout_seconds)
+        raise
+    finally:
+        stdout_thread.join()
+        stderr_thread.join()
+
+    elapsed_seconds = time.perf_counter() - started_at
+    return returncode, elapsed_seconds
 
 
 def current_git_branch(cwd: Path | None = None) -> str:
@@ -1114,6 +1219,7 @@ def run_quality_gates(
     manifest: RunManifest,
     issue_index: int,
     observer: HarnessObserver,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
     commands = config.runtime.quality_gates
     if not commands:
@@ -1152,37 +1258,32 @@ def run_quality_gates(
         log.line(
             f"Quality gate {gate_index}/{len(commands)}: {command}"
         )
-        started_at = time.perf_counter()
-        result = subprocess.run(
-            command,
-            shell=True,
-            check=False,
-            capture_output=True,
-            text=True,
+        returncode, elapsed_seconds = run_quality_gate_command(
+            command=command,
             cwd=manifest.execution_cwd,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
-        elapsed_seconds = time.perf_counter() - started_at
-        stdout_path.write_text(result.stdout, encoding="utf-8")
-        stderr_path.write_text(result.stderr, encoding="utf-8")
-        status = "completed" if result.returncode == 0 else "failed"
+        status = "completed" if returncode == 0 else "failed"
         manifest.record_quality_gate_result(
             issue_index,
             command=command,
             stdout_path=stdout_path,
             stderr_path=stderr_path,
-            exit_code=result.returncode,
+            exit_code=returncode,
             elapsed_seconds=elapsed_seconds,
             status=status,
         )
         log.line(
             "Quality gate result: "
-            f"index={gate_index} exit_code={result.returncode} "
+            f"index={gate_index} exit_code={returncode} "
             f"elapsed_seconds={elapsed_seconds:.2f} "
             f"stdout={stdout_path} stderr={stderr_path}"
         )
-        if result.returncode != 0:
+        if returncode != 0:
             message = (
-                f"quality gate failed: {command} (exit {result.returncode})"
+                f"quality gate failed: {command} (exit {returncode})"
             )
             details = failure_details(
                 classification="validation_failed",
@@ -1201,7 +1302,7 @@ def run_quality_gates(
             )
 
 
-def run_resumed_quality_gates_before_review(
+def run_quality_gates_stage(
     *,
     config: Config,
     log: LogWriter,
@@ -1227,6 +1328,7 @@ def run_resumed_quality_gates_before_review(
             manifest=manifest,
             issue_index=issue_index,
             observer=observer,
+            interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
     except KeyboardInterrupt as exc:
         log_stage_interrupt(log, issue_heading=issue_heading, stage="quality_gates")
@@ -1313,6 +1415,37 @@ def run_resumed_quality_gates_before_review(
             message=f"internal harness error: {error}",
         )
         raise
+
+
+def run_resumed_quality_gates_before_review(
+    *,
+    config: Config,
+    log: LogWriter,
+    tmp_dir: Path,
+    iteration_number: int,
+    issue_heading: str,
+    issue_title: str,
+    issue_file: Path,
+    manifest: RunManifest,
+    issue_index: int,
+    state_machine: IterationStateMachine,
+    observer: HarnessObserver,
+    interruption_is_teardown_caused: Callable[[], bool] | None = None,
+) -> None:
+    run_quality_gates_stage(
+        config=config,
+        log=log,
+        tmp_dir=tmp_dir,
+        iteration_number=iteration_number,
+        issue_heading=issue_heading,
+        issue_title=issue_title,
+        issue_file=issue_file,
+        manifest=manifest,
+        issue_index=issue_index,
+        state_machine=state_machine,
+        observer=observer,
+        interruption_is_teardown_caused=interruption_is_teardown_caused,
+    )
 
 
 def run_stage(
@@ -2018,16 +2151,19 @@ def run_selected_iteration(
                     issue_text=updated_issue_text,
                 )
             if spec.name == "implementation":
-                run_quality_gates(
+                run_quality_gates_stage(
                     config=config,
                     log=log,
                     tmp_dir=tmp_dir,
                     iteration_number=iteration_number,
+                    issue_heading=issue_heading,
                     issue_title=selected_issue_title,
                     issue_file=issue_file,
                     manifest=manifest,
                     issue_index=issue_index,
+                    state_machine=state_machine,
                     observer=observer,
+                    interruption_is_teardown_caused=interruption_is_teardown_caused,
                 )
         except KeyboardInterrupt as exc:
             log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
@@ -2055,7 +2191,9 @@ def run_selected_iteration(
                     interruption_is_teardown_caused
                 ),
             ) from exc
-        except InterruptedRunError:
+        except InterruptedRunError as error:
+            if error.stage == "quality_gates":
+                raise
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
             record_issue_failure(
                 manifest,
@@ -2075,6 +2213,8 @@ def run_selected_iteration(
             )
             raise
         except JeevesExit as error:
+            if error.details.stage == "quality_gates":
+                raise
             record_issue_failure(
                 manifest,
                 issue_index,

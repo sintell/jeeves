@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -3340,16 +3341,19 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     gate_events: list[str] = []
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         gate_events.append(f"gate:{command}")
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=0,
-            stdout=f"stdout for {command}\n",
-            stderr=f"stderr for {command}\n",
-        )
+        stdout_path.write_text(f"stdout for {command}\n", encoding="utf-8")
+        stderr_path.write_text(f"stderr for {command}\n", encoding="utf-8")
+        return 0, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -3441,16 +3445,19 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
     gate_events: list[str] = []
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         gate_events.append(command)
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=1,
-            stdout="gate stdout\n",
-            stderr="gate stderr\n",
-        )
+        stdout_path.write_text("gate stdout\n", encoding="utf-8")
+        stderr_path.write_text("gate stderr\n", encoding="utf-8")
+        return 1, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -3524,6 +3531,162 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     assert "category=validation_failed" in log_text
     assert "stage=quality_gates" in log_text
     assert "review_running" not in log_text
+
+
+def test_run_iteration_interrupts_during_first_quality_gate_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-80-cancellable-quality-gates",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    gate_events: list[str] = []
+    observer = CollectingObserver()
+
+    def interrupting_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
+        gate_events.append(command)
+        stdout_path.write_text("partial stdout\n", encoding="utf-8")
+        stderr_path.write_text("partial stderr\n", encoding="utf-8")
+        raise InterruptedRunError(stage="quality_gates", teardown_caused=True)
+
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", interrupting_gate)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "080-issue.md"
+    issue_text = (
+        "# Issue 80: Make quality gates cancellable during TUI quit\n"
+        "- **Status**: Open\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        quality_gates=("poetry run pytest",),
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Make quality gates cancellable during TUI quit",
+                    "Branch: issue-80-cancellable-quality-gates",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                observer=observer,
+                interruption_is_teardown_caused=lambda: True,
+            )
+
+    assert excinfo.value.stage == "quality_gates"
+    assert excinfo.value.teardown_caused is True
+    assert gate_events == ["poetry run pytest"]
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-implement.output"
+    ]
+    assert (tmp_path / "iteration-001-quality-gate-01.stdout").read_text(
+        encoding="utf-8"
+    ) == "partial stdout\n"
+    assert (tmp_path / "iteration-001-quality-gate-01.stderr").read_text(
+        encoding="utf-8"
+    ) == "partial stderr\n"
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["final_state"] == "interrupted"
+    assert issue_entry["current_state"] == "interrupted"
+    assert issue_entry["failure_category"] == "interrupted"
+    assert issue_entry["failure_message"] == "interrupted during quality_gates"
+    assert issue_entry["quality_gates"] == []
+    assert [event.event_type for event in observer.events][-2:] == [
+        "issue_state_changed",
+        "interruption",
+    ]
+    interruption_event = observer.events[-1]
+    assert interruption_event.stage_name == "quality_gates"
+    assert interruption_event.failure_category == "interrupted"
+    assert interruption_event.failure_message == "interrupted during quality_gates"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "from=implementation_running to=interrupted" in log_text
+    assert "review_running" not in log_text
+
+
+def test_run_quality_gate_command_cancels_process_and_preserves_partial_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process_events: list[str] = []
+
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.pid = 999999
+            self.stdout = io.BytesIO(b"partial stdout\n")
+            self.stderr = io.BytesIO(b"partial stderr\n")
+            self._returncode: int | None = None
+
+        def poll(self) -> int | None:
+            return self._returncode
+
+        def wait(self, timeout: float | None = None) -> int:
+            if self._returncode is None:
+                raise subprocess.TimeoutExpired(cmd="sleep 30", timeout=timeout or 0)
+            return self._returncode
+
+        def terminate(self) -> None:
+            process_events.append("terminate")
+            self._returncode = 130
+
+        def kill(self) -> None:
+            process_events.append("kill")
+            self._returncode = -9
+
+    monkeypatch.setattr(
+        loop_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: FakeProcess(),
+    )
+    stdout_path = tmp_path / "quality-gate.stdout"
+    stderr_path = tmp_path / "quality-gate.stderr"
+
+    with pytest.raises(InterruptedRunError) as excinfo:
+        loop_module.run_quality_gate_command(
+            command="sleep 30",
+            cwd=tmp_path,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            interruption_is_teardown_caused=lambda: True,
+            poll_interval_seconds=0.0,
+            termination_timeout_seconds=0.0,
+        )
+
+    assert excinfo.value.stage == "quality_gates"
+    assert excinfo.value.teardown_caused is True
+    assert process_events == ["terminate"]
+    assert stdout_path.read_text(encoding="utf-8") == "partial stdout\n"
+    assert stderr_path.read_text(encoding="utf-8") == "partial stderr\n"
 
 
 def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
@@ -6565,15 +6728,17 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=1,
-            stdout="gate stdout\n",
-            stderr="gate stderr\n",
-        )
+    def fake_run_quality_gate(
+        *,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
+        stdout_path.write_text("gate stdout\n", encoding="utf-8")
+        stderr_path.write_text("gate stderr\n", encoding="utf-8")
+        return 1, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
@@ -6621,7 +6786,7 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
         "failure",
     ]
     failure_event = observer.events[-1]
-    assert failure_event.stage_name == "implementation"
+    assert failure_event.stage_name == "quality_gates"
     assert failure_event.failure_category == "validation_failed"
     assert "quality gate failed" in cast(str, failure_event.failure_message)
 
@@ -7839,16 +8004,19 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
     gate_events: list[str] = []
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         gate_events.append(command)
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=0,
-            stdout=f"stdout for {command}\n",
-            stderr=f"stderr for {command}\n",
-        )
+        stdout_path.write_text(f"stdout for {command}\n", encoding="utf-8")
+        stderr_path.write_text(f"stderr for {command}\n", encoding="utf-8")
+        return 0, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -7982,15 +8150,17 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=1,
-            stdout="gate stdout\n",
-            stderr="gate stderr\n",
-        )
+    def fake_run_quality_gate(
+        *,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
+        stdout_path.write_text("gate stdout\n", encoding="utf-8")
+        stderr_path.write_text("gate stderr\n", encoding="utf-8")
+        return 1, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -8124,10 +8294,12 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
 
-    def fake_run(command: str, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run_quality_gate(
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fake_run)
+    monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -8257,22 +8429,29 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
     gate_events: list[str] = []
     interrupt_sent = False
 
-    def interrupting_run(
-        command: str, **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    def interrupting_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         nonlocal interrupt_sent
         gate_events.append(command)
         if command == "poetry run mypy" and not interrupt_sent:
             interrupt_sent = True
+            stdout_path.write_text("partial resumed stdout\n", encoding="utf-8")
+            stderr_path.write_text("partial resumed stderr\n", encoding="utf-8")
             raise KeyboardInterrupt
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=0,
-            stdout=f"stdout for {command}\n",
-            stderr=f"stderr for {command}\n",
-        )
+        stdout_path.write_text(f"stdout for {command}\n", encoding="utf-8")
+        stderr_path.write_text(f"stderr for {command}\n", encoding="utf-8")
+        return 0, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", interrupting_run)
+    monkeypatch.setattr(
+        loop_module,
+        "run_quality_gate_command",
+        interrupting_run_quality_gate,
+    )
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
@@ -8383,18 +8562,23 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
 
     resumed_gate_events: list[str] = []
 
-    def resumed_run(
-        command: str, **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    def resumed_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
         resumed_gate_events.append(command)
-        return subprocess.CompletedProcess(
-            args=command,
-            returncode=0,
-            stdout=f"stdout for {command}\n",
-            stderr=f"stderr for {command}\n",
-        )
+        stdout_path.write_text(f"stdout for {command}\n", encoding="utf-8")
+        stderr_path.write_text(f"stderr for {command}\n", encoding="utf-8")
+        return 0, 0.1
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", resumed_run)
+    monkeypatch.setattr(
+        loop_module,
+        "run_quality_gate_command",
+        resumed_run_quality_gate,
+    )
     resumed_backend = FakeBackend(
         requests,
         reports=[
