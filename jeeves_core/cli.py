@@ -1457,6 +1457,17 @@ def print_dry_run_plan(config: Config) -> None:
         print(f"Backend {stage.name} command: {shlex_join(stage.run_command)}")
 
 
+def validate_runtime_issue_source_support(config: Config) -> None:
+    if config.issue_source.is_local:
+        return
+    die(
+        "remote issue provider execution is not implemented yet for "
+        f"{config.issue_source.provider_definition.label}; use --issues-file "
+        "or --issues-dir for execution and dry-run",
+        classification="invalid_config",
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(
         prog=Path(sys.argv[0]).name,
@@ -2074,6 +2085,7 @@ def main(
     config = parse_args(argv)
     try:
         validate_config(config)
+        validate_runtime_issue_source_support(config)
         repository_root = git_repository_root(Path.cwd())
         display_mode = config.runtime.resolved_display_mode(
             stdout_isatty=sys.stdout.isatty()

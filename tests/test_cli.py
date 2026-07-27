@@ -1011,6 +1011,130 @@ def test_validate_config_accepts_github_provider_with_credentials(
     validate_config(config)
 
 
+@pytest.mark.parametrize(
+    ("argv", "env_vars", "provider_label"),
+    [
+        (
+            ["--github-repo", "acme/widgets"],
+            {"GITHUB_TOKEN": "secret"},
+            "GitHub repository",
+        ),
+        (
+            [
+                "--forgejo-base-url",
+                "https://forgejo.example.com",
+                "--forgejo-repo",
+                "acme/widgets",
+            ],
+            {"FORGEJO_TOKEN": "secret"},
+            "Forgejo repository",
+        ),
+        (
+            [
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+            ],
+            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
+            "JIRA search",
+        ),
+    ],
+)
+def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exists(
+    argv: list[str],
+    env_vars: dict[str, str],
+    provider_label: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    for name, value in env_vars.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main([*argv, "--dry-run", str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for "
+        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "env_vars", "provider_label"),
+    [
+        (
+            ["--github-repo", "acme/widgets"],
+            {"GITHUB_TOKEN": "secret"},
+            "GitHub repository",
+        ),
+        (
+            [
+                "--forgejo-base-url",
+                "https://forgejo.example.com",
+                "--forgejo-repo",
+                "acme/widgets",
+            ],
+            {"FORGEJO_TOKEN": "secret"},
+            "Forgejo repository",
+        ),
+        (
+            [
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+            ],
+            {"JIRA_EMAIL": "user@example.com", "JIRA_TOKEN": "secret"},
+            "JIRA search",
+        ),
+    ],
+)
+def test_main_rejects_remote_issue_providers_until_runtime_support_exists(
+    argv: list[str],
+    env_vars: dict[str, str],
+    provider_label: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        lambda *_args, **_kwargs: None,
+    )
+    for name, value in env_vars.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit) as excinfo:
+        main([*argv, str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for "
+        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
 def test_validate_config_rejects_missing_github_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
