@@ -225,10 +225,14 @@ class JiraIssueProvider:
         self._update_labels(issue.key, [{"add": self._config.claim_label}])
 
     def complete_issue(self, issue: JiraIssue) -> None:
+        current = self.get_issue(issue.key)
         label_ops: list[dict[str, str]] = []
-        if self._config.claim_label in issue.labels:
+        if self._config.claim_label in current.labels:
             label_ops.append({"remove": self._config.claim_label})
-        label_ops.append({"add": self._config.done_label})
+        if self._config.done_label not in current.labels:
+            label_ops.append({"add": self._config.done_label})
+        if not label_ops:
+            return
         self._update_labels(issue.key, label_ops)
 
     def get_issue(self, key: str) -> JiraIssue:
@@ -423,6 +427,10 @@ def _render_adf_block(node: Mapping[str, object], *, depth: int) -> list[str]:
         return _render_list(node.get("content"), depth=depth, ordered=True)
     if node_type == "listItem":
         return _render_children(node.get("content"), depth=depth)
+    if node_type == "taskList":
+        return _render_task_list(node.get("content"), depth=depth)
+    if node_type == "taskItem":
+        return _render_task_item(node, depth=depth)
     if node_type == "codeBlock":
         text = _render_inline_children(node.get("content"))
         return ["```\n" + text + "\n```"] if text else []
@@ -464,6 +472,31 @@ def _render_list(content: object, *, depth: int, ordered: bool) -> list[str]:
             lines.extend(f"{indent}{line}" for line in block.splitlines())
         blocks.append("\n".join(lines))
     return blocks
+
+
+def _render_task_list(content: object, *, depth: int) -> list[str]:
+    if not isinstance(content, list):
+        return []
+    blocks: list[str] = []
+    for item in content:
+        if not isinstance(item, Mapping):
+            continue
+        blocks.extend(_render_adf_block(item, depth=depth + 1))
+    return blocks
+
+
+def _render_task_item(node: Mapping[str, object], *, depth: int) -> list[str]:
+    rendered = _render_children(node.get("content"), depth=depth)
+    attrs = node.get("attrs")
+    state = attrs.get("state") if isinstance(attrs, Mapping) else None
+    marker = "x" if state == "DONE" else " "
+    if not rendered:
+        return [f"- [{marker}]"]
+    first, *rest = rendered
+    lines = [f"- [{marker}] {first}"]
+    for block in rest:
+        lines.extend(f"  {line}" for line in block.splitlines())
+    return ["\n".join(lines)]
 
 
 def _render_inline_children(content: object) -> str:

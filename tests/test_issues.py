@@ -709,6 +709,47 @@ def test_jira_provider_materializes_structured_description_and_reuses_checklist(
                             ],
                         },
                         {
+                            "type": "taskList",
+                            "content": [
+                                {
+                                    "type": "taskItem",
+                                    "attrs": {"state": "TODO"},
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": (
+                                                        "Keep existing checklist "
+                                                        "item"
+                                                    ),
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                },
+                                {
+                                    "type": "taskItem",
+                                    "attrs": {"state": "DONE"},
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": (
+                                                        "Verify completed "
+                                                        "checklist item"
+                                                    ),
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                        {
                             "type": "paragraph",
                             "content": [
                                 {
@@ -730,6 +771,8 @@ def test_jira_provider_materializes_structured_description_and_reuses_checklist(
 
     assert "## Context" in materialized
     assert "User cannot save draft." in materialized
+    assert "  - [ ] Keep existing checklist item" in materialized
+    assert "  - [x] Verify completed checklist item" in materialized
     assert "  - [ ] Save draft works after refresh" in materialized
     assert (
         "Define acceptance criteria locally before implementation."
@@ -780,6 +823,16 @@ def test_jira_provider_claim_adds_only_claim_label() -> None:
 def test_jira_provider_completion_removes_claim_and_adds_done() -> None:
     transport = FakeJiraTransport(
         {
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
             ("PUT", "rest/api/2/issue/APP-1"): {},
         }
     )
@@ -801,6 +854,11 @@ def test_jira_provider_completion_removes_claim_and_adds_done() -> None:
 
     assert transport.calls == [
         (
+            "GET",
+            "rest/api/2/issue/APP-1",
+            {"fields": "summary,description,status,priority,labels"},
+        ),
+        (
             "PUT",
             "rest/api/2/issue/APP-1",
             {
@@ -813,6 +871,52 @@ def test_jira_provider_completion_removes_claim_and_adds_done() -> None:
             },
         )
     ]
+
+
+def test_jira_provider_completion_refreshes_remote_labels_before_updating() -> None:
+    transport = FakeJiraTransport(
+        {
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed remotely",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
+            ("PUT", "rest/api/2/issue/APP-1"): {},
+        }
+    )
+    provider = make_jira_provider(transport)
+    stale_issue = provider._issue_from_api(
+        {
+            "key": "APP-1",
+            "fields": {
+                "summary": "Claimed remotely",
+                "description": "Text",
+                "status": {"name": "Done"},
+                "priority": {"name": "High"},
+                "labels": ["ready"],
+            },
+        }
+    )
+
+    provider.complete_issue(stale_issue)
+
+    assert transport.calls[-1] == (
+        "PUT",
+        "rest/api/2/issue/APP-1",
+        {
+            "update": {
+                "labels": [
+                    {"remove": "jeeves-in-progress"},
+                    {"add": "jeeves-done"},
+                ]
+            }
+        },
+    )
 
 
 def test_jira_provider_surfaces_search_and_label_update_errors() -> None:
@@ -837,6 +941,16 @@ def test_jira_provider_surfaces_search_and_label_update_errors() -> None:
                 status_code=404,
             ),
             ("GET", "rest/api/2/search"): search_error,
+            ("GET", "rest/api/2/issue/APP-1"): {
+                "key": "APP-1",
+                "fields": {
+                    "summary": "Claimed",
+                    "description": "Text",
+                    "status": {"name": "Done"},
+                    "priority": {"name": "High"},
+                    "labels": ["ready", "jeeves-in-progress"],
+                },
+            },
             ("PUT", "rest/api/2/issue/APP-1"): update_error,
         }
     )
