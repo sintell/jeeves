@@ -586,7 +586,7 @@ class JeevesHarnessApp(App[None]):
         min-height: 3;
         padding: 0 1;
         border-top: heavy $panel;
-        background: $surface-darken-1;
+        background: $surface;
         color: $text-muted;
     }
     """

@@ -194,6 +194,28 @@ def test_build_harness_app_renders_empty_layout_regions() -> None:
     asyncio.run(run())
 
 
+def test_footer_background_matches_harness_surface_without_layout_change() -> None:
+    async def run() -> None:
+        app = build_harness_app()
+
+        async with app.run_test(size=(120, 32)):
+            screen = app.query_one("#harness-screen", Vertical)
+            footer = app.query_one("#harness-footer", Static)
+            min_height = footer.styles.min_height
+
+            assert footer.styles.background == screen.styles.background
+            assert footer.styles.color != footer.styles.background
+            assert min_height is not None
+            assert min_height.value == 3
+            assert render_text(footer) == (
+                "Status: idle | Tasks: 0 | Total runtime: 00:00:00 | "
+                "Task runtime: 00:00:00 | Total tokens: 0 (i:0 o:0 r:0 c:0/0) | "
+                "Task tokens: 0 (i:0 o:0 r:0 c:0/0)"
+            )
+
+    asyncio.run(run())
+
+
 def test_task_column_hides_scrollbars_and_keeps_scroll_behavior_in_compact_layout(
 ) -> None:
     async def run() -> None:
