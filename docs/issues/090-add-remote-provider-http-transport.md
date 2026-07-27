@@ -1,24 +1,25 @@
 # Issue 90: Add remote provider HTTP transport
 
 - **Type**: Infrastructure
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 88, Issue 89
 - **Related issues**: Shared foundation for GitHub in Issue 91, Forgejo in Issue 92, and JIRA in Issue 93. Interacts with redaction from Issue 32 and failure classification from Issue 25.
 - **Problem**: Remote providers need authenticated HTTP requests, pagination, JSON parsing, consistent errors, redaction safety, and deterministic tests. Duplicating this across GitHub, Forgejo, and JIRA would make provider behavior inconsistent.
 - **What to build**: Add a small provider HTTP transport abstraction using standard-library HTTP or a deliberately chosen dependency. It should support JSON GET/POST/PUT/DELETE, auth headers, pagination helpers where practical, timeout handling, provider-specific base URLs, and test injection.
 - **Nuances**: Avoid logging tokens or auth headers. Normalize provider failures into actionable classifications such as missing credentials, unauthorized, forbidden, not found, rate limited, invalid response, and network unavailable. Keep request code testable without real network access. Do not add retries that can accidentally duplicate label mutations unless idempotency is clear. Honor provider URL encoding for label names containing slashes or spaces.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Finish review-note follow-up in `jeeves_core.provider_http` by normalizing response headers case-insensitively for JSON parsing and pagination helpers, add regression coverage for injected transports with lowercase `content-type` and `link` headers, then run `poetry run pytest tests/test_provider_http.py tests/test_redaction.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added stdlib-backed `jeeves_core.provider_http` client with injectable transport, JSON GET/POST/PUT/DELETE helpers, timeout control, safe URL building, `Link` next-page parsing, and normalized provider HTTP/network errors. Extended redaction for auth-style token headers, added deterministic transport tests for success and failure matrix without live network calls, and passed `poetry run pytest tests/test_provider_http.py tests/test_redaction.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`. Follow-up review fix normalized stored response headers case-insensitively so injected transports with lowercase `content-type` and `link` headers still support JSON parsing and `next_page_url()` pagination, added regression coverage, and reran `poetry run pytest tests/test_provider_http.py tests/test_redaction.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
-  - [ ] Remote providers can inject a fake HTTP transport in tests.
-  - [ ] Transport supports JSON requests and responses with clear handling for non-JSON responses.
-  - [ ] Transport supports configurable timeouts.
-  - [ ] Transport normalizes common HTTP and network errors into provider-facing exceptions or failure details.
-  - [ ] Auth tokens and sensitive headers are redacted from logs, manifests, and exceptions.
-  - [ ] URL construction safely handles base URLs, paths, query parameters, and label names with special characters.
-  - [ ] Tests cover success, 401/403, 404, 429/rate limit, invalid JSON, timeout, and network errors.
-  - [ ] No live network calls are required for the test suite.
-  - [ ] `poetry run pytest tests/test_redaction.py tests/test_cli.py` passes with new transport tests.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Remote providers can inject a fake HTTP transport in tests.
+  - [x] Transport supports JSON requests and responses with clear handling for non-JSON responses.
+  - [x] [Review note] Normalize response header storage or lookup case-insensitively so injected transports that return lowercase `content-type` and `link` headers do not fail JSON parsing or `next_page_url()` pagination.
+  - [x] Transport supports configurable timeouts.
+  - [x] Transport normalizes common HTTP and network errors into provider-facing exceptions or failure details.
+  - [x] Auth tokens and sensitive headers are redacted from logs, manifests, and exceptions.
+  - [x] URL construction safely handles base URLs, paths, query parameters, and label names with special characters.
+  - [x] Tests cover success, 401/403, 404, 429/rate limit, invalid JSON, timeout, and network errors.
+  - [x] No live network calls are required for the test suite.
+  - [x] `poetry run pytest tests/test_redaction.py tests/test_cli.py` passes with new transport tests.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement specific provider fetch/label logic beyond transport-level helpers. Do not add background refresh threads beyond existing TUI polling.
