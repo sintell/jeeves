@@ -38,6 +38,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    IssueLifecycle,
     find_next_issue_for_planning,
     issue_source_description,
     planned_issue_snapshot,
@@ -433,6 +434,20 @@ def _config_from_resume_manifest(
         ),
         opencode=resumed.opencode,
     )
+
+
+def _resume_issue_lifecycle(
+    config: Config, manifest: RunManifest
+) -> IssueLifecycle | None:
+    rehydrate = getattr(config.issue_source, "resume_issue_lifecycle", None)
+    if not callable(rehydrate):
+        return None
+    lifecycle = rehydrate(manifest)
+    if lifecycle is None:
+        return None
+    if not isinstance(lifecycle, IssueLifecycle):
+        raise TypeError("resume issue lifecycle must return IssueLifecycle or None")
+    return lifecycle
 
 
 def _stale_startup_issue_locks(repository_root: Path) -> tuple[InspectedIssueLock, ...]:
@@ -1483,6 +1498,11 @@ def _run_configured_main(
                 redactor=redactor,
             )
             manifest.set_redactor(redactor)
+            issue_lifecycle = (
+                _resume_issue_lifecycle(config, manifest)
+                if resume_manifest is not None
+                else None
+            )
             if resume_manifest is None:
                 manifest.record_budget_config(
                     budgets={
@@ -1565,18 +1585,37 @@ def _run_configured_main(
                             and cancellation_handle.requested
                         ):
                             raise KeyboardInterrupt
-                        completed = run_loop(
-                            config,
-                            log,
-                            tmp_dir,
-                            backend,
-                            manifest,
-                            resume_plan,
-                            interruption_is_teardown_caused=(
-                                lambda: cancellation_handle is not None
+                        def interruption_is_teardown_caused() -> bool:
+                            return bool(
+                                cancellation_handle is not None
                                 and cancellation_handle.requested
-                            ),
-                        )
+                            )
+
+                        if issue_lifecycle is None:
+                            completed = run_loop(
+                                config,
+                                log,
+                                tmp_dir,
+                                backend,
+                                manifest,
+                                resume_plan,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
+                            )
+                        else:
+                            completed = run_loop(
+                                config,
+                                log,
+                                tmp_dir,
+                                backend,
+                                manifest,
+                                resume_plan,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
+                                issue_lifecycle=issue_lifecycle,
+                            )
                     finally:
                         if cancellation_handle is not None:
                             cancellation_handle.unbind(backend)

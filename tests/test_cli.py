@@ -10,6 +10,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -7655,6 +7656,104 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
     ]
+
+
+def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "089-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    lifecycle_complete_calls = 0
+
+    def complete() -> None:
+        nonlocal lifecycle_complete_calls
+        lifecycle_complete_calls += 1
+
+    @dataclass(frozen=True)
+    class ResumeLifecycleIssueSource:
+        issues_file: Path | None
+        issues_dir: Path | None
+
+        def issue_files(self) -> list[Path]:
+            if self.issues_file is None:
+                return []
+            return [self.issues_file]
+
+        def resume_issue_lifecycle(
+            self, resumed_manifest: RunManifest
+        ) -> IssueLifecycle:
+            assert resumed_manifest.path == manifest.path
+            return IssueLifecycle(complete=complete)
+
+    config = Config(
+        issue_source=cast(
+            Any,
+            ResumeLifecycleIssueSource(
+                issues_file=issue_file,
+                issues_dir=None,
+            ),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            keep_temp=True,
+            resume_manifest=manifest.path,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.observer: object | None = None
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        _backend: object,
+        _manifest: RunManifest,
+        _resume_plan: object = None,
+        **kwargs: object,
+    ) -> int:
+        lifecycle = cast(IssueLifecycle | None, kwargs.get("issue_lifecycle"))
+        assert lifecycle is not None
+        lifecycle.complete()
+        return 1
+
+    monkeypatch.setattr(
+        "jeeves_core.cli._config_from_resume_manifest",
+        lambda *_args, **_kwargs: config,
+    )
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.validate_resume_plan", lambda *_args: object())
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+
+    assert main(["--resume", str(manifest.path)]) == 0
+    assert lifecycle_complete_calls == 1
 
 
 def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(

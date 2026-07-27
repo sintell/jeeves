@@ -1,14 +1,14 @@
 # Issue 89: Add remote label claim and completion lifecycle
 
 - **Type**: Provider lifecycle
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83, Issue 85, Issue 88
 - **Related issues**: Extends locking from Issue 30 and stale recovery from Issue 68 through Issue 71. Required by GitHub, Forgejo, and JIRA providers.
 - **Problem**: Remote issues are not modified locally, so Jeeves needs a remote-safe claim mechanism to avoid multiple runs picking the same work and to avoid reselecting completed remote issues.
 - **What to build**: Add generic remote lifecycle hooks for label-based eligibility, claim, and completion. Remote providers must require every configured eligibility label, skip claim/done labels, add the claim label before work starts, and on successful review remove the claim label and add the done label.
 - **Nuances**: Claim labeling failure must prevent work from starting. Completion labeling happens only after the review stage succeeds. Failed or interrupted runs leave the claim label in place for human inspection. Local provider should not require labels unless explicitly configured in a later issue. Provider API calls can race; providers must re-check labels at claim time and treat already-claimed or already-done issues as unavailable. If completion label update fails after successful local work, surface an operational failure while leaving the claim label as the safe fallback.
-- **Action plan**: Preserve injected provider lifecycle behavior across resume paths by threading the same lifecycle into resumed review execution instead of replacing it with a local no-op, add a targeted resumed-review regression, and rerun `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added generic issue lifecycle hooks for claim and completion plus a reusable remote label eligibility policy, wired claim before iteration setup so unavailable or failed claims never run the backend, wired completion after successful review so completion failures surface as provider-specific harness failures, and added regression coverage for label filtering, claim races, claim failure, success completion, failed runs, interrupted runs, completion failure visibility, and resumed review preserving provider completion behavior. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Rehydrate resumed provider lifecycle in `jeeves_core/cli.py` before calling `run_loop`, keep resume-time completion behavior wired through real `main --resume` execution, add CLI regression coverage for resume lifecycle injection, and rerun `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added CLI resume lifecycle rehydration hook in `jeeves_core/cli.py` so resumed runs can pass provider-specific `IssueLifecycle` behavior back into `run_loop`, kept non-resume execution unchanged by only supplying lifecycle override when one is rehydrated, and added regression coverage for real `main --resume` threading completion lifecycle through resumed execution. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Provider selection requires all configured eligibility labels for remote providers.
   - [x] Provider selection excludes issues with the configured claim label.
@@ -19,6 +19,7 @@
   - [x] Failed or interrupted implementation, quality gates, or review leaves claim label unchanged.
   - [x] Completion-label failure is visible in manifest/log/observer output with a provider-specific failure classification.
   - [x] [Review note] Preserve and rehydrate provider lifecycle behavior on resume so a remote issue resumed into review still removes the claim label and adds the done label instead of silently using a no-op lifecycle.
+  - [x] [Review note] Rehydrate the provider lifecycle in the real CLI `--resume` path and pass it into `run_loop`, because the new optional `issue_lifecycle` parameter is never supplied by `jeeves_core/cli.py` and resumed runs still default to the no-op lifecycle.
   - [x] Tests cover all-label eligibility, claim skip, done skip, claim race, success completion, failed run retaining claim label, and interrupted run retaining claim label.
   - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py` passes.
   - [x] `poetry run ruff check .` passes.
