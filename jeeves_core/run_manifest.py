@@ -8,7 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import (
+    IssueProviderRef,
+    issue_identity_key,
+    issue_provider_ref_to_dict,
+)
 from jeeves_core.issue_locks import IssueLockLease
 from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.redaction import Redactor, build_redactor
@@ -260,6 +264,8 @@ class RunManifest:
         issue_file: Path,
         original_issue_file: Path | None = None,
         issue_title: str,
+        issue_ref: IssueProviderRef | None = None,
+        source_url: str | None = None,
         issue_heading: str | None = None,
         iteration_number: int,
         initial_state: str,
@@ -275,6 +281,7 @@ class RunManifest:
             issue_file,
             issue_title,
             original_issue_file=original_issue_file,
+            issue_ref=issue_ref,
         )
         status_history = [
             {
@@ -328,34 +335,53 @@ class RunManifest:
             "quality_gates": [],
             "stages": [],
         }
+        if issue_ref is not None:
+            issue_entry["provider_ref"] = issue_provider_ref_to_dict(issue_ref)
+            issue_entry["display_ref"] = issue_ref.display_ref
+        if source_url is not None:
+            issue_entry["source_url"] = source_url
+        if issue_lock is not None:
+            issue_lock_entry = issue_entry["issue_lock"]
+            if isinstance(issue_lock_entry, dict):
+                if issue_lock.record.provider_ref is not None:
+                    issue_lock_entry["provider_ref"] = issue_provider_ref_to_dict(
+                        issue_lock.record.provider_ref
+                    )
+                    issue_lock_entry["display_ref"] = issue_lock.record.display_ref
+                if issue_lock.record.source_url is not None:
+                    issue_lock_entry["source_url"] = issue_lock.record.source_url
         if issue_heading is not None:
             issue_entry["issue_heading"] = issue_heading
         issues.append(issue_entry)
+        event_payload: dict[str, object] = {
+            "issue_id": issue_id,
+            "issue_file": self._relative_path(issue_file),
+            "original_issue_file": (
+                None
+                if original_issue_file is None
+                else self._relative_path(original_issue_file)
+            ),
+            "execution_issue_file": self._relative_path(issue_file),
+            "selected_branch": selected_branch,
+            "selected_commit": selected_commit,
+            "issue_lock_path": (
+                None
+                if issue_lock is None
+                else self._relative_path(issue_lock.lock_path)
+            ),
+            "worktree_branch": worktree_branch,
+            "worktree_path": (
+                None if worktree_path is None else self._relative_path(worktree_path)
+            ),
+        }
+        if issue_ref is not None:
+            event_payload["provider_ref"] = issue_provider_ref_to_dict(issue_ref)
+            event_payload["display_ref"] = issue_ref.display_ref
+        if source_url is not None:
+            event_payload["source_url"] = source_url
         self.emit_timeline_event(
             event_type="issue_selected",
-            payload={
-                "issue_id": issue_id,
-                "issue_file": self._relative_path(issue_file),
-                "original_issue_file": (
-                    None
-                    if original_issue_file is None
-                    else self._relative_path(original_issue_file)
-                ),
-                "execution_issue_file": self._relative_path(issue_file),
-                "selected_branch": selected_branch,
-                "selected_commit": selected_commit,
-                "issue_lock_path": (
-                    None
-                    if issue_lock is None
-                    else self._relative_path(issue_lock.lock_path)
-                ),
-                "worktree_branch": worktree_branch,
-                "worktree_path": (
-                    None
-                    if worktree_path is None
-                    else self._relative_path(worktree_path)
-                ),
-            },
+            payload=event_payload,
             issue_index=len(issues) - 1,
         )
         self._write()

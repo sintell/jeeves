@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from jeeves_core.agent.events import process_opencode_output_line
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
 from jeeves_core.redaction import build_redactor
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
@@ -13,6 +13,16 @@ from jeeves_core.runlog import LogWriter
 
 def read_timeline(path: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def make_provider_ref() -> IssueProviderRef:
+    return IssueProviderRef(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="33",
+        stable_key="antki/jeeves#33",
+        display_ref="github:antki/jeeves#33",
+    )
 
 
 def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
@@ -24,9 +34,14 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         command_line_inputs=[],
         redactor=build_redactor((r"TOPSECRET-\d+",)),
     )
+    issue_ref = make_provider_ref()
     issue_index = manifest.record_issue_selection(
         issue_file=tmp_path / "docs" / "issues" / "033.md",
         issue_title="Add event timeline output",
+        issue_ref=issue_ref,
+        source_url=(
+            "https://token-123@github.example/antki/jeeves/issues/33?token=abc123"
+        ),
         iteration_number=3,
         initial_state="selected",
         selected_branch="issue-33-event-timeline",
@@ -74,7 +89,21 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     assert manifest_data["timeline_path"] == "event-timeline.jsonl"
     issue_entry = manifest_data["selected_issues"][0]
     assert issue_entry["issue_id"] == issue_identity_key(
-        tmp_path / "docs" / "issues" / "033.md", "Add event timeline output"
+        tmp_path / "docs" / "issues" / "033.md",
+        "Add event timeline output",
+        issue_ref=issue_ref,
+    )
+    assert issue_entry["provider_ref"] == {
+        "provider_name": "github",
+        "provider_source": "antki/jeeves",
+        "native_issue_id": "33",
+        "stable_key": "antki/jeeves#33",
+        "display_ref": "github:antki/jeeves#33",
+    }
+    assert issue_entry["display_ref"] == "github:antki/jeeves#33"
+    assert (
+        issue_entry["source_url"]
+        == "https://[REDACTED]@github.example/antki/jeeves/issues/33?token=[REDACTED]"
     )
     assert [entry["machine_status"] for entry in issue_entry["status_history"]] == [
         "selected"
@@ -106,6 +135,20 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         }.issubset(event)
         for event in timeline
     )
+    assert timeline[0]["payload"] == {
+        "issue_id": issue_entry["issue_id"],
+        "issue_file": "docs/issues/033.md",
+        "original_issue_file": None,
+        "execution_issue_file": "docs/issues/033.md",
+        "provider_ref": issue_entry["provider_ref"],
+        "display_ref": "github:antki/jeeves#33",
+        "source_url": "https://[REDACTED]@github.example/antki/jeeves/issues/33?token=[REDACTED]",
+        "selected_branch": "issue-33-event-timeline",
+        "selected_commit": "0123456789abcdef0123456789abcdef01234567",
+        "issue_lock_path": None,
+        "worktree_branch": None,
+        "worktree_path": None,
+    }
     assert timeline[1]["stage_name"] == "implementation"
     assert timeline[1]["payload"] == {
         "attempt_number": 1,

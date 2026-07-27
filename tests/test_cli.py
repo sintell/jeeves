@@ -36,7 +36,7 @@ from jeeves_core.config import (
     RuntimeConfig,
 )
 from jeeves_core.errors import die
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
 from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
 from jeeves_core.loop import (
@@ -154,6 +154,22 @@ def write_stale_lock(
         )
         + "\n",
         encoding="utf-8",
+    )
+
+
+def make_provider_ref(
+    *,
+    provider_name: str,
+    provider_source: str,
+    native_issue_id: str,
+    display_ref: str,
+) -> IssueProviderRef:
+    return IssueProviderRef(
+        provider_name=provider_name,
+        provider_source=provider_source,
+        native_issue_id=native_issue_id,
+        stable_key=f"{provider_source}#{native_issue_id}",
+        display_ref=display_ref,
     )
 
 
@@ -3197,6 +3213,159 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             "status": "completed",
         },
     ]
+
+
+def test_record_issue_selection_stores_provider_identity_and_lock_metadata(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "085-issue.md"
+    issue_file.write_text(
+        "# Issue 85: Provider-backed issue\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="85",
+        display_ref="github:antki/jeeves#85",
+    )
+    lease = IssueLockManager(tmp_path / ".jeeves-locks").acquire(
+        issue_file=issue_file,
+        issue_title="Provider-backed issue",
+        owner=IssueLockOwner.for_run(
+            run_id=manifest.run_id,
+            artifact_path=manifest.path,
+        ),
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+    )
+
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Provider-backed issue",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-85-provider-identity",
+        selected_commit="abc123",
+        issue_lock=lease,
+    )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][issue_index]
+    assert issue_entry["issue_file"] == "085-issue.md"
+    assert issue_entry["issue_title"] == "Provider-backed issue"
+    assert issue_entry["provider_ref"] == {
+        "provider_name": "github",
+        "provider_source": "antki/jeeves",
+        "native_issue_id": "85",
+        "stable_key": "antki/jeeves#85",
+        "display_ref": "github:antki/jeeves#85",
+    }
+    assert issue_entry["display_ref"] == "github:antki/jeeves#85"
+    assert issue_entry["source_url"] == "https://github.example/antki/jeeves/issues/85"
+    assert issue_entry["issue_lock"] == {
+        "path": ".jeeves-locks/" + lease.lock_path.name,
+        "issue_id": issue_identity_key(
+            issue_file,
+            "Provider-backed issue",
+            issue_ref=issue_ref,
+        ),
+        "provider_ref": issue_entry["provider_ref"],
+        "display_ref": "github:antki/jeeves#85",
+        "source_url": "https://github.example/antki/jeeves/issues/85",
+        "run_id": manifest.run_id,
+    }
+
+
+def test_record_issue_selection_uses_provider_identity_for_duplicate_titles(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "085-issue.md"
+    issue_file.write_text("# Issue 85: Duplicate title\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    first_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        issue_ref=make_provider_ref(
+            provider_name="github",
+            provider_source="antki/jeeves",
+            native_issue_id="85",
+            display_ref="github:antki/jeeves#85",
+        ),
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    second_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        issue_ref=make_provider_ref(
+            provider_name="jira",
+            provider_source="https://jira.example.test",
+            native_issue_id="OPS-85",
+            display_ref="jira:OPS-85",
+        ),
+        iteration_number=2,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    manifest_data = read_manifest(tmp_path)
+    assert (
+        manifest_data["selected_issues"][first_index]["issue_id"]
+        != manifest_data["selected_issues"][second_index]["issue_id"]
+    )
+
+
+def test_tui_hydration_keeps_loading_legacy_manifest_issue_entries(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Legacy manifest\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Legacy manifest",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    store = TuiSessionStateStore()
+    store.hydrate_from_manifest(
+        manifest_data=read_manifest(tmp_path),
+        artifact_dir=tmp_path,
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.tasks[0].issue_title == "Legacy manifest"
 
 
 def test_run_iteration_reloads_issue_section_before_review(
@@ -7346,6 +7515,103 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
     assert issue_entry["issue_lock"]["issue_id"] == issue_entry["issue_id"]
 
 
+def test_run_loop_records_selection_provider_identity_from_live_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "085-issue.md"
+    issue_text = (
+        "# Issue 85: Provider-backed selection\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Keep provider metadata in live runs\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Provider-backed selection",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Provider-backed selection",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="85",
+        display_ref="github:antki/jeeves#85",
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    lock_owner = loop_module.issue_lock_owner(manifest)
+    lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Provider-backed selection",
+        owner=lock_owner,
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+    )
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_text,
+            lock=lease,
+            issue_ref=issue_ref,
+            source_url="https://github.example/antki/jeeves/issues/85",
+        ),
+        None,
+    ]
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest)
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["provider_ref"] == {
+        "provider_name": "github",
+        "provider_source": "antki/jeeves",
+        "native_issue_id": "85",
+        "stable_key": "antki/jeeves#85",
+        "display_ref": "github:antki/jeeves#85",
+    }
+    assert issue_entry["source_url"] == "https://github.example/antki/jeeves/issues/85"
+
+
 def test_run_loop_resumes_when_implementation_never_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7783,6 +8049,69 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
     assert error.value.classification == "resume_issue_title_mismatch"
 
 
+def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="24",
+        display_ref="github:antki/jeeves#24",
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/24",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    issue_file.write_text(
+        "# Issue 24: Add renamed resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.issue_heading == "# Issue 24: Add renamed resumable runs"
+    assert plan.issue_title == "Add renamed resumable runs"
+    assert plan.issue_ref == issue_ref
+    assert plan.source_url == "https://github.example/antki/jeeves/issues/24"
+
+
 def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -8147,6 +8476,299 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
     assert "stale worktree execution copy" not in requests[1].prompt
     assert "source body changed before implementation" in worktree_issue_file.read_text(
         encoding="utf-8"
+    )
+
+
+def test_run_loop_resumes_provider_backed_review_after_source_title_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: source issue snapshot",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    worktree_dir = tmp_path / "worktrees" / "issue-24"
+    worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
+    worktree_issue_file.parent.mkdir(parents=True)
+    worktree_issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: worktree execution copy",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=worktree_dir,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="24",
+        display_ref="github:antki/jeeves#24",
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=worktree_issue_file,
+        original_issue_file=issue_file,
+        issue_title="Add resumable runs",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/24",
+        issue_heading="# Issue 24: Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add renamed resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: source issue renamed after implementation",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add renamed resumable runs",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert manifest.completed_iterations == 1
+    assert requests[0].output_file.name == "iteration-001-review.output"
+    assert "# Issue 24: Add renamed resumable runs" in requests[0].prompt
+    assert "worktree execution copy" in requests[0].prompt
+    assert (
+        worktree_issue_file.read_text(encoding="utf-8").splitlines()[0]
+        == "# Issue 24: Add renamed resumable runs"
+    )
+
+
+def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: source issue snapshot",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    worktree_dir = tmp_path / "worktrees" / "issue-24"
+    worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
+    worktree_issue_file.parent.mkdir(parents=True)
+    worktree_issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: stale worktree review copy",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=worktree_dir,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="24",
+        display_ref="github:antki/jeeves#24",
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=worktree_issue_file,
+        original_issue_file=issue_file,
+        issue_title="Add resumable runs",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/24",
+        issue_heading="# Issue 24: Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add resumable runs",
+                    "Branch: issue-24-resume",
+                    "Commit: def456",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 24: Add renamed resumable runs",
+                "",
+                "- **Status**: Open",
+                "- **Results**: source issue renamed after implementation",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    plan = loop_module.validate_resume_plan(
+        config,
+        manifest,
+        sync_issue_file=False,
+    )
+
+    assert plan.resume_state == "implementation_done"
+    assert plan.issue_heading == "# Issue 24: Add renamed resumable runs"
+    assert plan.issue_title == "Add renamed resumable runs"
+    assert "stale worktree review copy" in plan.issue_text
+    assert (
+        worktree_issue_file.read_text(encoding="utf-8").splitlines()[0]
+        == "# Issue 24: Add resumable runs"
     )
 
 

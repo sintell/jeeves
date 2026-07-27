@@ -9,7 +9,13 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jeeves_core.issue_identity import issue_identity_key, normalized_issue_file
+from jeeves_core.issue_identity import (
+    IssueProviderRef,
+    issue_identity_key,
+    issue_provider_ref_from_mapping,
+    issue_provider_ref_to_dict,
+    normalized_issue_file,
+)
 
 
 def _utc_now() -> str:
@@ -40,11 +46,18 @@ class IssueLockRecord:
     issue_id: str
     issue_file: str
     issue_title: str
+    provider_ref: IssueProviderRef | None
+    display_ref: str | None
+    source_url: str | None
     run_id: str
     process_id: int
     hostname: str
     started_at: str
     artifact_path: str
+
+    @property
+    def display_label(self) -> str:
+        return self.display_ref or self.issue_title or self.issue_file or self.issue_id
 
 
 @dataclass(frozen=True)
@@ -101,9 +114,16 @@ class IssueLockManager:
     def lock_dir(self) -> Path:
         return self._lock_dir
 
-    def lock_path_for_issue(self, issue_file: Path, issue_title: str) -> Path:
-        digest = issue_identity_key(issue_file, issue_title)[:16]
-        slug = _slugify(issue_title)[:48]
+    def lock_path_for_issue(
+        self,
+        issue_file: Path,
+        issue_title: str,
+        *,
+        issue_ref: IssueProviderRef | None = None,
+    ) -> Path:
+        digest = issue_identity_key(issue_file, issue_title, issue_ref=issue_ref)[:16]
+        slug_source = issue_ref.display_ref if issue_ref is not None else issue_title
+        slug = _slugify(slug_source)[:48]
         return self._lock_dir / f"{slug}-{digest}.lock.json"
 
     def acquire(
@@ -112,20 +132,27 @@ class IssueLockManager:
         issue_file: Path,
         issue_title: str,
         owner: IssueLockOwner,
+        issue_ref: IssueProviderRef | None = None,
+        source_url: str | None = None,
     ) -> IssueLockLease:
         self._lock_dir.mkdir(parents=True, exist_ok=True)
-        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        lock_path = self.lock_path_for_issue(
+            issue_file, issue_title, issue_ref=issue_ref
+        )
         record = IssueLockRecord(
-            issue_id=issue_identity_key(issue_file, issue_title),
+            issue_id=issue_identity_key(issue_file, issue_title, issue_ref=issue_ref),
             issue_file=normalized_issue_file(issue_file),
             issue_title=issue_title,
+            provider_ref=issue_ref,
+            display_ref=(issue_ref.display_ref if issue_ref is not None else None),
+            source_url=source_url,
             run_id=owner.run_id,
             process_id=owner.process_id,
             hostname=owner.hostname,
             started_at=owner.started_at,
             artifact_path=str(owner.artifact_path.resolve()),
         )
-        payload = json.dumps(asdict(record), indent=2) + "\n"
+        payload = json.dumps(self._record_payload(record), indent=2) + "\n"
         try:
             with lock_path.open("x", encoding="utf-8") as handle:
                 handle.write(payload)
@@ -165,6 +192,9 @@ class IssueLockManager:
         issue_file = payload.get("issue_file")
         issue_id = payload.get("issue_id")
         issue_title = payload.get("issue_title")
+        provider_ref = issue_provider_ref_from_mapping(payload.get("provider_ref"))
+        display_ref = payload.get("display_ref")
+        source_url = payload.get("source_url")
         run_id = payload.get("run_id")
         process_id = payload.get("process_id")
         hostname = payload.get("hostname")
@@ -175,6 +205,8 @@ class IssueLockManager:
             and bool(issue_id)
             and isinstance(issue_file, str)
             and isinstance(issue_title, str)
+            and (display_ref is None or isinstance(display_ref, str))
+            and (source_url is None or isinstance(source_url, str))
             and isinstance(run_id, str)
             and isinstance(process_id, int)
             and isinstance(hostname, str)
@@ -186,6 +218,9 @@ class IssueLockManager:
             issue_id=issue_id,
             issue_file=issue_file,
             issue_title=issue_title,
+            provider_ref=provider_ref,
+            display_ref=display_ref if isinstance(display_ref, str) else None,
+            source_url=source_url if isinstance(source_url, str) else None,
             run_id=run_id,
             process_id=process_id,
             hostname=hostname,
@@ -223,8 +258,11 @@ class IssueLockManager:
         issue_file: Path,
         issue_title: str,
         owner: IssueLockOwner | None = None,
+        issue_ref: IssueProviderRef | None = None,
     ) -> IssueLockConflict | None:
-        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        lock_path = self.lock_path_for_issue(
+            issue_file, issue_title, issue_ref=issue_ref
+        )
         if not lock_path.exists():
             return None
         record = self.read(lock_path)
@@ -278,13 +316,26 @@ class IssueLockManager:
             owner = "unknown owner"
         else:
             owner = (
-                f"run {record.run_id} pid {record.process_id} host {record.hostname} "
+                f"{record.display_label} run {record.run_id} "
+                f"pid {record.process_id} host {record.hostname} "
                 f"started {record.started_at}"
             )
         message = f"issue lock exists at {lock_path} for {owner}"
         if stale_reason is not None:
             return f"{message}; possible stale lock: {stale_reason}"
         return message
+
+    def _record_payload(self, record: IssueLockRecord) -> dict[str, object]:
+        payload = asdict(record)
+        if record.provider_ref is not None:
+            payload["provider_ref"] = issue_provider_ref_to_dict(record.provider_ref)
+        else:
+            payload.pop("provider_ref", None)
+        if record.display_ref is None:
+            payload.pop("display_ref", None)
+        if record.source_url is None:
+            payload.pop("source_url", None)
+        return payload
 
     def _fsync_directory(self, directory: Path) -> None:
         directory_fd = os.open(directory, os.O_RDONLY)

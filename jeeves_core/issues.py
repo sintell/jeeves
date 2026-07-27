@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 
 from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import normalized_issue_file
+from jeeves_core.issue_identity import (
+    IssueProviderRef,
+    local_issue_provider_ref,
+    normalized_issue_file,
+)
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -198,6 +202,8 @@ class IssueSelection:
     work_context: IssueWorkContext | None = None
     lock: IssueLockLease | None = None
     ref: "LocalMarkdownIssueRef | None" = None
+    issue_ref: IssueProviderRef | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -819,6 +825,7 @@ def _issue_selection(
             task=task,
             work_context=local_issue_work_context(entry.issue_file, entry.section),
             ref=entry.ref,
+            issue_ref=local_issue_provider_ref(entry.issue_file, entry.section.title),
         )
     return None
 
@@ -831,15 +838,17 @@ def _issue_entry_available_for_snapshot(
 ) -> bool:
     if lock_manager is None:
         return True
-    lock_path = lock_manager.lock_path_for_issue(entry.issue_file, entry.ref.title)
-    if not lock_path.exists():
-        return True
-    record = lock_manager.read(lock_path)
-    if record is None:
-        return False
-    if owner is not None and record.run_id == owner.run_id:
-        return True
-    return False
+    issue_ref = local_issue_provider_ref(entry.issue_file, entry.section.title)
+    return (
+        _inspect_issue_conflict(
+            lock_manager,
+            issue_file=entry.issue_file,
+            issue_title=entry.ref.title,
+            owner=owner,
+            issue_ref=issue_ref,
+        )
+        is None
+    )
 
 
 def _locked_issue_conflicts(
@@ -863,11 +872,23 @@ def _locked_issue_conflicts(
             entry.issue_file, entry.section
         ):
             continue
+        issue_ref = local_issue_provider_ref(entry.issue_file, entry.section.title)
+        conflict = _inspect_issue_conflict(
+            lock_manager,
+            issue_file=entry.issue_file,
+            issue_title=entry.ref.title,
+            owner=owner,
+            issue_ref=issue_ref,
+        )
+        if conflict is not None:
+            conflicts.append(conflict)
+            continue
         try:
             lease = lock_manager.acquire(
                 issue_file=entry.issue_file,
                 issue_title=entry.ref.title,
                 owner=owner,
+                issue_ref=issue_ref,
             )
         except IssueLockConflict as error:
             conflicts.append(error)
@@ -885,6 +906,7 @@ def _locked_issue_conflicts(
                 work_context=local_issue_work_context(entry.issue_file, entry.section),
                 lock=lease,
                 ref=entry.ref,
+                issue_ref=issue_ref,
             ),
             conflicts=tuple(conflicts),
         )
@@ -912,10 +934,13 @@ def _planned_issue_conflicts(
             entry.issue_file, entry.section
         ):
             continue
-        conflict = lock_manager.inspect_conflict(
+        issue_ref = local_issue_provider_ref(entry.issue_file, entry.section.title)
+        conflict = _inspect_issue_conflict(
+            lock_manager,
             issue_file=entry.issue_file,
             issue_title=entry.ref.title,
             owner=owner,
+            issue_ref=issue_ref,
         )
         if conflict is not None:
             conflicts.append(conflict)
@@ -931,7 +956,31 @@ def _planned_issue_conflicts(
                 ),
                 work_context=local_issue_work_context(entry.issue_file, entry.section),
                 ref=entry.ref,
+                issue_ref=issue_ref,
             ),
             conflicts=tuple(conflicts),
         )
     return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))
+
+
+def _inspect_issue_conflict(
+    lock_manager: IssueLockManager,
+    *,
+    issue_file: Path,
+    issue_title: str,
+    owner: IssueLockOwner | None,
+    issue_ref: IssueProviderRef,
+) -> IssueLockConflict | None:
+    provider_conflict = lock_manager.inspect_conflict(
+        issue_file=issue_file,
+        issue_title=issue_title,
+        owner=owner,
+        issue_ref=issue_ref,
+    )
+    if provider_conflict is not None:
+        return provider_conflict
+    return lock_manager.inspect_conflict(
+        issue_file=issue_file,
+        issue_title=issue_title,
+        owner=owner,
+    )
