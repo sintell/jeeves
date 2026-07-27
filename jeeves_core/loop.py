@@ -20,7 +20,11 @@ from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
 from jeeves_core.github_issues import IssueUnavailableError
-from jeeves_core.issue_identity import issue_identity_from_mapping, issue_identity_key
+from jeeves_core.issue_identity import (
+    IssueIdentity,
+    issue_identity_from_mapping,
+    issue_identity_key,
+)
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -121,6 +125,7 @@ class ResumePlan:
     issue_heading: str
     issue_title: str
     issue_text: str
+    identity: IssueIdentity | None
     start_stage_index: int
     resume_state: StageState
 
@@ -1082,6 +1087,7 @@ def validate_resume_plan(
         issue_heading=issue_heading,
         issue_title=issue_title_value,
         issue_text=issue_text,
+        identity=recorded_identity,
         start_stage_index=start_stage_index,
         resume_state=resume_state,
     )
@@ -2002,7 +2008,12 @@ def run_iteration(
             command_line_inputs=[],
         )
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    if not issue_file.exists():
+    should_refresh_materialized_issue = bool(
+        selection is not None
+        and selection.identity is not None
+        and selection.identity.is_provider_backed
+    )
+    if should_refresh_materialized_issue or not issue_file.exists():
         issue_file.parent.mkdir(parents=True, exist_ok=True)
         issue_file.write_text(issue_text, encoding="utf-8")
     original_issue_file = (
@@ -2424,6 +2435,7 @@ def run_loop(
                 issue_file=resume_plan.issue_file,
                 issue_title=resume_plan.issue_title,
                 owner=lock_owner,
+                identity=resume_plan.identity,
             )
         except IssueLockConflict as error:
             die(

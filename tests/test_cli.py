@@ -3279,6 +3279,89 @@ def test_run_iteration_reloads_issue_section_before_review(
     assert "- **Results**: implementation updated issue file" not in requests[0].prompt
 
 
+def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
+    issue_file.parent.mkdir(parents=True, exist_ok=True)
+    issue_file.write_text(
+        "# Issue acme/widgets#401: Old title\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#401: Fresh title",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Use latest remote body",
+            "",
+            "## Source issue body",
+            "",
+            "Fresh body text",
+        ]
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Fresh title",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Fresh title",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            selection=IssueSelection(
+                issue_file=issue_file,
+                text=issue_text,
+                identity=IssueIdentity(
+                    provider_name="github",
+                    provider_source="acme/widgets",
+                    native_issue_id="401",
+                    display_ref="acme/widgets#401",
+                ),
+            ),
+        )
+
+    refreshed_text = issue_file.read_text(encoding="utf-8")
+    assert refreshed_text.startswith("# Issue acme/widgets#401: Fresh title\n")
+    assert "Fresh body text" in refreshed_text
+    assert "Old title" not in refreshed_text
+
+
 def test_run_iteration_without_budgets_keeps_budget_checks_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4406,6 +4489,94 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
+
+
+def test_run_loop_resume_reuses_provider_backed_lock_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
+    issue_file.parent.mkdir(parents=True, exist_ok=True)
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#401: Refresh provider locks",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Reuse the provider lock on resume",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    identity = IssueIdentity(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="401",
+        display_ref="acme/widgets#401",
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    owner = loop_module.issue_lock_owner(manifest)
+    existing_lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Refresh provider locks",
+        owner=owner,
+        identity=identity,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Refresh provider locks",
+        issue_heading="# Issue acme/widgets#401: Refresh provider locks",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        issue_lock=existing_lease,
+        identity=identity,
+    )
+
+    def interrupting_run_selected_iteration(**_kwargs: object) -> None:
+        raise InterruptedRunError(
+            issue_heading="# Issue acme/widgets#401: Refresh provider locks"
+        )
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.run_selected_iteration", interrupting_run_selected_iteration
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            FakeBackend([], reports=[]),
+            manifest,
+            loop_module.ResumePlan(
+                issue_index=0,
+                iteration_number=1,
+                issue_file=issue_file,
+                issue_heading="# Issue acme/widgets#401: Refresh provider locks",
+                issue_title="Refresh provider locks",
+                issue_text=issue_text,
+                identity=identity,
+                start_stage_index=0,
+                resume_state="selected",
+            ),
+        )
+
+    assert lock_manager.list_lock_paths() == (existing_lease.lock_path,)
 
 
 def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
