@@ -33,6 +33,9 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.issues import (
+    IssueClaimResult,
+    IssueLifecycle,
+    IssueLifecycleError,
     IssueSection,
     IssueSelection,
     PlannedIssueEntry,
@@ -673,6 +676,16 @@ def find_next_issue_for_execution(
             repository_root=repository_root,
         ),
     )
+
+
+def claim_issue_for_execution(
+    selection: IssueSelection,
+) -> IssueClaimResult:
+    return selection.lifecycle.claim()
+
+
+def complete_issue_after_review(selection: IssueSelection) -> None:
+    selection.lifecycle.complete()
 
 
 def planned_task_observer_entries(
@@ -2210,7 +2223,8 @@ def run_iteration(
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
     work_context: IssueWorkContext | None = None,
     issue_work_context: IssueWorkContext | None = None,
-) -> None:
+    issue_lifecycle: IssueLifecycle | None = None,
+) -> bool:
     observer = cast(
         HarnessObserver,
         observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
@@ -2221,13 +2235,37 @@ def run_iteration(
             cwd=Path.cwd(),
             execution_cwd=Path.cwd(),
             command_line_inputs=[],
-    )
+        )
+    lifecycle = issue_lifecycle or IssueLifecycle()
     selected_issue_work_context = issue_work_context or work_context
     if selected_issue_work_context is None:
         selected_issue_work_context = local_issue_work_context(issue_file)
     if selected_issue_work_context.selected_issue_text is not None:
         issue_text = selected_issue_work_context.selected_issue_text
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    try:
+        claim_result = claim_issue_for_execution(
+            IssueSelection(issue_file=issue_file, text=issue_text, lifecycle=lifecycle)
+        )
+    except IssueLifecycleError as error:
+        log.line(
+            "Provider claim failed: "
+            f"classification={error.classification} message={error.message!r}"
+        )
+        die(
+            error.message,
+            classification=error.classification,
+            issue_title=selected_issue_title,
+            stage="selection",
+        )
+    if claim_result.status != "claimed":
+        log.line(
+            "Provider claim skipped issue: "
+            f"issue_title={selected_issue_title!r} reason={claim_result.reason!r}"
+        )
+        if issue_lock is not None:
+            issue_lock_manager(manifest.repository_root).release(issue_lock)
+        return False
     worktree_execution = prepare_worktree_execution(
         worktree_config=config.runtime.worktree,
         original_cwd=manifest.cwd,
@@ -2315,6 +2353,7 @@ def run_iteration(
                 state_before_resume=None,
                 observer=observer,
                 interruption_is_teardown_caused=interruption_is_teardown_caused,
+                issue_lifecycle=lifecycle,
             )
             iteration_completed = True
         finally:
@@ -2322,6 +2361,7 @@ def run_iteration(
                 if issue_lock is not None:
                     issue_lock_manager(manifest.repository_root).release(issue_lock)
                 cleanup_worktree_execution(worktree_execution)
+    return True
 
 
 def run_selected_iteration(
@@ -2342,6 +2382,7 @@ def run_selected_iteration(
     state_before_resume: StageState | None,
     observer: HarnessObserver,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    issue_lifecycle: IssueLifecycle | None = None,
 ) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
@@ -2356,6 +2397,7 @@ def run_selected_iteration(
         observer,
         state=state_before_resume,
     )
+    lifecycle = issue_lifecycle or IssueLifecycle()
     if state_before_resume is None:
         state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
@@ -2455,6 +2497,27 @@ def run_selected_iteration(
                     observer=observer,
                     interruption_is_teardown_caused=interruption_is_teardown_caused,
                 )
+            if spec.name == "review":
+                try:
+                    complete_issue_after_review(
+                        IssueSelection(
+                            issue_file=issue_file,
+                            text=stage_issue_text,
+                            lifecycle=lifecycle,
+                        )
+                    )
+                except IssueLifecycleError as error:
+                    log.line(
+                        "Provider completion failed: "
+                        "classification="
+                        f"{error.classification} message={error.message!r}"
+                    )
+                    die(
+                        error.message,
+                        classification=error.classification,
+                        issue_title=selected_issue_title,
+                        stage=spec.name,
+                    )
         except KeyboardInterrupt as exc:
             log_stage_interrupt(log, issue_heading=issue_heading, stage=spec.name)
             record_interrupted_stage_if_started(manifest, issue_index, spec.name)
@@ -2560,6 +2623,7 @@ def resume_iteration(
     backend: AgentBackend,
     manifest: RunManifest,
     observer: HarnessObserver | None = None,
+    issue_lifecycle: IssueLifecycle | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -2582,6 +2646,7 @@ def resume_iteration(
         start_stage_index=plan.start_stage_index,
         state_before_resume=plan.resume_state,
         observer=observer,
+        issue_lifecycle=issue_lifecycle,
     )
 
 
@@ -2594,6 +2659,7 @@ def run_loop(
     resume_plan: ResumePlan | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    issue_lifecycle: IssueLifecycle | None = None,
 ) -> int:
     observer = cast(
         HarnessObserver,
@@ -2657,6 +2723,7 @@ def run_loop(
                     state_before_resume=resume_plan.resume_state,
                     observer=observer,
                     interruption_is_teardown_caused=interruption_is_teardown_caused,
+                    issue_lifecycle=issue_lifecycle,
                 )
             resumed_completed = True
         finally:
@@ -2667,6 +2734,23 @@ def run_loop(
 
     idle_message: str | None = None
     while True:
+        if config.iterations is not None and completed >= config.iterations:
+            waiting_reason = "iteration_limit_reached"
+            waiting_message = "jeeves: waiting after completing configured iterations"
+            if waiting_message != idle_message:
+                print(waiting_message, file=sys.stderr)
+                emit_session_waiting_event(
+                    observer=observer,
+                    manifest=manifest,
+                    message=waiting_message,
+                    waiting_reason=waiting_reason,
+                )
+                idle_message = waiting_message
+            wait_for_issue_source_poll(
+                interruption_is_teardown_caused=interruption_is_teardown_caused,
+            )
+            continue
+
         latest_snapshot = current_planned_snapshot(
             config=config,
             lock_manager=lock_manager,
@@ -2723,7 +2807,7 @@ def run_loop(
             )
             idle_message = None
 
-        run_iteration(
+        iteration_ran = run_iteration(
             config,
             log,
             tmp_dir,
@@ -2738,8 +2822,10 @@ def run_loop(
             observer,
             interruption_is_teardown_caused,
             issue_work_context=issue.work_context,
+            issue_lifecycle=issue.lifecycle,
         )
-        completed += 1
-        manifest.record_completed_iterations(completed)
+        if iteration_ran:
+            completed += 1
+            manifest.record_completed_iterations(completed)
 
     return completed

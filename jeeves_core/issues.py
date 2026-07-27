@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issue_identity import (
@@ -190,6 +190,45 @@ class IssueProvider(Protocol):
 
 
 @dataclass(frozen=True)
+class IssueClaimResult:
+    status: Literal["claimed", "unavailable"]
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class IssueLifecycleError(Exception):
+    classification: str
+    message: str
+
+
+def _default_issue_claim() -> IssueClaimResult:
+    return IssueClaimResult(status="claimed")
+
+
+def _default_issue_complete() -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class IssueLifecycle:
+    claim: Callable[[], IssueClaimResult] = _default_issue_claim
+    complete: Callable[[], None] = _default_issue_complete
+
+
+@dataclass(frozen=True)
+class RemoteLabelPolicy:
+    required_labels: tuple[str, ...] = ()
+    claim_label: str | None = None
+    done_label: str | None = None
+
+    def matches(self, labels: tuple[str, ...] | list[str] | set[str]) -> bool:
+        normalized = {label.strip() for label in labels if label.strip()}
+        return all(label in normalized for label in self.required_labels) and (
+            self.claim_label is None or self.claim_label not in normalized
+        ) and (self.done_label is None or self.done_label not in normalized)
+
+
+@dataclass(frozen=True)
 class IssueSelection:
     issue_file: Path
     text: str
@@ -199,6 +238,21 @@ class IssueSelection:
     ref: "LocalMarkdownIssueRef | None" = None
     issue_ref: IssueProviderRef | None = None
     source_url: str | None = None
+    lifecycle: IssueLifecycle = IssueLifecycle()
+
+
+def remote_issue_matches_labels(
+    labels: tuple[str, ...] | list[str] | set[str],
+    *,
+    required_labels: tuple[str, ...] = (),
+    claim_label: str | None = None,
+    done_label: str | None = None,
+) -> bool:
+    return RemoteLabelPolicy(
+        required_labels=required_labels,
+        claim_label=claim_label,
+        done_label=done_label,
+    ).matches(labels)
 
 
 @dataclass(frozen=True)

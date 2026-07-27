@@ -22,6 +22,7 @@ from jeeves_core.issues import (
     materialize_remote_issue_work_context,
     parse_issue_sections,
     planned_issue_snapshot,
+    remote_issue_matches_labels,
     synthesize_issue_document_acceptance,
 )
 
@@ -815,3 +816,39 @@ def test_ensure_local_issue_file_acceptance_is_idempotent(tmp_path: Path) -> Non
     first_text = issues_file.read_text(encoding="utf-8")
     assert ensure_local_issue_file_acceptance(issues_file) is False
     assert issues_file.read_text(encoding="utf-8") == first_text
+def test_remote_issue_matches_labels_requires_all_eligibility_labels() -> None:
+    assert (
+        remote_issue_matches_labels(
+            ["backend", "ready", "triaged"],
+            required_labels=("backend", "ready"),
+        )
+        is True
+    )
+    assert (
+        remote_issue_matches_labels(
+            ["backend", "triaged"],
+            required_labels=("backend", "ready"),
+        )
+        is False
+    )
+
+
+def test_remote_issue_matches_labels_skips_claimed_or_done_issues() -> None:
+    assert (
+        remote_issue_matches_labels(
+            ["backend", "ready", "jeeves-claimed"],
+            required_labels=("backend", "ready"),
+            claim_label="jeeves-claimed",
+            done_label="jeeves-done",
+        )
+        is False
+    )
+    assert (
+        remote_issue_matches_labels(
+            ["backend", "ready", "jeeves-done"],
+            required_labels=("backend", "ready"),
+            claim_label="jeeves-claimed",
+            done_label="jeeves-done",
+        )
+        is False
+    )

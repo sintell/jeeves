@@ -41,6 +41,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    IssueLifecycle,
     build_local_issue_work_context,
     find_next_issue_for_planning,
     issue_source_description,
@@ -68,7 +69,7 @@ from jeeves_core.observer import (
     utc_timestamp,
 )
 from jeeves_core.redaction import build_redactor
-from jeeves_core.run_manifest import RunManifest
+from jeeves_core.run_manifest import RunManifest, deserialize_issue_source_config
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
 from jeeves_core.terminal import capture_current_thread_output, suppress_terminal_output
@@ -438,8 +439,17 @@ def _config_from_resume_manifest(
     except argparse.ArgumentError as error:
         on_error(str(error))
         raise AssertionError("unreachable") from error
+    issue_source = resumed.issue_source
+    if manifest.issue_source_payload is not None:
+        try:
+            issue_source = deserialize_issue_source_config(
+                manifest.issue_source_payload
+            )
+        except (AttributeError, ImportError, TypeError, ValueError) as error:
+            on_error(f"stored issue source cannot be restored: {error}")
+            raise AssertionError("unreachable") from error
     return Config(
-        issue_source=resumed.issue_source,
+        issue_source=issue_source,
         runtime=RuntimeConfig(
             instruction_file=resumed.runtime.instruction_file,
             debug=resumed.runtime.debug,
@@ -455,6 +465,20 @@ def _config_from_resume_manifest(
         ),
         opencode=resumed.opencode,
     )
+
+
+def _resume_issue_lifecycle(
+    config: Config, manifest: RunManifest
+) -> IssueLifecycle | None:
+    rehydrate = getattr(config.issue_source, "resume_issue_lifecycle", None)
+    if not callable(rehydrate):
+        return None
+    lifecycle = rehydrate(manifest)
+    if lifecycle is None:
+        return None
+    if not isinstance(lifecycle, IssueLifecycle):
+        raise TypeError("resume issue lifecycle must return IssueLifecycle or None")
+    return lifecycle
 
 
 def _stale_startup_issue_locks(repository_root: Path) -> tuple[InspectedIssueLock, ...]:
@@ -1813,6 +1837,13 @@ def _run_configured_main(
             )
             manifest.set_redactor(redactor)
             if resume_manifest is None:
+                manifest.record_issue_source_config(config.issue_source)
+            issue_lifecycle = (
+                _resume_issue_lifecycle(config, manifest)
+                if resume_manifest is not None
+                else None
+            )
+            if resume_manifest is None:
                 manifest.record_budget_config(
                     budgets={
                         "max_stage_tokens": config.runtime.budgets.max_stage_tokens,
@@ -1894,18 +1925,37 @@ def _run_configured_main(
                             and cancellation_handle.requested
                         ):
                             raise KeyboardInterrupt
-                        completed = run_loop(
-                            config,
-                            log,
-                            tmp_dir,
-                            backend,
-                            manifest,
-                            resume_plan,
-                            interruption_is_teardown_caused=(
-                                lambda: cancellation_handle is not None
+                        def interruption_is_teardown_caused() -> bool:
+                            return bool(
+                                cancellation_handle is not None
                                 and cancellation_handle.requested
-                            ),
-                        )
+                            )
+
+                        if issue_lifecycle is None:
+                            completed = run_loop(
+                                config,
+                                log,
+                                tmp_dir,
+                                backend,
+                                manifest,
+                                resume_plan,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
+                            )
+                        else:
+                            completed = run_loop(
+                                config,
+                                log,
+                                tmp_dir,
+                                backend,
+                                manifest,
+                                resume_plan,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
+                                issue_lifecycle=issue_lifecycle,
+                            )
                     finally:
                         if cancellation_handle is not None:
                             cancellation_handle.unbind(backend)
