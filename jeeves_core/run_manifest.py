@@ -261,6 +261,11 @@ class RunManifest:
         original_issue_file: Path | None = None,
         issue_title: str,
         issue_heading: str | None = None,
+        provider_name: str | None = None,
+        provider_issue_id: str | None = None,
+        provider_issue_ref: str | None = None,
+        source_label: str | None = None,
+        workfile_path: Path | None = None,
         iteration_number: int,
         initial_state: str,
         selected_branch: str,
@@ -330,6 +335,16 @@ class RunManifest:
         }
         if issue_heading is not None:
             issue_entry["issue_heading"] = issue_heading
+        if provider_name is not None:
+            issue_entry["provider_name"] = provider_name
+        if provider_issue_id is not None:
+            issue_entry["provider_issue_id"] = provider_issue_id
+        if provider_issue_ref is not None:
+            issue_entry["provider_issue_ref"] = provider_issue_ref
+        if source_label is not None:
+            issue_entry["source_label"] = source_label
+        if workfile_path is not None:
+            issue_entry["workfile_path"] = self._relative_path(workfile_path)
         issues.append(issue_entry)
         self.emit_timeline_event(
             event_type="issue_selected",
@@ -354,6 +369,15 @@ class RunManifest:
                     None
                     if worktree_path is None
                     else self._relative_path(worktree_path)
+                ),
+                "provider_name": provider_name,
+                "provider_issue_id": provider_issue_id,
+                "provider_issue_ref": provider_issue_ref,
+                "source_label": source_label,
+                "workfile_path": (
+                    None
+                    if workfile_path is None
+                    else self._relative_path(workfile_path)
                 ),
             },
             issue_index=len(issues) - 1,

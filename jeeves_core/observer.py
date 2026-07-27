@@ -45,6 +45,11 @@ class PlannedTaskObserverEntry:
     acceptance_completed: int
     acceptance_total: int
     issue_heading: str | None = None
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
 
 
@@ -59,6 +64,11 @@ class HarnessEvent:
     execution_issue_file: Path | None = None
     issue_title: str | None = None
     issue_heading: str | None = None
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
     stage_name: str | None = None
     status: str | None = None
     artifact_paths: tuple[Path, ...] = ()

@@ -236,6 +236,20 @@ def _startup_recovery_issue_file(
     return recovery.lock.lock_path.resolve()
 
 
+def _startup_recovery_manifest_path(
+    recovery: StartupRecoveryEntry, issue_entry: object, field_name: str
+) -> Path | None:
+    if not isinstance(issue_entry, dict):
+        return None
+    raw_value = issue_entry.get(field_name)
+    if not isinstance(raw_value, str) or not raw_value:
+        return None
+    path = Path(raw_value)
+    if path.is_absolute():
+        return path
+    return (recovery.manifest.artifact_dir / path).resolve()
+
+
 def _startup_recovery_planned_entry(
     recovery: StartupRecoveryEntry,
     *,
@@ -265,6 +279,36 @@ def _startup_recovery_planned_entry(
         issue_file=issue_file,
         issue_title=issue_title or issue_file.name,
         issue_heading=issue_heading,
+        provider_name=(
+            issue_entry.get("provider_name")
+            if isinstance(issue_entry, dict)
+            and isinstance(issue_entry.get("provider_name"), str)
+            else None
+        ),
+        provider_issue_id=(
+            issue_entry.get("provider_issue_id")
+            if isinstance(issue_entry, dict)
+            and isinstance(issue_entry.get("provider_issue_id"), str)
+            else None
+        ),
+        provider_issue_ref=(
+            issue_entry.get("provider_issue_ref")
+            if isinstance(issue_entry, dict)
+            and isinstance(issue_entry.get("provider_issue_ref"), str)
+            else None
+        ),
+        source_label=(
+            issue_entry.get("source_label")
+            if isinstance(issue_entry, dict)
+            and isinstance(issue_entry.get("source_label"), str)
+            else None
+        ),
+        workfile_path=(
+            _startup_recovery_manifest_path(recovery, issue_entry, "workfile_path")
+            or _startup_recovery_manifest_path(
+                recovery, issue_entry, "execution_issue_file"
+            )
+        ),
         status="Open",
         source_order=source_order,
         acceptance_completed=acceptance_completed,
@@ -276,6 +320,8 @@ def _startup_recovery_planned_entry(
 def _planned_task_identity(
     entry: PlannedTaskObserverEntry,
 ) -> tuple[str, str, str | None]:
+    if entry.provider_issue_id:
+        return (entry.provider_issue_id, entry.issue_heading or entry.issue_title, None)
     return (
         str(entry.issue_file.resolve()),
         entry.issue_heading or entry.issue_title,

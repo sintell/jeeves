@@ -168,6 +168,11 @@ class IterationStateMachine:
     issue_file: Path
     original_issue_file: Path | None
     execution_issue_file: Path
+    provider_name: str | None
+    provider_issue_id: str | None
+    provider_issue_ref: str | None
+    source_label: str | None
+    workfile_path: Path | None
     log: LogWriter
     manifest: RunManifest
     issue_index: int
@@ -207,11 +212,54 @@ class IterationStateMachine:
                 execution_issue_file=self.execution_issue_file,
                 issue_title=self.issue_title,
                 issue_heading=self.issue_heading,
+                provider_name=self.provider_name,
+                provider_issue_id=self.provider_issue_id,
+                provider_issue_ref=self.provider_issue_ref,
+                source_label=self.source_label,
+                workfile_path=self.workfile_path,
                 stage_name=stage_name,
                 status=next_state,
                 artifact_paths=(self.manifest.path, self.manifest.timeline_path),
             ),
         )
+
+
+def _string_issue_entry_field(
+    issue_entry: dict[str, object], field_name: str
+) -> str | None:
+    value = issue_entry.get(field_name)
+    return value if isinstance(value, str) and value else None
+
+
+def _path_issue_entry_field(
+    manifest: RunManifest, issue_entry: dict[str, object], field_name: str
+) -> Path | None:
+    value = issue_entry.get(field_name)
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return manifest.artifact_dir / path
+
+
+def _observer_issue_metadata(
+    manifest: RunManifest, issue_index: int
+) -> dict[str, str | Path | None]:
+    issue_entry = manifest.selected_issues[issue_index]
+    return {
+        "provider_name": _string_issue_entry_field(issue_entry, "provider_name"),
+        "provider_issue_id": _string_issue_entry_field(
+            issue_entry, "provider_issue_id"
+        ),
+        "provider_issue_ref": _string_issue_entry_field(
+            issue_entry, "provider_issue_ref"
+        ),
+        "source_label": _string_issue_entry_field(issue_entry, "source_label"),
+        "workfile_path": _path_issue_entry_field(
+            manifest, issue_entry, "workfile_path"
+        ),
+    }
 
 
 def _build_implementation_stage_prompt(
@@ -675,6 +723,11 @@ def planned_task_observer_entries(
                 issue_file=entry.issue_file,
                 issue_title=entry.display_title,
                 issue_heading=entry.heading,
+                provider_name=getattr(entry, "provider_name", None),
+                provider_issue_id=getattr(entry, "provider_issue_id", None),
+                provider_issue_ref=getattr(entry, "provider_issue_ref", None),
+                source_label=getattr(entry, "source_label", None),
+                workfile_path=getattr(entry, "workfile_path", None),
                 status=entry.status,
                 source_order=entry.source_order,
                 acceptance_completed=entry.acceptance_criteria.completed_count,
@@ -732,6 +785,11 @@ def emit_failure_event(
     iteration_number: int | None,
     issue_file: Path | None,
     issue_title: str | None,
+    provider_name: str | None = None,
+    provider_issue_id: str | None = None,
+    provider_issue_ref: str | None = None,
+    source_label: str | None = None,
+    workfile_path: Path | None = None,
     stage_name: str | None,
     classification: str | None,
     message: str,
@@ -746,6 +804,11 @@ def emit_failure_event(
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
+            provider_name=provider_name,
+            provider_issue_id=provider_issue_id,
+            provider_issue_ref=provider_issue_ref,
+            source_label=source_label,
+            workfile_path=workfile_path,
             stage_name=stage_name,
             status="failed",
             failure_category=classification,
@@ -762,6 +825,11 @@ def emit_interruption_event(
     iteration_number: int | None,
     issue_file: Path | None,
     issue_title: str | None,
+    provider_name: str | None = None,
+    provider_issue_id: str | None = None,
+    provider_issue_ref: str | None = None,
+    source_label: str | None = None,
+    workfile_path: Path | None = None,
     stage_name: str | None,
     message: str,
     artifact_paths: tuple[Path, ...] = (),
@@ -775,6 +843,11 @@ def emit_interruption_event(
             iteration_number=iteration_number,
             issue_file=issue_file,
             issue_title=issue_title,
+            provider_name=provider_name,
+            provider_issue_id=provider_issue_id,
+            provider_issue_ref=provider_issue_ref,
+            source_label=source_label,
+            workfile_path=workfile_path,
             stage_name=stage_name,
             status="interrupted",
             failure_category="interrupted",
@@ -1526,6 +1599,16 @@ def run_stage(
     original_issue_file, execution_issue_file = observer_issue_paths(
         manifest, issue_index, issue_file
     )
+    observer_issue_metadata = _observer_issue_metadata(manifest, issue_index)
+    provider_name = cast(str | None, observer_issue_metadata["provider_name"])
+    provider_issue_id = cast(
+        str | None, observer_issue_metadata["provider_issue_id"]
+    )
+    provider_issue_ref = cast(
+        str | None, observer_issue_metadata["provider_issue_ref"]
+    )
+    source_label = cast(str | None, observer_issue_metadata["source_label"])
+    workfile_path = cast(Path | None, observer_issue_metadata["workfile_path"])
     persisted_result = manifest.load_persisted_stage_backend_result(
         issue_index, spec.name
     )
@@ -1578,6 +1661,11 @@ def run_stage(
             execution_issue_file=execution_issue_file,
             issue_title=issue_title,
             issue_heading=issue_heading,
+            provider_name=provider_name,
+            provider_issue_id=provider_issue_id,
+            provider_issue_ref=provider_issue_ref,
+            source_label=source_label,
+            workfile_path=workfile_path,
             stage_name=spec.name,
             status="started",
             artifact_paths=(prompt_snapshot, output_tmp),
@@ -1671,6 +1759,11 @@ def run_stage(
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
+                    provider_name=provider_name,
+                    provider_issue_id=provider_issue_id,
+                    provider_issue_ref=provider_issue_ref,
+                    source_label=source_label,
+                    workfile_path=workfile_path,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts + error.details.artifact_paths,
@@ -1721,6 +1814,11 @@ def run_stage(
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
+                    provider_name=provider_name,
+                    provider_issue_id=provider_issue_id,
+                    provider_issue_ref=provider_issue_ref,
+                    source_label=source_label,
+                    workfile_path=workfile_path,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1771,6 +1869,11 @@ def run_stage(
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
+                    provider_name=provider_name,
+                    provider_issue_id=provider_issue_id,
+                    provider_issue_ref=provider_issue_ref,
+                    source_label=source_label,
+                    workfile_path=workfile_path,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1849,6 +1952,11 @@ def run_stage(
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
+                    provider_name=provider_name,
+                    provider_issue_id=provider_issue_id,
+                    provider_issue_ref=provider_issue_ref,
+                    source_label=source_label,
+                    workfile_path=workfile_path,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1909,6 +2017,11 @@ def run_stage(
                     issue_file=issue_file,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
+                    provider_name=provider_name,
+                    provider_issue_id=provider_issue_id,
+                    provider_issue_ref=provider_issue_ref,
+                    source_label=source_label,
+                    workfile_path=workfile_path,
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -1960,6 +2073,11 @@ def run_stage(
                 execution_issue_file=execution_issue_file,
                 issue_title=issue_title,
                 issue_heading=issue_heading,
+                provider_name=provider_name,
+                provider_issue_id=provider_issue_id,
+                provider_issue_ref=provider_issue_ref,
+                source_label=source_label,
+                workfile_path=workfile_path,
                 stage_name=spec.name,
                 status="completed",
                 artifact_paths=stage_artifacts,
@@ -2035,6 +2153,7 @@ def run_iteration(
         original_issue_file=recorded_original_issue_file,
         issue_title=selected_issue_title,
         issue_heading=issue_heading,
+        workfile_path=issue_file,
         iteration_number=iteration_number,
         initial_state="selected",
         selected_branch=selected_branch,
@@ -2056,6 +2175,7 @@ def run_iteration(
             execution_issue_file=issue_file,
             issue_title=selected_issue_title,
             issue_heading=issue_heading,
+            workfile_path=issue_file,
             status="selected",
             artifact_paths=(manifest.path, manifest.timeline_path),
         ),
@@ -2112,11 +2232,17 @@ def run_selected_iteration(
     observer: HarnessObserver,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
+    observer_issue_metadata = _observer_issue_metadata(manifest, issue_index)
     state_machine = IterationStateMachine(
         selected_issue_title,
         issue_heading,
         issue_file,
         *observer_issue_paths(manifest, issue_index, issue_file),
+        cast(str | None, observer_issue_metadata["provider_name"]),
+        cast(str | None, observer_issue_metadata["provider_issue_id"]),
+        cast(str | None, observer_issue_metadata["provider_issue_ref"]),
+        cast(str | None, observer_issue_metadata["source_label"]),
+        cast(Path | None, observer_issue_metadata["workfile_path"]),
         log,
         manifest,
         issue_index,

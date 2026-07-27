@@ -2782,3 +2782,177 @@ def test_store_restores_review_report_from_persisted_backend_result_on_resume() 
             "Review notes: none",
         ]
     )
+
+
+def test_provider_identity_preserves_task_across_planned_refreshes() -> None:
+    store = TuiSessionStateStore()
+    remote_workfile = Path("/tmp/artifacts/workfiles/github-94.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=remote_workfile,
+            workfile_path=remote_workfile,
+            issue_title="Duplicate remote title",
+            provider_name="github",
+            provider_issue_id="github:acme/widgets#94",
+            provider_issue_ref="acme/widgets#94",
+            source_label="GitHub acme/widgets#94",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "stage_started",
+            issue_file=remote_workfile,
+            workfile_path=remote_workfile,
+            issue_title="Duplicate remote title",
+            provider_name="github",
+            provider_issue_id="github:acme/widgets#94",
+            provider_issue_ref="acme/widgets#94",
+            source_label="GitHub acme/widgets#94",
+            stage_name="implementation",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/provider/github-94.source"),
+                    workfile_path=remote_workfile,
+                    issue_title="Duplicate remote title",
+                    status="Open",
+                    source_order=0,
+                    provider_name="github",
+                    provider_issue_id="github:acme/widgets#94",
+                    provider_issue_ref="acme/widgets#94",
+                    source_label="GitHub acme/widgets#94",
+                    acceptance_completed=1,
+                    acceptance_total=2,
+                ),
+            ),
+        )
+    )
+
+    assert len(store.state.tasks) == 1
+    task = store.state.tasks[0]
+    assert task.provider_issue_id == "github:acme/widgets#94"
+    assert task.workfile_path == remote_workfile
+    assert task.status == "in_progress"
+    assert task.current_stage_name == "implementation"
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 2
+
+
+def test_provider_identity_keeps_duplicate_remote_titles_distinct() -> None:
+    store = TuiSessionStateStore()
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/provider/github-94.source"),
+                    workfile_path=Path("/tmp/artifacts/workfiles/github-94.md"),
+                    issue_title="Duplicate remote title",
+                    status="Open",
+                    source_order=0,
+                    provider_name="github",
+                    provider_issue_id="github:acme/widgets#94",
+                    provider_issue_ref="acme/widgets#94",
+                    source_label="GitHub acme/widgets#94",
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/provider/github-95.source"),
+                    workfile_path=Path("/tmp/artifacts/workfiles/github-95.md"),
+                    issue_title="Duplicate remote title",
+                    status="Open",
+                    source_order=1,
+                    provider_name="github",
+                    provider_issue_id="github:acme/widgets#95",
+                    provider_issue_ref="acme/widgets#95",
+                    source_label="GitHub acme/widgets#95",
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=Path("/tmp/artifacts/workfiles/github-95.md"),
+            workfile_path=Path("/tmp/artifacts/workfiles/github-95.md"),
+            issue_title="Duplicate remote title",
+            provider_name="github",
+            provider_issue_id="github:acme/widgets#95",
+            provider_issue_ref="acme/widgets#95",
+            source_label="GitHub acme/widgets#95",
+            status="implementation_running",
+        )
+    )
+
+    assert len(store.state.tasks) == 2
+    assert [task.status for task in store.state.tasks] == ["todo", "in_progress"]
+    assert store.state.tasks[1].provider_issue_id == "github:acme/widgets#95"
+
+
+def test_hydrate_provider_manifest_prefers_workfile_for_acceptance_refresh(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    source_file = tmp_path / "provider" / "github-94.source"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("source ticket body\n", encoding="utf-8")
+    workfile = artifact_dir / "workfiles" / "github-94.md"
+    workfile.parent.mkdir(parents=True)
+    workfile.write_text(
+        "# Issue 94: Remote provider issue\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Refresh from workfile\n"
+        "  - [ ] Keep local edits visible\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-remote-94",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(source_file),
+                    "workfile_path": "workfiles/github-94.md",
+                    "execution_issue_file": "workfiles/github-94.md",
+                    "issue_title": "Remote provider issue",
+                    "issue_heading": "# Issue 94: Remote provider issue",
+                    "provider_name": "github",
+                    "provider_issue_id": "github:acme/widgets#94",
+                    "provider_issue_ref": "acme/widgets#94",
+                    "source_label": "GitHub acme/widgets#94",
+                    "iteration_number": 1,
+                    "current_state": "review_done",
+                    "status_history": [
+                        {"recorded_at": "2026-07-26T12:00:01+00:00"},
+                        {"recorded_at": "2026-07-26T12:00:10+00:00"},
+                    ],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=artifact_dir,
+    )
+
+    task = store.state.tasks[0]
+    assert task.provider_issue_id == "github:acme/widgets#94"
+    assert task.source_label == "GitHub acme/widgets#94"
+    assert task.workfile_path == workfile
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Refresh from workfile", checked=True),
+        AcceptanceCriterionItem(text="Keep local edits visible", checked=False),
+    )
