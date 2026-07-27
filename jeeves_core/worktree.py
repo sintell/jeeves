@@ -94,6 +94,45 @@ def _branch_exists(repository_root: Path, branch: str) -> bool:
     return result.returncode == 0
 
 
+def read_existing_worktree_issue_file(
+    *,
+    worktree_config: WorktreeConfig,
+    repository_root: Path,
+    issue_file: Path,
+    issue_heading: str,
+) -> str | None:
+    if worktree_config.root_dir is None:
+        return None
+    try:
+        relative_issue_file = issue_file.resolve().relative_to(
+            repository_root.resolve()
+        )
+    except ValueError:
+        return None
+
+    branch = slugify_issue(issue_heading)
+    worktree_issue_file = (
+        worktree_config.root_dir.resolve() / branch / relative_issue_file
+    )
+    try:
+        return worktree_issue_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+
+    if not _branch_exists(repository_root, branch):
+        return None
+    result = _git(
+        repository_root,
+        ["show", f"{branch}:{relative_issue_file.as_posix()}"],
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
 def prepare_worktree_execution(
     *,
     worktree_config: WorktreeConfig,

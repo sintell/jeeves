@@ -53,6 +53,7 @@ from jeeves_core.loop import (
     run_loop,
     stage_specs,
     validate_resume_plan,
+    worktree_issue_actionable_filter,
 )
 from jeeves_core.observer import (
     NO_OP_HARNESS_OBSERVER,
@@ -864,6 +865,7 @@ class TuiPlannedTaskRefresher:
         self._poll_seconds = poll_seconds
         self._completed_iterations = completed_iterations
         lock_root = (repository_root or Path.cwd()).resolve()
+        self._repository_root = lock_root
         self._lock_manager = issue_lock_manager(lock_root)
         self._last_issue_signature = _issues_dir_signature(config.issue_source)
         if config.issue_source.issues_dir is not None:
@@ -880,6 +882,10 @@ class TuiPlannedTaskRefresher:
             limit=self._remaining_planned_slots(),
             lock_manager=self._lock_manager,
             owner=None,
+            include_issue=worktree_issue_actionable_filter(
+                config=self._config,
+                repository_root=self._repository_root,
+            ),
         )
         return _planned_task_entries_signature(planned_task_observer_entries(snapshot))
 
@@ -900,6 +906,10 @@ class TuiPlannedTaskRefresher:
             limit=self._remaining_planned_slots(),
             lock_manager=self._lock_manager,
             owner=None,
+            include_issue=worktree_issue_actionable_filter(
+                config=self._config,
+                repository_root=self._repository_root,
+            ),
         )
         planned_tasks = planned_task_observer_entries(snapshot)
         snapshot_signature = _planned_task_entries_signature(planned_tasks)
@@ -1151,13 +1161,18 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
         planned_stage_specs = planned_stage_specs[resume_plan.start_stage_index :]
         resume_stage = stage_specs()[resume_plan.start_stage_index].name
     else:
+        repository_root = git_repository_root(Path.cwd())
         try:
             issue = find_next_issue_for_planning(
                 config.issue_source,
-                lock_manager=issue_lock_manager(git_repository_root(Path.cwd())),
+                lock_manager=issue_lock_manager(repository_root),
                 owner=IssueLockOwner.for_run(
                     run_id="dry-run",
                     artifact_path=Path.cwd() / "run-manifest.json",
+                ),
+                include_issue=worktree_issue_actionable_filter(
+                    config=config,
+                    repository_root=repository_root,
                 ),
             )
         except ActionableIssueLocksError as error:

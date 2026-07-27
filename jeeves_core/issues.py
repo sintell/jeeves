@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,7 @@ TERMINAL_ISSUE_STATUSES = {
 }
 
 NEXT_ISSUE_PRIORITY = "next"
+IssueSectionFilter = Callable[[Path, "IssueSection"], bool]
 
 
 @dataclass(frozen=True)
@@ -180,8 +182,8 @@ def is_terminal_issue_status(status: str) -> bool:
     )
 
 
-def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
-    lines = read_issue_lines(issues_file)
+def parse_issue_sections_text(issue_text: str) -> list[IssueSection]:
+    lines = issue_text.splitlines(keepends=True)
     sections: list[IssueSection] = []
 
     current_title: str | None = None
@@ -202,6 +204,10 @@ def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
         sections.append(_build_issue_section(current_title, current_lines))
 
     return sections
+
+
+def parse_issue_sections(issues_file: Path) -> list[IssueSection]:
+    return parse_issue_sections_text(issues_file.read_text(encoding="utf-8"))
 
 
 def parse_issue_text(issue_text: str) -> IssueSection:
@@ -272,6 +278,15 @@ def find_issue_section_by_heading(
     return None
 
 
+def find_issue_section_by_heading_in_text(
+    issue_text: str, issue_heading: str
+) -> IssueSection | None:
+    for section in parse_issue_sections_text(issue_text):
+        if section.title == issue_heading:
+            return section
+    return None
+
+
 def issue_files(config: IssueSourceConfig) -> list[Path]:
     return config.issue_files()
 
@@ -286,6 +301,7 @@ def planned_issue_snapshot(
     limit: int | None = None,
     lock_manager: IssueLockManager | None = None,
     owner: IssueLockOwner | None = None,
+    include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     if limit is not None and limit <= 0:
         return ()
@@ -296,6 +312,7 @@ def planned_issue_snapshot(
             priority=NEXT_ISSUE_PRIORITY,
             lock_manager=lock_manager,
             owner=owner,
+            include_issue=include_issue,
         )
     )
     if limit is not None and len(priority_entries) >= limit:
@@ -308,6 +325,7 @@ def planned_issue_snapshot(
             skip_priority=True,
             lock_manager=lock_manager,
             owner=owner,
+            include_issue=include_issue,
         )
     )
     entries = priority_entries + general_entries
@@ -334,6 +352,7 @@ def find_next_issue_with_lock(
     *,
     lock_manager: IssueLockManager,
     owner: IssueLockOwner,
+    include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
     files = issue_files(config)
     priority_result = _locked_issue_conflicts(
@@ -341,6 +360,7 @@ def find_next_issue_with_lock(
         priority=NEXT_ISSUE_PRIORITY,
         lock_manager=lock_manager,
         owner=owner,
+        include_issue=include_issue,
     )
     if priority_result.selection is not None:
         return priority_result.selection
@@ -351,6 +371,7 @@ def find_next_issue_with_lock(
         lock_manager=lock_manager,
         owner=owner,
         skip_priority=True,
+        include_issue=include_issue,
     )
     if general_result.selection is not None:
         return general_result.selection
@@ -366,6 +387,7 @@ def find_next_issue_for_planning(
     *,
     lock_manager: IssueLockManager,
     owner: IssueLockOwner | None = None,
+    include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
     files = issue_files(config)
     priority_result = _planned_issue_conflicts(
@@ -373,6 +395,7 @@ def find_next_issue_for_planning(
         priority=NEXT_ISSUE_PRIORITY,
         lock_manager=lock_manager,
         owner=owner,
+        include_issue=include_issue,
     )
     if priority_result.selection is not None:
         return priority_result.selection
@@ -383,6 +406,7 @@ def find_next_issue_for_planning(
         lock_manager=lock_manager,
         owner=owner,
         skip_priority=True,
+        include_issue=include_issue,
     )
     if general_result.selection is not None:
         return general_result.selection
@@ -429,6 +453,7 @@ def _planned_issue_entries(
     skip_priority: bool = False,
     lock_manager: IssueLockManager | None = None,
     owner: IssueLockOwner | None = None,
+    include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     planned: list[PlannedIssueEntry] = []
     for entry in _iter_issue_section_entries(files):
@@ -437,6 +462,10 @@ def _planned_issue_entries(
         if priority is not None and not issue_priority_matches(entry.section, priority):
             continue
         if not is_actionable_issue_section(entry.section):
+            continue
+        if include_issue is not None and not include_issue(
+            entry.issue_file, entry.section
+        ):
             continue
         if not _issue_entry_available_for_snapshot(
             entry,
@@ -484,6 +513,7 @@ def _locked_issue_conflicts(
     lock_manager: IssueLockManager,
     owner: IssueLockOwner,
     skip_priority: bool = False,
+    include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
     for issues_file in files:
@@ -493,6 +523,8 @@ def _locked_issue_conflicts(
             if priority is not None and not issue_priority_matches(section, priority):
                 continue
             if not is_actionable_issue_section(section):
+                continue
+            if include_issue is not None and not include_issue(issues_file, section):
                 continue
             issue_heading = section.title
             issue_title = (
@@ -527,6 +559,7 @@ def _planned_issue_conflicts(
     lock_manager: IssueLockManager,
     owner: IssueLockOwner | None,
     skip_priority: bool = False,
+    include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
     for issues_file in files:
@@ -536,6 +569,8 @@ def _planned_issue_conflicts(
             if priority is not None and not issue_priority_matches(section, priority):
                 continue
             if not is_actionable_issue_section(section):
+                continue
+            if include_issue is not None and not include_issue(issues_file, section):
                 continue
             issue_heading = section.title
             issue_title = (

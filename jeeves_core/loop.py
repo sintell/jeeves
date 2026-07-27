@@ -28,9 +28,13 @@ from jeeves_core.issue_locks import (
     IssueLockOwner,
 )
 from jeeves_core.issues import (
+    IssueSection,
+    IssueSelection,
     PlannedIssueEntry,
     extract_issue_by_title,
+    find_issue_section_by_heading_in_text,
     find_next_issue_with_lock,
+    is_actionable_issue_section,
     issue_source_description,
     parse_issue_sections,
     parse_issue_text,
@@ -76,6 +80,7 @@ from jeeves_core.worktree import (
     cleanup_worktree_execution,
     prepare_worktree_execution,
     pushd,
+    read_existing_worktree_issue_file,
 )
 
 
@@ -603,12 +608,60 @@ def current_planned_snapshot(
     config: Config,
     lock_manager: IssueLockManager,
     lock_owner: IssueLockOwner,
+    repository_root: Path,
 ) -> tuple[PlannedIssueEntry, ...]:
     return planned_issue_snapshot(
         config.issue_source,
         limit=PLANNED_TASK_PREVIEW_LIMIT,
         lock_manager=lock_manager,
         owner=lock_owner,
+        include_issue=worktree_issue_actionable_filter(
+            config=config,
+            repository_root=repository_root,
+        ),
+    )
+
+
+def worktree_issue_actionable_filter(
+    *, config: Config, repository_root: Path
+) -> Callable[[Path, IssueSection], bool] | None:
+    if config.runtime.worktree.root_dir is None:
+        return None
+
+    def include_issue(issue_file: Path, section: IssueSection) -> bool:
+        worktree_text = read_existing_worktree_issue_file(
+            worktree_config=config.runtime.worktree,
+            repository_root=repository_root,
+            issue_file=issue_file,
+            issue_heading=section.title,
+        )
+        if worktree_text is None:
+            return True
+        worktree_section = find_issue_section_by_heading_in_text(
+            worktree_text, section.title
+        )
+        if worktree_section is None:
+            return True
+        return is_actionable_issue_section(worktree_section)
+
+    return include_issue
+
+
+def find_next_issue_for_execution(
+    config: Config,
+    *,
+    lock_manager: IssueLockManager,
+    lock_owner: IssueLockOwner,
+    repository_root: Path,
+) -> IssueSelection | None:
+    return find_next_issue_with_lock(
+        config.issue_source,
+        lock_manager=lock_manager,
+        owner=lock_owner,
+        include_issue=worktree_issue_actionable_filter(
+            config=config,
+            repository_root=repository_root,
+        ),
     )
 
 
@@ -2323,6 +2376,7 @@ def run_loop(
         config=config,
         lock_manager=lock_manager,
         lock_owner=lock_owner,
+        repository_root=manifest.repository_root,
     )
     emit_planned_snapshot_event(
         observer=observer,
@@ -2377,6 +2431,7 @@ def run_loop(
             config=config,
             lock_manager=lock_manager,
             lock_owner=lock_owner,
+            repository_root=manifest.repository_root,
         )
         if latest_snapshot != planned_snapshot:
             planned_snapshot = latest_snapshot
@@ -2387,10 +2442,11 @@ def run_loop(
             )
 
         try:
-            issue = find_next_issue_with_lock(
-                config.issue_source,
+            issue = find_next_issue_for_execution(
+                config,
                 lock_manager=lock_manager,
-                owner=lock_owner,
+                lock_owner=lock_owner,
+                repository_root=manifest.repository_root,
             )
             waiting_reason = "no_actionable_issue"
             waiting_message = (

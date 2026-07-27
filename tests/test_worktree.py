@@ -13,7 +13,12 @@ from jeeves_core.config import (
     WorktreeConfig,
 )
 from jeeves_core.issue_identity import issue_identity_key
-from jeeves_core.loop import run_iteration
+from jeeves_core.issue_locks import IssueLockOwner
+from jeeves_core.loop import (
+    find_next_issue_for_execution,
+    issue_lock_manager,
+    run_iteration,
+)
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -223,3 +228,94 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
     )
     assert f"Original cwd: {repo.resolve()}" in log_text
     assert f"Execution cwd: {expected_worktree.resolve()}" in log_text
+
+
+def test_worktree_selection_skips_issue_completed_on_existing_branch(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issues_dir = repo / "docs" / "issues"
+    issues_dir.mkdir(parents=True)
+    issue_83 = issues_dir / "083-model-pluggable-issue-provider-contract.md"
+    issue_84 = issues_dir / "084-convert-local-markdown-issues-to-provider.md"
+    issue_83.write_text(
+        "# Issue 83: Model pluggable issue provider contract\n"
+        "\n"
+        "- **Status**: Open\n"
+        "- **Priority**: Next\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Model provider contract\n",
+        encoding="utf-8",
+    )
+    issue_84.write_text(
+        "# Issue 84: Convert local Markdown issues to provider\n"
+        "\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Convert local issues\n",
+        encoding="utf-8",
+    )
+    instruction_file = repo / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    git(repo, "add", "docs/issues", "instructions.md")
+    git(repo, "commit", "-m", "add provider issues")
+
+    worktree_root = tmp_path / "worktrees"
+    branch = "issue-083-model-pluggable-issue-provider-contract"
+    worktree_path = worktree_root / branch
+    git(repo, "worktree", "add", "-b", branch, str(worktree_path), "HEAD")
+    worktree_issue_83 = worktree_path / "docs" / "issues" / issue_83.name
+    worktree_issue_83.write_text(
+        "# Issue 83: Model pluggable issue provider contract\n"
+        "\n"
+        "- **Status**: Closed\n"
+        "- **Priority**: Next\n"
+        "- **Results**: Completed in isolated worktree.\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Model provider contract\n",
+        encoding="utf-8",
+    )
+    git(worktree_path, "add", str(worktree_issue_83))
+    git(worktree_path, "commit", "-m", "complete issue 83")
+
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=None, issues_dir=issues_dir),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            worktree=WorktreeConfig(root_dir=worktree_root),
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    manager = issue_lock_manager(repo)
+    owner = IssueLockOwner.for_run(
+        run_id="run-with-worktree",
+        artifact_path=tmp_path / "manifest-with-worktree.json",
+    )
+
+    selection = find_next_issue_for_execution(
+        config,
+        lock_manager=manager,
+        lock_owner=owner,
+        repository_root=repo,
+    )
+
+    assert selection is not None
+    assert selection.issue_file == issue_84
+    assert selection.lock is not None
+    manager.release(selection.lock)
+
+    git(repo, "worktree", "remove", str(worktree_path))
+    owner = IssueLockOwner.for_run(
+        run_id="run-after-cleanup",
+        artifact_path=tmp_path / "manifest-after-cleanup.json",
+    )
+
+    selection = find_next_issue_for_execution(
+        config,
+        lock_manager=manager,
+        lock_owner=owner,
+        repository_root=repo,
+    )
+
+    assert selection is not None
+    assert selection.issue_file == issue_84
