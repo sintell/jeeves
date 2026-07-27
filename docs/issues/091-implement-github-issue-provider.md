@@ -8,21 +8,21 @@
 - **What to build**: Implement `GitHubIssueProvider` for one configured repository. It should list open issues with all configured eligibility labels, skip pull requests, skip claim/done labels, materialize issue title/body/metadata into a local workfile, add claim label before work, and on successful review replace claim with done label.
 - **Nuances**: GitHub issues API includes pull requests; skip entries with `pull_request`. GitHub label filtering should be validated locally even if the API supports label query filters. Use issue number for native id and `owner/repo#number` for display. Support pagination. If body is empty or lacks acceptance criteria, synthesize local criteria. Do not close issues, comment, assign, edit labels other than claim/done, or modify milestones/projects.
 - **Configuration**: Required repo `owner/repo`; repeatable `--github-label`; optional claim and done labels; token from configured env such as `GITHUB_TOKEN` or `GH_TOKEN`.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add GitHub source config and shared HTTP transport, implement GitHub issue listing/materialization/label lifecycle with provider-aware identity, wire selection and completion into current loop without changing remote bodies, then cover listing/claim/completion/CLI cases with fake HTTP tests and run `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added GitHub issue source flags and validation, shared HTTP transport, and `GitHubIssueProvider` with paginated listing, local eligibility checks, stable provider identity, local Markdown workfile materialization, synthetic acceptance fallback, claim labeling before execution, and done-label completion after successful review. Wired provider-backed identity into locks/manifests/resume paths, documented GitHub usage in `README.md`, ignored local `.jeeves/` workfiles, and added fake-HTTP provider plus loop lifecycle coverage. Quality gates passed: `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] GitHub provider lists open repository issues matching every configured eligibility label.
-  - [ ] GitHub provider excludes pull requests returned by the issues API.
-  - [ ] GitHub provider excludes issues already carrying claim or done labels.
-  - [ ] GitHub provider uses stable identity based on repository owner/name and issue number.
-  - [ ] GitHub provider materializes title, URL, labels, state, and body into a local Markdown workfile.
-  - [ ] Missing acceptance criteria are synthesized locally without editing the GitHub issue body.
-  - [ ] Claim adds only the configured claim label before work starts.
-  - [ ] Successful completion removes claim label and adds done label.
-  - [ ] Failure/interruption leaves claim label in place.
-  - [ ] Provider handles pagination and common API errors through the shared transport.
-  - [ ] Tests use fake HTTP responses and require no live GitHub access.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with GitHub provider tests.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] GitHub provider lists open repository issues matching every configured eligibility label.
+  - [x] GitHub provider excludes pull requests returned by the issues API.
+  - [x] GitHub provider excludes issues already carrying claim or done labels.
+  - [x] GitHub provider uses stable identity based on repository owner/name and issue number.
+  - [x] GitHub provider materializes title, URL, labels, state, and body into a local Markdown workfile.
+  - [x] Missing acceptance criteria are synthesized locally without editing the GitHub issue body.
+  - [x] Claim adds only the configured claim label before work starts.
+  - [x] Successful completion removes claim label and adds done label.
+  - [x] Failure/interruption leaves claim label in place.
+  - [x] Provider handles pagination and common API errors through the shared transport.
+  - [x] Tests use fake HTTP responses and require no live GitHub access.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with GitHub provider tests.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not support GitHub Enterprise unless the final config naturally allows a base API URL. Do not mutate issue bodies, comments, state, assignees, milestones, or projects.

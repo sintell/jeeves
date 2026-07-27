@@ -6,12 +6,17 @@ from pathlib import Path
 import pytest
 
 from jeeves_core.config import IssueSourceConfig
+from jeeves_core.github_issues import (
+    SYNTHETIC_ACCEPTANCE_CRITERION,
+    GitHubIssueProvider,
+)
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
     extract_issue_by_title,
     extract_next_issue,
     find_next_issue,
     parse_issue_sections,
+    parse_issue_sections_text,
     planned_issue_snapshot,
 )
 
@@ -506,3 +511,256 @@ def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
         "# Issue 2: Closed review fix",
         "# Issue 3: Open task",
     ]
+
+
+class FakeGitHubTransport:
+    def __init__(self, responses: dict[tuple[str, str], object]) -> None:
+        self._responses = responses
+        self.calls: list[tuple[str, str, object | None]] = []
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: dict[str, str] | None = None,
+        payload: object | None = None,
+    ) -> object:
+        query_string = ""
+        if query:
+            query_string = "?" + "&".join(
+                f"{key}={value}" for key, value in query.items()
+            )
+        key = (method, f"{path}{query_string}")
+        self.calls.append((method, f"{path}{query_string}", payload))
+        return self._responses[key]
+
+
+def github_issue_payload(
+    number: int,
+    *,
+    title: str = "Ship fix",
+    body: str = "",
+    labels: tuple[str, ...] = ("ready",),
+    include_pull_request: bool = False,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "number": number,
+        "title": title,
+        "html_url": f"https://github.com/acme/widgets/issues/{number}",
+        "state": "open",
+        "body": body,
+        "labels": [{"name": label} for label in labels],
+    }
+    if include_pull_request:
+        payload["pull_request"] = {
+            "url": "https://api.github.com/repos/acme/widgets/pulls/1"
+        }
+    return payload
+
+
+def test_github_provider_lists_eligible_issues_and_materializes_workfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeGitHubTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            ): [
+                github_issue_payload(
+                    101,
+                    body=(
+                        "- **Acceptance criteria**:\n"
+                        "  - [ ] Keep original acceptance criteria\n"
+                    ),
+                    labels=("bug", "ready"),
+                ),
+                github_issue_payload(102, labels=("ready", "claimed")),
+                github_issue_payload(103, labels=("ready", "done")),
+                github_issue_payload(104, labels=("bug",), title="Missing label"),
+                github_issue_payload(105, include_pull_request=True),
+            ]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready",),
+        github_claim_label="claimed",
+        github_done_label="done",
+    )
+
+    provider = GitHubIssueProvider(config, transport=transport)
+    issues = provider.list_open_issues()
+
+    assert [issue.number for issue in issues] == [101]
+    assert issues[0].identity.provider_source == "acme/widgets"
+    assert issues[0].identity.native_issue_id == "101"
+    assert issues[0].display_ref == "acme/widgets#101"
+    assert provider.issue_file(issues[0]) == (
+        tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "101.md"
+    )
+    text = provider.materialized_issue_text(issues[0])
+    assert "# Issue acme/widgets#101: Ship fix" in text
+    assert "- **URL**: https://github.com/acme/widgets/issues/101" in text
+    assert "- **Labels**: bug, ready" in text
+    assert "## Source issue body" in text
+    assert "Keep original acceptance criteria" in text
+
+
+def test_github_provider_synthesizes_acceptance_when_body_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeGitHubTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            ): [github_issue_payload(201)]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready",),
+    )
+
+    issue = GitHubIssueProvider(config, transport=transport).list_open_issues()[0]
+    text = GitHubIssueProvider(config, transport=transport).materialized_issue_text(
+        issue
+    )
+    section = parse_issue_sections_text(text)[0]
+
+    assert section.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text=SYNTHETIC_ACCEPTANCE_CRITERION,
+            checked=False,
+        ),
+    )
+
+
+def test_github_provider_handles_pagination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    first_page = [github_issue_payload(number) for number in range(1, 101)]
+    second_page = [github_issue_payload(101)]
+    transport = FakeGitHubTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            ): first_page,
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=2&labels=ready",
+            ): second_page,
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready",),
+    )
+
+    issues = GitHubIssueProvider(config, transport=transport).list_open_issues()
+
+    assert len(issues) == 101
+    assert [call[1] for call in transport.calls] == [
+        "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+        "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=2&labels=ready",
+    ]
+
+
+def test_github_provider_claim_and_complete_only_mutate_claim_done_labels() -> None:
+    transport = FakeGitHubTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            ): [github_issue_payload(301, labels=("ready",))],
+            ("GET", "/repos/acme%2Fwidgets/issues/301"): github_issue_payload(
+                301,
+                labels=("ready",),
+            ),
+            ("POST", "/repos/acme%2Fwidgets/issues/301/labels"): {"ok": True},
+            ("GET", "/repos/acme%2Fwidgets/issues/302"): github_issue_payload(
+                302,
+                labels=("ready", "claimed"),
+            ),
+            ("POST", "/repos/acme%2Fwidgets/issues/302/labels"): {"ok": True},
+            ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/claimed"): None,
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready",),
+        github_claim_label="claimed",
+        github_done_label="done",
+    )
+    provider = GitHubIssueProvider(config, transport=transport)
+    done_identity = provider.list_open_issues()[0].identity
+
+    provider.claim(done_identity)
+    provider.complete(
+        done_identity.__class__(
+            provider_name="github",
+            provider_source="acme/widgets",
+            native_issue_id="302",
+            display_ref="acme/widgets#302",
+        )
+    )
+
+    assert transport.calls == [
+        (
+            "GET",
+            "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            None,
+        ),
+        ("GET", "/repos/acme%2Fwidgets/issues/301", None),
+        ("POST", "/repos/acme%2Fwidgets/issues/301/labels", {"labels": ["claimed"]}),
+        ("GET", "/repos/acme%2Fwidgets/issues/302", None),
+        ("POST", "/repos/acme%2Fwidgets/issues/302/labels", {"labels": ["done"]}),
+        ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/claimed", None),
+    ]
+
+
+def test_github_issue_source_selection_uses_provider_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeGitHubTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&per_page=100&page=1&labels=ready",
+            ): [github_issue_payload(401)]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready",),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.HttpTransport", lambda **_kwargs: transport
+    )
+
+    selection = find_next_issue(config)
+    planned = planned_issue_snapshot(config)
+
+    assert selection is not None
+    assert selection.identity is not None
+    assert selection.identity.provider_name == "github"
+    assert selection.identity.provider_source == "acme/widgets"
+    assert selection.identity.native_issue_id == "401"
+    assert planned[0].heading == "# Issue acme/widgets#401: Ship fix"

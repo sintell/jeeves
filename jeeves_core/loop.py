@@ -19,7 +19,8 @@ from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budg
 from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.github_issues import IssueUnavailableError
+from jeeves_core.issue_identity import issue_identity_from_mapping, issue_identity_key
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -31,6 +32,8 @@ from jeeves_core.issues import (
     IssueSection,
     IssueSelection,
     PlannedIssueEntry,
+    claim_issue_for_execution,
+    complete_issue_after_review,
     extract_issue_by_title,
     find_issue_section_by_heading_in_text,
     find_next_issue_with_lock,
@@ -458,9 +461,7 @@ def _stop_quality_gate_process(
     if process.poll() is not None:
         return
 
-    _signal_quality_gate_process_group(
-        process, signal.SIGTERM, process.terminate
-    )
+    _signal_quality_gate_process_group(process, signal.SIGTERM, process.terminate)
     try:
         process.wait(timeout=timeout_seconds)
         return
@@ -1008,7 +1009,12 @@ def validate_resume_plan(
             "resume_manifest_invalid",
             "manifest selected issue is missing issue identity metadata",
         )
-    if issue_id_value != issue_identity_key(identity_issue_file, issue_title_value):
+    recorded_identity = issue_identity_from_mapping(issue_entry)
+    if issue_id_value != issue_identity_key(
+        identity_issue_file,
+        issue_title_value,
+        identity=recorded_identity,
+    ):
         raise ResumeValidationError(
             "resume_issue_identity_mismatch",
             "manifest selected issue identity no longer matches configured issue file",
@@ -1044,9 +1050,8 @@ def validate_resume_plan(
                 "manifest is missing implementation commit for review resume",
             )
         branch_matches = current_branch == implementation_branch
-        detached_head_matches = (
-            not current_branch
-            and git_branch_exists(current_repository_root, implementation_branch)
+        detached_head_matches = not current_branch and git_branch_exists(
+            current_repository_root, implementation_branch
         )
         if (not branch_matches and not detached_head_matches) or (
             current_commit != implementation_commit
@@ -1301,8 +1306,7 @@ def run_quality_gates(
     log.line(f"Quality gates configured: {len(commands)}")
     if recorded_results:
         log.line(
-            "Quality gates already completed: "
-            f"{len(recorded_results)}/{len(commands)}"
+            f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
         )
     for gate_index, command in enumerate(
         commands[len(recorded_results) :], start=len(recorded_results) + 1
@@ -1313,9 +1317,7 @@ def run_quality_gates(
         stderr_path = build_quality_gate_artifact_path(
             tmp_dir, iteration_number, gate_index, "stderr"
         )
-        log.line(
-            f"Quality gate {gate_index}/{len(commands)}: {command}"
-        )
+        log.line(f"Quality gate {gate_index}/{len(commands)}: {command}")
         returncode, elapsed_seconds = run_quality_gate_command(
             command=command,
             cwd=manifest.execution_cwd,
@@ -1340,9 +1342,7 @@ def run_quality_gates(
             f"stdout={stdout_path} stderr={stderr_path}"
         )
         if returncode != 0:
-            message = (
-                f"quality gate failed: {command} (exit {returncode})"
-            )
+            message = f"quality gate failed: {command} (exit {returncode})"
             details = failure_details(
                 classification="validation_failed",
                 message=message,
@@ -1868,11 +1868,7 @@ def run_stage(
         for postcondition_result in postcondition_results:
             log_postcondition_result(log, postcondition_result)
         failed_postcondition = next(
-            (
-                result
-                for result in postcondition_results
-                if result.status == "failed"
-            ),
+            (result for result in postcondition_results if result.status == "failed"),
             None,
         )
         if failed_postcondition is not None:
@@ -1992,6 +1988,7 @@ def run_iteration(
     issue_lock: IssueLockLease | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    selection: IssueSelection | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -2005,7 +2002,12 @@ def run_iteration(
             command_line_inputs=[],
         )
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    original_issue_file = issue_file.resolve()
+    if not issue_file.exists():
+        issue_file.parent.mkdir(parents=True, exist_ok=True)
+        issue_file.write_text(issue_text, encoding="utf-8")
+    original_issue_file = (
+        None if selection and selection.identity else issue_file.resolve()
+    )
     worktree_execution = prepare_worktree_execution(
         worktree_config=config.runtime.worktree,
         original_cwd=manifest.cwd,
@@ -2013,9 +2015,13 @@ def run_iteration(
         issue_heading=issue_heading,
         base_ref=cast(str, _invoke_git_reader(current_git_commit, manifest.cwd)),
     )
-    issue_file, recorded_original_issue_file = resolve_issue_paths(
-        original_issue_file, worktree_execution
-    )
+    if original_issue_file is None:
+        issue_file = issue_file.resolve()
+        recorded_original_issue_file = None
+    else:
+        issue_file, recorded_original_issue_file = resolve_issue_paths(
+            original_issue_file, worktree_execution
+        )
     manifest.record_execution_context(
         execution_cwd=worktree_execution.execution_cwd,
         worktree_path=worktree_execution.worktree_path,
@@ -2042,7 +2048,10 @@ def run_iteration(
         issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
-        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
+        acceptance_criteria_items=parse_issue_text(
+            issue_text
+        ).acceptance_criteria_items,
+        identity=None if selection is None else selection.identity,
     )
     emit_observer_event(
         observer,
@@ -2085,6 +2094,7 @@ def run_iteration(
                 state_before_resume=None,
                 observer=observer,
                 interruption_is_teardown_caused=interruption_is_teardown_caused,
+                selection=selection,
             )
             iteration_completed = True
         finally:
@@ -2111,6 +2121,7 @@ def run_selected_iteration(
     state_before_resume: StageState | None,
     observer: HarnessObserver,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    selection: IssueSelection | None = None,
 ) -> None:
     state_machine = IterationStateMachine(
         selected_issue_title,
@@ -2134,6 +2145,12 @@ def run_selected_iteration(
     log.line(f"Original cwd: {manifest.cwd}")
     log.line(f"Execution cwd: {manifest.execution_cwd}")
     issue_entry = manifest.selected_issues[issue_index]
+    if selection is None:
+        selection = IssueSelection(
+            issue_file=issue_file,
+            text=issue_text,
+            identity=issue_identity_from_mapping(issue_entry),
+        )
     log.line(f"Worktree branch: {issue_entry.get('worktree_branch')}")
     log.line(f"Original issue file: {issue_entry.get('original_issue_file')}")
     log.line(f"Execution issue file: {issue_entry.get('execution_issue_file')}")
@@ -2314,6 +2331,22 @@ def run_selected_iteration(
                 message=f"internal harness error: {error}",
             )
             raise
+        if (
+            spec.name == "review"
+            and selection is not None
+            and selection.identity is not None
+        ):
+            try:
+                complete_issue_after_review(config.issue_source, selection)
+            except JeevesExit:
+                raise
+            except Exception as error:
+                die(
+                    str(error),
+                    classification="github_completion_failed",
+                    issue_title=selected_issue_title,
+                    stage=spec.name,
+                )
         state_machine.transition(completed_stage_state(spec), stage_name=spec.name)
 
 
@@ -2483,6 +2516,19 @@ def run_loop(
             )
             idle_message = None
 
+        try:
+            claim_issue_for_execution(config.issue_source, issue)
+        except JeevesExit:
+            raise
+        except IssueUnavailableError:
+            if issue.lock is not None:
+                lock_manager.release(issue.lock)
+            continue
+        except Exception as error:
+            if issue.lock is not None:
+                lock_manager.release(issue.lock)
+            die(str(error), classification="github_claim_failed")
+
         run_iteration(
             config,
             log,
@@ -2495,6 +2541,7 @@ def run_loop(
             issue.lock,
             observer,
             interruption_is_teardown_caused,
+            issue,
         )
         completed += 1
         manifest.record_completed_iterations(completed)

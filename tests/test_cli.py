@@ -36,7 +36,7 @@ from jeeves_core.config import (
     RuntimeConfig,
 )
 from jeeves_core.errors import die
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueIdentity, issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
 from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
 from jeeves_core.loop import (
@@ -407,9 +407,9 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
             "--model",
             "test-model",
             "--debug",
-                "--keep-temp",
-                "instructions.md",
-            ]
+            "--keep-temp",
+            "instructions.md",
+        ]
     )
 
     assert config.model == "test-model"
@@ -419,9 +419,7 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
 
 
 def test_parse_args_supports_tui_flag() -> None:
-    config = parse_args(
-        ["--issues-file", "docs/issues.md", "--tui", "instructions.md"]
-    )
+    config = parse_args(["--issues-file", "docs/issues.md", "--tui", "instructions.md"])
 
     assert config.runtime.display_mode == "tui"
 
@@ -668,10 +666,10 @@ def test_parse_args_supports_budget_flags() -> None:
             "0.25",
             "--max-run-cost",
             "0.5",
-                "--token-price-per-million",
-                "3.5",
-                "instructions.md",
-            ]
+            "--token-price-per-million",
+            "3.5",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.budgets == BudgetConfig(
@@ -689,11 +687,11 @@ def test_parse_args_supports_quality_gate_flags() -> None:
             "--issues-file",
             "docs/issues.md",
             "--quality-gate",
-                "poetry run pytest",
-                "--quality-gate",
-                "poetry run ruff check .",
-                "instructions.md",
-            ]
+            "poetry run pytest",
+            "--quality-gate",
+            "poetry run ruff check .",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.quality_gates == (
@@ -713,10 +711,10 @@ def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
         [
             "--issues-file",
             "docs/issues.md",
-                "--quality-gates-file",
-                str(quality_gates_file),
-                "instructions.md",
-            ]
+            "--quality-gates-file",
+            str(quality_gates_file),
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.quality_gates == (
@@ -731,11 +729,11 @@ def test_parse_args_supports_redaction_patterns() -> None:
             "--issues-file",
             "docs/issues.md",
             "--redaction-pattern",
-                "TOPSECRET-[0-9]+",
-                "--redaction-pattern",
-                "internal-[a-z]+",
-                "instructions.md",
-            ]
+            "TOPSECRET-[0-9]+",
+            "--redaction-pattern",
+            "internal-[a-z]+",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.redaction_patterns == (
@@ -2159,15 +2157,11 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     beta_selected_issues = cast(
         list[dict[str, Any]], beta_manifest.data["selected_issues"]
     )
-    alpha_selected_issues[alpha_index]["issue_heading"] = (
-        "# Issue 71: Alpha recover"
-    )
+    alpha_selected_issues[alpha_index]["issue_heading"] = "# Issue 71: Alpha recover"
     alpha_selected_issues[alpha_index]["acceptance_criteria_items"] = [
         {"text": "Recover alpha", "checked": False}
     ]
-    beta_selected_issues[beta_index]["issue_heading"] = (
-        "# Issue 71: Beta recover"
-    )
+    beta_selected_issues[beta_index]["issue_heading"] = "# Issue 71: Beta recover"
     beta_selected_issues[beta_index]["acceptance_criteria_items"] = [
         {"text": "Recover beta", "checked": False}
     ]
@@ -2333,9 +2327,9 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     ]
     assert len(captured_store.state.tasks) == 2
     assert [event.event_type for event in observer.events].count("backend_text") == 2
-    assert (
-        [event.event_type for event in observer.events].count("session_finished") == 2
-    )
+    assert [event.event_type for event in observer.events].count(
+        "session_finished"
+    ) == 2
 
 
 def test_run_with_tui_quit_cancels_only_active_startup_recovery(
@@ -9515,6 +9509,7 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
     def fake_completed_run_loop(
         _config: Config,
         _log: LogWriter,
@@ -10686,3 +10681,281 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
 
     assert excinfo.value.code == 1
     assert expected_error in capsys.readouterr().err
+
+
+def test_parse_args_supports_github_issue_source_flags() -> None:
+    config = parse_args(
+        [
+            "--github-repo",
+            "acme/widgets",
+            "--github-label",
+            "ready",
+            "--github-label",
+            "backend",
+            "--github-claim-label",
+            "claimed",
+            "--github-done-label",
+            "done",
+            "--github-token-env",
+            "TEST_GITHUB_TOKEN",
+            "instructions.md",
+        ]
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github_repo="acme/widgets",
+        github_labels=("ready", "backend"),
+        github_claim_label="claimed",
+        github_done_label="done",
+        github_token_envs=("TEST_GITHUB_TOKEN",),
+    )
+
+
+def test_validate_config_rejects_github_source_without_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github_repo="acme/widgets",
+            github_labels=("ready",),
+            github_token_envs=("TEST_GITHUB_TOKEN",),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    monkeypatch.delenv("TEST_GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        validate_config(config)
+
+    assert excinfo.value.code == 1
+    assert (
+        "no GitHub token found in configured environment variables"
+        in capsys.readouterr().err
+    )
+
+
+def test_run_loop_claims_before_backend_and_completes_after_review_for_github_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github_repo="acme/widgets",
+            github_labels=("ready",),
+            github_claim_label="claimed",
+            github_done_label="done",
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "501.md"
+    issue_text = (
+        "# Issue acme/widgets#501: Add GitHub provider\n\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Ship it\n"
+    )
+    selection = IssueSelection(
+        issue_file=issue_file,
+        text=issue_text,
+        identity=IssueIdentity(
+            provider_name="github",
+            provider_source="acme/widgets",
+            native_issue_id="501",
+            display_ref="acme/widgets#501",
+        ),
+    )
+    selections = [selection, None]
+    events: list[tuple[str, str]] = []
+
+    class FakeProvider:
+        def __init__(self, _config: IssueSourceConfig) -> None:
+            pass
+
+        def claim(self, identity: IssueIdentity) -> None:
+            events.append(("claim", str(identity.display_ref)))
+
+        def complete(self, identity: IssueIdentity) -> None:
+            events.append(("complete", str(identity.display_ref)))
+
+    class TrackingBackend:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            if self.calls == 0:
+                assert events == [("claim", "acme/widgets#501")]
+            self.calls += 1
+            if request.report_prefixes[0] == "Implemented issue":
+                report = "\n".join(
+                    [
+                        "Implemented issue: Add GitHub provider",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Add GitHub provider",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_for_execution",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot", lambda **_kwargs: ()
+    )
+    monkeypatch.setattr("jeeves_core.github_issues.GitHubIssueProvider", FakeProvider)
+    interrupt_idle_wait(monkeypatch)
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, TrackingBackend(), manifest)
+
+    assert events == [
+        ("claim", "acme/widgets#501"),
+        ("complete", "acme/widgets#501"),
+    ]
+
+
+def test_run_loop_leaves_claim_label_when_github_issue_review_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github_repo="acme/widgets",
+            github_labels=("ready",),
+            github_claim_label="claimed",
+            github_done_label="done",
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    selection = IssueSelection(
+        issue_file=tmp_path
+        / ".jeeves"
+        / "github-issues"
+        / "acme"
+        / "widgets"
+        / "502.md",
+        text=(
+            "# Issue acme/widgets#502: Add GitHub provider\n\n"
+            "- **Status**: Open\n"
+            "- **Acceptance criteria**:\n"
+            "  - [ ] Ship it\n"
+        ),
+        identity=IssueIdentity(
+            provider_name="github",
+            provider_source="acme/widgets",
+            native_issue_id="502",
+            display_ref="acme/widgets#502",
+        ),
+    )
+    selections = [selection]
+    events: list[tuple[str, str]] = []
+
+    class FakeProvider:
+        def __init__(self, _config: IssueSourceConfig) -> None:
+            pass
+
+        def claim(self, identity: IssueIdentity) -> None:
+            events.append(("claim", str(identity.display_ref)))
+
+        def complete(self, identity: IssueIdentity) -> None:
+            events.append(("complete", str(identity.display_ref)))
+
+    class FailingReviewBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            if request.report_prefixes[0] == "Implemented issue":
+                report = "\n".join(
+                    [
+                        "Implemented issue: Add GitHub provider",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+                return AgentResult(
+                    returncode=0,
+                    report=report,
+                    usage=UsageTotals(total_tokens=1),
+                    elapsed_seconds=0.1,
+                )
+            raise RuntimeError("review failed")
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_for_execution",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot", lambda **_kwargs: ()
+    )
+    monkeypatch.setattr("jeeves_core.github_issues.GitHubIssueProvider", FakeProvider)
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(RuntimeError):
+        run_loop(config, log, tmp_path, FailingReviewBackend(), manifest)
+
+    assert events == [("claim", "acme/widgets#502")]

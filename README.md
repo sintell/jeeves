@@ -45,6 +45,17 @@ Issue directory:
 ./jeeves.py --issues-dir docs/issues instructions.md
 ```
 
+GitHub repository issues:
+
+```sh
+GITHUB_TOKEN=... ./jeeves.py \
+  --github-repo acme/widgets \
+  --github-label ready \
+  --github-claim-label claimed \
+  --github-done-label done \
+  instructions.md
+```
+
 Common options:
 
 - `--model MODEL` to choose opencode model.
@@ -52,6 +63,14 @@ Common options:
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.
 - `--worktree-dir PATH` to run each issue in isolated git worktree.
+
+GitHub provider rules:
+
+- Jeeves requires every configured `--github-label`.
+- Jeeves skips pull requests and issues already carrying claim or done label.
+- Jeeves materializes remote issues into local `.jeeves/github-issues/` workfiles.
+- Jeeves mutates GitHub labels only: claim label before work, done label after successful review.
+- Jeeves never edits remote issue body, comments, state, assignees, milestones, or projects.
 
 Use `./jeeves.py --help` for full option reference.
 

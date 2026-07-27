@@ -9,7 +9,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jeeves_core.issue_identity import issue_identity_key, normalized_issue_file
+from jeeves_core.issue_identity import (
+    IssueIdentity,
+    issue_identity_key,
+    normalized_issue_file,
+)
 
 
 def _utc_now() -> str:
@@ -40,6 +44,10 @@ class IssueLockRecord:
     issue_id: str
     issue_file: str
     issue_title: str
+    provider_name: str | None
+    provider_source: str | None
+    native_issue_id: str | None
+    display_ref: str | None
     run_id: str
     process_id: int
     hostname: str
@@ -101,8 +109,14 @@ class IssueLockManager:
     def lock_dir(self) -> Path:
         return self._lock_dir
 
-    def lock_path_for_issue(self, issue_file: Path, issue_title: str) -> Path:
-        digest = issue_identity_key(issue_file, issue_title)[:16]
+    def lock_path_for_issue(
+        self,
+        issue_file: Path,
+        issue_title: str,
+        *,
+        identity: IssueIdentity | None = None,
+    ) -> Path:
+        digest = issue_identity_key(issue_file, issue_title, identity=identity)[:16]
         slug = _slugify(issue_title)[:48]
         return self._lock_dir / f"{slug}-{digest}.lock.json"
 
@@ -112,13 +126,18 @@ class IssueLockManager:
         issue_file: Path,
         issue_title: str,
         owner: IssueLockOwner,
+        identity: IssueIdentity | None = None,
     ) -> IssueLockLease:
         self._lock_dir.mkdir(parents=True, exist_ok=True)
-        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        lock_path = self.lock_path_for_issue(issue_file, issue_title, identity=identity)
         record = IssueLockRecord(
-            issue_id=issue_identity_key(issue_file, issue_title),
+            issue_id=issue_identity_key(issue_file, issue_title, identity=identity),
             issue_file=normalized_issue_file(issue_file),
             issue_title=issue_title,
+            provider_name=None if identity is None else identity.provider_name,
+            provider_source=None if identity is None else identity.provider_source,
+            native_issue_id=None if identity is None else identity.native_issue_id,
+            display_ref=None if identity is None else identity.display_ref,
             run_id=owner.run_id,
             process_id=owner.process_id,
             hostname=owner.hostname,
@@ -165,6 +184,10 @@ class IssueLockManager:
         issue_file = payload.get("issue_file")
         issue_id = payload.get("issue_id")
         issue_title = payload.get("issue_title")
+        provider_name = payload.get("provider_name")
+        provider_source = payload.get("provider_source")
+        native_issue_id = payload.get("native_issue_id")
+        display_ref = payload.get("display_ref")
         run_id = payload.get("run_id")
         process_id = payload.get("process_id")
         hostname = payload.get("hostname")
@@ -186,6 +209,14 @@ class IssueLockManager:
             issue_id=issue_id,
             issue_file=issue_file,
             issue_title=issue_title,
+            provider_name=provider_name if isinstance(provider_name, str) else None,
+            provider_source=(
+                provider_source if isinstance(provider_source, str) else None
+            ),
+            native_issue_id=(
+                native_issue_id if isinstance(native_issue_id, str) else None
+            ),
+            display_ref=display_ref if isinstance(display_ref, str) else None,
             run_id=run_id,
             process_id=process_id,
             hostname=hostname,
@@ -223,8 +254,9 @@ class IssueLockManager:
         issue_file: Path,
         issue_title: str,
         owner: IssueLockOwner | None = None,
+        identity: IssueIdentity | None = None,
     ) -> IssueLockConflict | None:
-        lock_path = self.lock_path_for_issue(issue_file, issue_title)
+        lock_path = self.lock_path_for_issue(issue_file, issue_title, identity=identity)
         if not lock_path.exists():
             return None
         record = self.read(lock_path)

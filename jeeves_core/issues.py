@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jeeves_core.config import IssueSourceConfig
+from jeeves_core.issue_identity import IssueIdentity
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -32,6 +33,7 @@ class IssueSelection:
     issue_file: Path
     text: str
     lock: IssueLockLease | None = None
+    identity: IssueIdentity | None = None
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,24 @@ def issue_source_description(config: IssueSourceConfig) -> str:
     return config.description()
 
 
+def claim_issue_for_execution(config: IssueSourceConfig, issue: IssueSelection) -> None:
+    if not config.is_github or issue.identity is None:
+        return
+    from jeeves_core.github_issues import GitHubIssueProvider
+
+    GitHubIssueProvider(config).claim(issue.identity)
+
+
+def complete_issue_after_review(
+    config: IssueSourceConfig, issue: IssueSelection
+) -> None:
+    if not config.is_github or issue.identity is None:
+        return
+    from jeeves_core.github_issues import GitHubIssueProvider
+
+    GitHubIssueProvider(config).complete(issue.identity)
+
+
 def planned_issue_snapshot(
     config: IssueSourceConfig,
     *,
@@ -303,6 +323,14 @@ def planned_issue_snapshot(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
+    if config.is_github:
+        return _planned_github_issue_entries(
+            config,
+            limit=limit,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
     if limit is not None and limit <= 0:
         return ()
     files = issue_files(config)
@@ -335,6 +363,8 @@ def planned_issue_snapshot(
 
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
+    if config.is_github:
+        return _next_github_issue_selection(config)
     files = issue_files(config)
     for issues_file in files:
         issue_text = extract_next_issue(issues_file, priority=NEXT_ISSUE_PRIORITY)
@@ -354,6 +384,13 @@ def find_next_issue_with_lock(
     owner: IssueLockOwner,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
+    if config.is_github:
+        return _next_github_issue_selection_with_lock(
+            config,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
     files = issue_files(config)
     priority_result = _locked_issue_conflicts(
         files,
@@ -389,6 +426,13 @@ def find_next_issue_for_planning(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
+    if config.is_github:
+        return _next_github_issue_selection_for_planning(
+            config,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
     files = issue_files(config)
     priority_result = _planned_issue_conflicts(
         files,
@@ -484,6 +528,145 @@ def _planned_issue_entries(
             )
         )
     return tuple(planned)
+
+
+def _github_issue_selection(issue: object, config: IssueSourceConfig) -> IssueSelection:
+    from jeeves_core.github_issues import GitHubIssue, GitHubIssueProvider
+
+    provider = GitHubIssueProvider(config)
+    github_issue = issue
+    if not isinstance(github_issue, GitHubIssue):
+        raise TypeError("expected GitHubIssue")
+    issue_file = provider.issue_file(github_issue)
+    text = provider.materialized_issue_text(github_issue)
+    return IssueSelection(
+        issue_file=issue_file,
+        text=text,
+        identity=github_issue.identity,
+    )
+
+
+def _iter_github_issue_selections(
+    config: IssueSourceConfig,
+) -> tuple[IssueSelection, ...]:
+    from jeeves_core.github_issues import GitHubIssueProvider
+
+    provider = GitHubIssueProvider(config)
+    return tuple(
+        _github_issue_selection(issue, config) for issue in provider.list_open_issues()
+    )
+
+
+def _planned_github_issue_entries(
+    config: IssueSourceConfig,
+    *,
+    limit: int | None,
+    lock_manager: IssueLockManager | None,
+    owner: IssueLockOwner | None,
+    include_issue: IssueSectionFilter | None,
+) -> tuple[PlannedIssueEntry, ...]:
+    if limit is not None and limit <= 0:
+        return ()
+    planned: list[PlannedIssueEntry] = []
+    for source_order, selection in enumerate(
+        _iter_github_issue_selections(config), start=1
+    ):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        if lock_manager is not None:
+            conflict = lock_manager.inspect_conflict(
+                issue_file=selection.issue_file,
+                issue_title=section.display_title,
+                owner=owner,
+                identity=selection.identity,
+            )
+            if conflict is not None:
+                continue
+        planned.append(
+            PlannedIssueEntry(
+                issue_file=selection.issue_file,
+                heading=section.title,
+                display_title=section.display_title,
+                source_order=source_order,
+                status=section.status,
+                acceptance_criteria=section.acceptance_summary,
+            )
+        )
+        if limit is not None and len(planned) >= limit:
+            break
+    return tuple(planned)
+
+
+def _next_github_issue_selection(config: IssueSourceConfig) -> IssueSelection | None:
+    selections = _iter_github_issue_selections(config)
+    return selections[0] if selections else None
+
+
+def _next_github_issue_selection_with_lock(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner,
+    include_issue: IssueSectionFilter | None,
+) -> IssueSelection | None:
+    conflicts: list[IssueLockConflict] = []
+    for selection in _iter_github_issue_selections(config):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        try:
+            lease = lock_manager.acquire(
+                issue_file=selection.issue_file,
+                issue_title=section.display_title,
+                owner=owner,
+                identity=selection.identity,
+            )
+        except IssueLockConflict as error:
+            conflicts.append(error)
+            continue
+        return IssueSelection(
+            issue_file=selection.issue_file,
+            text=selection.text,
+            lock=lease,
+            identity=selection.identity,
+        )
+    if conflicts:
+        raise ActionableIssueLocksError(tuple(conflicts))
+    return None
+
+
+def _next_github_issue_selection_for_planning(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner | None,
+    include_issue: IssueSectionFilter | None,
+) -> IssueSelection | None:
+    conflicts: list[IssueLockConflict] = []
+    for selection in _iter_github_issue_selections(config):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        conflict = lock_manager.inspect_conflict(
+            issue_file=selection.issue_file,
+            issue_title=section.display_title,
+            owner=owner,
+            identity=selection.identity,
+        )
+        if conflict is not None:
+            conflicts.append(conflict)
+            continue
+        return selection
+    if conflicts:
+        raise ActionableIssueLocksError(tuple(conflicts))
+    return None
 
 
 def _issue_entry_available_for_snapshot(

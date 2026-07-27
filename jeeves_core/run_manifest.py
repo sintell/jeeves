@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueIdentity, issue_identity_key
 from jeeves_core.issue_locks import IssueLockLease
 from jeeves_core.issues import AcceptanceCriterionItem
 from jeeves_core.redaction import Redactor, build_redactor
@@ -269,12 +269,14 @@ class RunManifest:
         worktree_branch: str | None = None,
         worktree_path: Path | None = None,
         acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = (),
+        identity: IssueIdentity | None = None,
     ) -> int:
         issues = self._issues()
         issue_id = issue_identity_key(
             issue_file,
             issue_title,
             original_issue_file=original_issue_file,
+            identity=identity,
         )
         status_history = [
             {
@@ -293,6 +295,11 @@ class RunManifest:
             ),
             "execution_issue_file": self._relative_path(issue_file),
             "issue_title": issue_title,
+            "provider_name": None if identity is None else identity.provider_name,
+            "provider_source": None if identity is None else identity.provider_source,
+            "native_issue_id": None if identity is None else identity.native_issue_id,
+            "display_ref": None if identity is None else identity.display_ref,
+            "source_url": None if identity is None else identity.source_url,
             "iteration_number": iteration_number,
             "initial_state": initial_state,
             "current_state": initial_state,

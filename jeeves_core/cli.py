@@ -179,9 +179,7 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
         )
 
     artifact_label = (
-        format_path(lock.artifact_path)
-        if lock.artifact_path is not None
-        else "unknown"
+        format_path(lock.artifact_path) if lock.artifact_path is not None else "unknown"
     )
     stale_reason = lock.stale_reason or "manual inspection required"
     return (
@@ -361,6 +359,11 @@ def _stored_resume_parser(
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--issues-file", type=Path)
     parser.add_argument("--issues-dir", type=Path)
+    parser.add_argument("--github-repo")
+    parser.add_argument("--github-label", action="append", default=[])
+    parser.add_argument("--github-claim-label")
+    parser.add_argument("--github-done-label")
+    parser.add_argument("--github-token-env", action="append", default=[])
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     display_mode_group = parser.add_mutually_exclusive_group()
@@ -513,9 +516,7 @@ def audit_startup_issue_locks(
             + "\n".join(_format_startup_lock_audit_entry(lock) for lock in stale_locks)
         ),
         artifact_paths=tuple(
-            path
-            for lock in stale_locks
-            for path in _startup_lock_artifact_paths(lock)
+            path for lock in stale_locks for path in _startup_lock_artifact_paths(lock)
         ),
     )
     emit_observer_event(
@@ -601,18 +602,38 @@ def _parse_config_args(
 ) -> Config:
     issues_file = args.issues_file
     issues_dir = args.issues_dir
+    github_repo = args.github_repo
+    github_labels = tuple(args.github_label or [])
+    github_token_envs = tuple(args.github_token_env or [])
 
     if issues_file is not None and base_dir is not None:
         issues_file = _resolve_path_arg(str(issues_file), base_dir=base_dir)
     if issues_dir is not None and base_dir is not None:
         issues_dir = _resolve_path_arg(str(issues_dir), base_dir=base_dir)
 
-    if issues_file is not None and issues_dir is not None:
+    configured_sources = sum(
+        1
+        for is_configured in (
+            issues_file is not None,
+            issues_dir is not None,
+            github_repo is not None,
+        )
+        if is_configured
+    )
+    if issues_file is not None and issues_dir is not None and github_repo is None:
         raise argparse.ArgumentError(
             None, "use exactly one of --issues-file or --issues-dir"
         )
+    if configured_sources > 1:
+        raise argparse.ArgumentError(
+            None,
+            (
+                "use exactly one issue source: --issues-file, --issues-dir, "
+                "or --github-repo"
+            ),
+        )
 
-    if issues_file is not None or issues_dir is not None:
+    if issues_file is not None or issues_dir is not None or github_repo is not None:
         if len(args.paths) == 1:
             instruction_file = _resolve_path_arg(args.paths[0], base_dir=base_dir)
         elif allow_legacy_iterations and len(args.paths) == 2:
@@ -626,7 +647,7 @@ def _parse_config_args(
         else:
             raise argparse.ArgumentError(
                 None,
-                "expected INSTRUCTION_FILE with --issues-file or --issues-dir",
+                "expected INSTRUCTION_FILE with configured issue source",
             )
     else:
         if len(args.paths) == 2:
@@ -642,9 +663,7 @@ def _parse_config_args(
                     None, f"argument ITERATIONS: {error}"
                 ) from error
         else:
-            raise argparse.ArgumentError(
-                None, "expected ISSUES_FILE INSTRUCTION_FILE"
-            )
+            raise argparse.ArgumentError(None, "expected ISSUES_FILE INSTRUCTION_FILE")
 
     quality_gates_file = args.quality_gates_file
     if quality_gates_file is not None and base_dir is not None:
@@ -667,6 +686,11 @@ def _parse_config_args(
         issue_source=IssueSourceConfig(
             issues_file=issues_file,
             issues_dir=issues_dir,
+            github_repo=github_repo,
+            github_labels=github_labels,
+            github_claim_label=args.github_claim_label,
+            github_done_label=args.github_done_label,
+            github_token_envs=github_token_envs or ("GITHUB_TOKEN", "GH_TOKEN"),
         ),
         runtime=RuntimeConfig(
             instruction_file=instruction_file,
@@ -1285,6 +1309,27 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument(
         "--issues-dir", type=Path, help="read issues from files in a directory"
     )
+    parser.add_argument("--github-repo", help="read issues from one GitHub repository")
+    parser.add_argument(
+        "--github-label",
+        action="append",
+        default=[],
+        help="required GitHub issue label; repeatable and all labels must match",
+    )
+    parser.add_argument(
+        "--github-claim-label",
+        help="label to add before starting work on selected GitHub issue",
+    )
+    parser.add_argument(
+        "--github-done-label",
+        help="label to add after successful review of selected GitHub issue",
+    )
+    parser.add_argument(
+        "--github-token-env",
+        action="append",
+        default=[],
+        help="environment variable name to read GitHub token from; repeatable",
+    )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     display_mode_group = parser.add_mutually_exclusive_group()
@@ -1350,7 +1395,12 @@ def parse_args(argv: list[str] | None = None) -> Config:
     args = parser.parse_args(argv)
 
     if args.resume is not None:
-        if args.issues_file is not None or args.issues_dir is not None or args.paths:
+        if (
+            args.issues_file is not None
+            or args.issues_dir is not None
+            or args.github_repo is not None
+            or args.paths
+        ):
             parser.error(
                 "--resume cannot be combined with issue source, instruction, "
                 "or iteration arguments"
@@ -1377,7 +1427,19 @@ def validate_config(config: Config) -> None:
             f"{format_path(Path.cwd())}"
         )
 
-    if config.issue_source.issues_file is not None:
+    if config.issue_source.is_github:
+        if not config.issue_source.github_labels:
+            die(
+                "at least one --github-label is required with --github-repo",
+                classification="invalid_config",
+            )
+        if config.issue_source.github_token() is None:
+            die(
+                "no GitHub token found in configured environment variables: "
+                + ", ".join(config.issue_source.github_token_envs),
+                classification="invalid_config",
+            )
+    elif config.issue_source.issues_file is not None:
         if not config.issue_source.issues_file.is_file() or not os.access(
             config.issue_source.issues_file, os.R_OK
         ):
@@ -1401,7 +1463,7 @@ def validate_config(config: Config) -> None:
                 f"{format_path(config.issue_source.issues_dir)}"
             )
     else:
-        die("issues file or issues dir is required")
+        die("issues file, issues dir, or GitHub repo is required")
 
     if not config.runtime.instruction_file.is_file() or not os.access(
         config.runtime.instruction_file, os.R_OK

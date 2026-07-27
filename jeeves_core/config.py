@@ -38,8 +38,27 @@ class WorktreeConfig:
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
+    github_repo: str | None = None
+    github_labels: tuple[str, ...] = ()
+    github_claim_label: str | None = None
+    github_done_label: str | None = None
+    github_token_envs: tuple[str, ...] = ("GITHUB_TOKEN", "GH_TOKEN")
+    github_api_base_url: str = "https://api.github.com"
+
+    @property
+    def is_github(self) -> bool:
+        return self.github_repo is not None
+
+    def github_token(self) -> str | None:
+        for env_name in self.github_token_envs:
+            value = os.environ.get(env_name)
+            if value:
+                return value
+        return None
 
     def issue_files(self) -> list[Path]:
+        if self.is_github:
+            return []
         if self.issues_file is not None:
             return [self.issues_file]
 
@@ -53,6 +72,8 @@ class IssueSourceConfig:
         )
 
     def description(self) -> str:
+        if self.github_repo is not None:
+            return f"GitHub repo {self.github_repo}"
         if self.issues_file is not None:
             return str(self.issues_file)
         if self.issues_dir is not None:
