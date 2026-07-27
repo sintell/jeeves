@@ -12,6 +12,7 @@ from jeeves_core.issue_locks import (
     IssueLockManager,
     IssueLockOwner,
 )
+from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 
 TERMINAL_ISSUE_STATUSES = {
     "closed",
@@ -32,6 +33,7 @@ class IssueSelection:
     issue_file: Path
     text: str
     lock: IssueLockLease | None = None
+    work_context: IssueWorkContext | None = None
 
 
 @dataclass(frozen=True)
@@ -339,11 +341,19 @@ def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     for issues_file in files:
         issue_text = extract_next_issue(issues_file, priority=NEXT_ISSUE_PRIORITY)
         if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
+            return IssueSelection(
+                issue_file=issues_file,
+                text=issue_text,
+                work_context=local_issue_work_context(issues_file),
+            )
     for issues_file in files:
         issue_text = extract_next_issue(issues_file)
         if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
+            return IssueSelection(
+                issue_file=issues_file,
+                text=issue_text,
+                work_context=local_issue_work_context(issues_file),
+            )
     return None
 
 
@@ -546,6 +556,7 @@ def _locked_issue_conflicts(
                     issue_file=issues_file,
                     text=section.text,
                     lock=lease,
+                    work_context=local_issue_work_context(issues_file),
                 ),
                 conflicts=tuple(conflicts),
             )
@@ -587,7 +598,11 @@ def _planned_issue_conflicts(
                 conflicts.append(conflict)
                 continue
             return _IssueLockSearchResult(
-                selection=IssueSelection(issue_file=issues_file, text=section.text),
+                selection=IssueSelection(
+                    issue_file=issues_file,
+                    text=section.text,
+                    work_context=local_issue_work_context(issues_file),
+                ),
                 conflicts=tuple(conflicts),
             )
     return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))

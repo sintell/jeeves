@@ -259,6 +259,8 @@ class RunManifest:
         *,
         issue_file: Path,
         original_issue_file: Path | None = None,
+        issue_provider_type: str = "local",
+        issue_source_ref: str | None = None,
         issue_title: str,
         issue_heading: str | None = None,
         iteration_number: int,
@@ -291,6 +293,8 @@ class RunManifest:
                 if original_issue_file is None
                 else self._relative_path(original_issue_file)
             ),
+            "issue_provider_type": issue_provider_type,
+            "issue_source_ref": issue_source_ref,
             "execution_issue_file": self._relative_path(issue_file),
             "issue_title": issue_title,
             "iteration_number": iteration_number,
@@ -341,6 +345,8 @@ class RunManifest:
                     if original_issue_file is None
                     else self._relative_path(original_issue_file)
                 ),
+                "issue_provider_type": issue_provider_type,
+                "issue_source_ref": issue_source_ref,
                 "execution_issue_file": self._relative_path(issue_file),
                 "selected_branch": selected_branch,
                 "selected_commit": selected_commit,

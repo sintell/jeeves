@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
@@ -28,11 +29,16 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
         ]
     )
 
-    prompt = build_prompt(instruction_file, issue_file, issue_text)
+    prompt = build_prompt(
+        instruction_file, local_issue_work_context(issue_file), issue_text
+    )
 
     assert "Task-handling instructions:" in prompt
     assert "Line one\nImplemented issue: <selected issue title>" in prompt
-    assert f"Issue file path: {issue_file}" in prompt
+    assert f"Issue file path: {issue_file.resolve()}" in prompt
+    assert f"Issue source ref: {issue_file}" in prompt
+    assert "Issue provider type: local" in prompt
+    assert f"Editable workfile path: {issue_file.resolve()}" in prompt
     assert issue_text in prompt
     assert "Implemented issue" in prompt
     assert IMPLEMENTATION_REPORT_PREFIXES == ("Implemented issue",)
@@ -51,11 +57,69 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         ]
     )
 
-    prompt = build_review_prompt(issue_file, issue_text)
+    prompt = build_review_prompt(local_issue_work_context(issue_file), issue_text)
 
     assert "Review only the latest commit on the current branch (HEAD)." in prompt
     assert "- [ ] [Review note] <fix needed>" in prompt
-    assert f"Issue file path: {issue_file}" in prompt
+    assert f"Issue file path: {issue_file.resolve()}" in prompt
     assert issue_text in prompt
     assert "Reviewed issue: <selected issue title>" in prompt
     assert REVIEW_REPORT_PREFIXES == ("Reviewed issue",)
+
+
+def test_build_prompt_for_remote_provider_targets_local_workfile_only(
+    tmp_path: Path,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    workfile = tmp_path / "materialized-issue.md"
+    issue_text = "# Issue 87: Provider prompt\n"
+
+    prompt = build_prompt(
+        instruction_file,
+        IssueWorkContext(
+            provider_type="github",
+            source_display_ref="github:org/repo#87",
+            editable_workfile=workfile,
+            source_issue_file=None,
+        ),
+        issue_text,
+    )
+
+    assert "update only the local issue workfile" in prompt
+    assert "Issue source ref: github:org/repo#87" in prompt
+    assert "Issue provider type: github" in prompt
+    assert f"Editable workfile path: {workfile}" in prompt
+    assert (
+        "Do not update the remote issue body, status, comments, or description."
+        in prompt
+    )
+    assert "Do not add labels to the remote issue; the harness owns labels." in prompt
+
+
+def test_build_review_prompt_for_remote_provider_prohibits_remote_issue_updates(
+    tmp_path: Path,
+) -> None:
+    workfile = tmp_path / "materialized-issue.md"
+    issue_text = "# Issue 87: Provider prompt\n"
+
+    prompt = build_review_prompt(
+        IssueWorkContext(
+            provider_type="github",
+            source_display_ref="github:org/repo#87",
+            editable_workfile=workfile,
+            source_issue_file=None,
+        ),
+        issue_text,
+    )
+
+    assert (
+        "Only update the provided issue section in the local workfile when needed."
+        in prompt
+    )
+    assert (
+        "Update only the local workfile. Do not update the remote issue body, "
+        "status, comments, or description."
+        in prompt
+    )
+    assert "Do not add labels to the remote issue; the harness owns labels." in prompt

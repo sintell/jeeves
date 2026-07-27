@@ -27,6 +27,7 @@ from jeeves_core.issue_locks import (
     IssueLockManager,
     IssueLockOwner,
 )
+from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.issues import (
     IssueSection,
     IssueSelection,
@@ -115,6 +116,7 @@ class ResumePlan:
     issue_index: int
     iteration_number: int
     issue_file: Path
+    issue_work_context: IssueWorkContext
     issue_heading: str
     issue_title: str
     issue_text: str
@@ -125,7 +127,7 @@ class ResumePlan:
 @dataclass(frozen=True)
 class StageSpec:
     name: str
-    prompt_builder: Callable[[Config, Path, str], str]
+    prompt_builder: Callable[[Config, IssueWorkContext, str], str]
     expected_report_prefixes: tuple[str, ...]
     artifact_slug: str
     requires_issue_reload: bool
@@ -166,6 +168,7 @@ class IterationStateMachine:
     issue_title: str
     issue_heading: str
     issue_file: Path
+    issue_work_context: IssueWorkContext
     original_issue_file: Path | None
     execution_issue_file: Path
     log: LogWriter
@@ -203,6 +206,7 @@ class IterationStateMachine:
                 run_id=self.manifest.run_id,
                 iteration_number=self.iteration_number,
                 issue_file=self.issue_file,
+                issue_work_context=self.issue_work_context,
                 original_issue_file=self.original_issue_file,
                 execution_issue_file=self.execution_issue_file,
                 issue_title=self.issue_title,
@@ -215,16 +219,16 @@ class IterationStateMachine:
 
 
 def _build_implementation_stage_prompt(
-    config: Config, issue_file: Path, issue_text: str
+    config: Config, issue_work_context: IssueWorkContext, issue_text: str
 ) -> str:
-    return build_prompt(config.runtime.instruction_file, issue_file, issue_text)
+    return build_prompt(config.runtime.instruction_file, issue_work_context, issue_text)
 
 
 def _build_review_stage_prompt(
-    config: Config, issue_file: Path, issue_text: str
+    config: Config, issue_work_context: IssueWorkContext, issue_text: str
 ) -> str:
     del config
-    return build_review_prompt(issue_file, issue_text)
+    return build_review_prompt(issue_work_context, issue_text)
 
 
 def _validate_implementation_stage_report(
@@ -731,6 +735,7 @@ def emit_failure_event(
     manifest: RunManifest,
     iteration_number: int | None,
     issue_file: Path | None,
+    issue_work_context: IssueWorkContext | None,
     issue_title: str | None,
     stage_name: str | None,
     classification: str | None,
@@ -745,6 +750,7 @@ def emit_failure_event(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=issue_work_context,
             issue_title=issue_title,
             stage_name=stage_name,
             status="failed",
@@ -761,6 +767,7 @@ def emit_interruption_event(
     manifest: RunManifest,
     iteration_number: int | None,
     issue_file: Path | None,
+    issue_work_context: IssueWorkContext | None,
     issue_title: str | None,
     stage_name: str | None,
     message: str,
@@ -774,6 +781,7 @@ def emit_interruption_event(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=issue_work_context,
             issue_title=issue_title,
             stage_name=stage_name,
             status="interrupted",
@@ -814,12 +822,44 @@ def resolve_repository_commit(repository_root: Path, commit: str) -> str | None:
     return resolve_git_commit(repository_root, commit)
 
 
-def resolve_issue_paths(
-    issue_file: Path, execution: WorktreeExecution
-) -> tuple[Path, Path | None]:
-    if not execution.enabled:
-        return issue_file, issue_file
-    return execution.map_path(issue_file), issue_file.resolve()
+def _workfile_is_inside_repository(issue_file: Path, repository_root: Path) -> bool:
+    try:
+        issue_file.resolve().relative_to(repository_root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def resolve_issue_work_context(
+    work_context: IssueWorkContext, execution: WorktreeExecution
+) -> tuple[IssueWorkContext, Path | None]:
+    editable_workfile = work_context.editable_workfile.resolve()
+    source_issue_file = (
+        None
+        if work_context.source_issue_file is None
+        else work_context.source_issue_file.resolve()
+    )
+    if not execution.enabled or not _workfile_is_inside_repository(
+        editable_workfile, execution.repository_root
+    ):
+        return (
+            IssueWorkContext(
+                provider_type=work_context.provider_type,
+                source_display_ref=work_context.source_display_ref,
+                editable_workfile=editable_workfile,
+                source_issue_file=source_issue_file,
+            ),
+            source_issue_file,
+        )
+    return (
+        IssueWorkContext(
+            provider_type=work_context.provider_type,
+            source_display_ref=work_context.source_display_ref,
+            editable_workfile=execution.map_path(editable_workfile),
+            source_issue_file=source_issue_file,
+        ),
+        source_issue_file,
+    )
 
 
 def recorded_manifest_path(manifest: RunManifest, value: object) -> Path | None:
@@ -973,6 +1013,7 @@ def validate_resume_plan(
     issue_file = issue_file.resolve()
 
     original_issue_value = issue_entry.get("original_issue_file")
+    original_issue_file: Path | None = None
     identity_issue_file = issue_file
     validation_issue_file = issue_file
     if isinstance(original_issue_value, str) and original_issue_value:
@@ -1013,6 +1054,23 @@ def validate_resume_plan(
             "resume_issue_identity_mismatch",
             "manifest selected issue identity no longer matches configured issue file",
         )
+
+    issue_provider_type_value = issue_entry.get("issue_provider_type")
+    issue_source_ref_value = issue_entry.get("issue_source_ref")
+    issue_work_context = IssueWorkContext(
+        provider_type=(
+            issue_provider_type_value
+            if isinstance(issue_provider_type_value, str) and issue_provider_type_value
+            else "local"
+        ),
+        source_display_ref=(
+            issue_source_ref_value
+            if isinstance(issue_source_ref_value, str) and issue_source_ref_value
+            else str(original_issue_file or issue_file)
+        ),
+        editable_workfile=issue_file,
+        source_issue_file=original_issue_file or issue_file,
+    )
 
     stages = issue_entry.get("stages")
     if not isinstance(stages, list):
@@ -1074,6 +1132,7 @@ def validate_resume_plan(
         issue_index=len(manifest.selected_issues) - 1,
         iteration_number=iteration_number_value,
         issue_file=issue_file,
+        issue_work_context=issue_work_context,
         issue_heading=issue_heading,
         issue_title=issue_title_value,
         issue_text=issue_text,
@@ -1093,8 +1152,14 @@ def refresh_manifest_issue_acceptance_criteria(
     manifest: RunManifest,
     *,
     issue_index: int,
-    issue_text: str,
+    issue_work_context: IssueWorkContext,
+    issue_heading: str,
 ) -> None:
+    issue_text = extract_issue_by_title(
+        issue_work_context.editable_workfile, issue_heading
+    )
+    if issue_text is None:
+        return
     acceptance_items = parse_issue_text(issue_text).acceptance_criteria_items
     manifest.record_issue_acceptance_criteria(
         issue_index, acceptance_criteria_items=acceptance_items
@@ -1118,11 +1183,16 @@ def load_resume_issue_text(issue_file: Path, issue_heading: str) -> str:
     return issue_text
 
 
-def load_stage_issue_text(spec: StageSpec, issue_file: Path, issue_heading: str) -> str:
-    issue_text = extract_issue_by_title(issue_file, issue_heading)
+def load_stage_issue_text(
+    spec: StageSpec, issue_work_context: IssueWorkContext, issue_heading: str
+) -> str:
+    issue_text = extract_issue_by_title(
+        issue_work_context.editable_workfile, issue_heading
+    )
     if issue_text is None:
         die(
-            f"completed issue section disappeared before {spec.name}: {issue_heading}",
+            "completed issue section disappeared before "
+            f"{spec.name}: {issue_heading}",
             classification="internal_error",
             issue_title=issue_heading_title(issue_heading)[1],
             stage=spec.name,
@@ -1402,6 +1472,7 @@ def run_quality_gates_stage(
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
             message="interrupted during quality_gates",
@@ -1426,6 +1497,7 @@ def run_quality_gates_stage(
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
             message="interrupted during quality_gates",
@@ -1444,6 +1516,7 @@ def run_quality_gates_stage(
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
             classification=error.details.classification,
@@ -1467,6 +1540,7 @@ def run_quality_gates_stage(
             manifest=manifest,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
             classification="internal_error",
@@ -1515,6 +1589,7 @@ def run_stage(
     backend: AgentBackend,
     iteration_number: int,
     issue_file: Path,
+    issue_work_context: IssueWorkContext,
     issue_heading: str,
     issue_title: str,
     issue_text: str,
@@ -1556,7 +1631,7 @@ def run_stage(
             attempt_number=attempt_number,
         )
     )
-    prompt = spec.prompt_builder(config, issue_file, issue_text)
+    prompt = spec.prompt_builder(config, issue_work_context, issue_text)
     if persisted_result is None:
         prompt_snapshot.write_text(prompt, encoding="utf-8")
         manifest.record_stage_start(
@@ -1574,6 +1649,7 @@ def run_stage(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=issue_work_context,
             original_issue_file=original_issue_file,
             execution_issue_file=execution_issue_file,
             issue_title=issue_title,
@@ -1667,6 +1743,7 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    issue_work_context=issue_work_context,
                     original_issue_file=original_issue_file,
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
@@ -1717,6 +1794,7 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    issue_work_context=issue_work_context,
                     original_issue_file=original_issue_file,
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
@@ -1767,6 +1845,7 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    issue_work_context=issue_work_context,
                     original_issue_file=original_issue_file,
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
@@ -1845,6 +1924,7 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    issue_work_context=issue_work_context,
                     original_issue_file=original_issue_file,
                     execution_issue_file=execution_issue_file,
                     issue_title=issue_title,
@@ -1907,6 +1987,7 @@ def run_stage(
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
                     issue_file=issue_file,
+                    issue_work_context=issue_work_context,
                     issue_title=issue_title,
                     issue_heading=issue_heading,
                     stage_name=spec.name,
@@ -1956,6 +2037,7 @@ def run_stage(
                 run_id=manifest.run_id,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 original_issue_file=original_issue_file,
                 execution_issue_file=execution_issue_file,
                 issue_title=issue_title,
@@ -1992,6 +2074,7 @@ def run_iteration(
     issue_lock: IssueLockLease | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    issue_work_context: IssueWorkContext | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -2003,9 +2086,11 @@ def run_iteration(
             cwd=Path.cwd(),
             execution_cwd=Path.cwd(),
             command_line_inputs=[],
-        )
+    )
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    original_issue_file = issue_file.resolve()
+    selected_issue_work_context = (
+        issue_work_context or local_issue_work_context(issue_file)
+    )
     worktree_execution = prepare_worktree_execution(
         worktree_config=config.runtime.worktree,
         original_cwd=manifest.cwd,
@@ -2013,9 +2098,11 @@ def run_iteration(
         issue_heading=issue_heading,
         base_ref=cast(str, _invoke_git_reader(current_git_commit, manifest.cwd)),
     )
-    issue_file, recorded_original_issue_file = resolve_issue_paths(
-        original_issue_file, worktree_execution
-    )
+    (
+        selected_issue_work_context,
+        recorded_original_issue_file,
+    ) = resolve_issue_work_context(selected_issue_work_context, worktree_execution)
+    issue_file = selected_issue_work_context.editable_workfile
     manifest.record_execution_context(
         execution_cwd=worktree_execution.execution_cwd,
         worktree_path=worktree_execution.worktree_path,
@@ -2033,6 +2120,8 @@ def run_iteration(
     issue_index = manifest.record_issue_selection(
         issue_file=issue_file,
         original_issue_file=recorded_original_issue_file,
+        issue_provider_type=selected_issue_work_context.provider_type,
+        issue_source_ref=selected_issue_work_context.source_display_ref,
         issue_title=selected_issue_title,
         issue_heading=issue_heading,
         iteration_number=iteration_number,
@@ -2052,6 +2141,7 @@ def run_iteration(
             run_id=manifest.run_id,
             iteration_number=iteration_number,
             issue_file=issue_file,
+            issue_work_context=selected_issue_work_context,
             original_issue_file=recorded_original_issue_file,
             execution_issue_file=issue_file,
             issue_title=selected_issue_title,
@@ -2072,13 +2162,14 @@ def run_iteration(
                 issue_file=issue_file,
                 issue_text=(
                     issue_text
-                    if issue_file == original_issue_file
+                    if issue_file == selected_issue_work_context.source_issue_file
                     else load_stage_issue_text(
-                        stage_specs()[0], issue_file, issue_heading
+                        stage_specs()[0], selected_issue_work_context, issue_heading
                     )
                 ),
                 issue_heading=issue_heading,
                 selected_issue_title=selected_issue_title,
+                issue_work_context=selected_issue_work_context,
                 manifest=manifest,
                 issue_index=issue_index,
                 start_stage_index=0,
@@ -2102,6 +2193,7 @@ def run_selected_iteration(
     backend: AgentBackend,
     iteration_number: int,
     issue_file: Path,
+    issue_work_context: IssueWorkContext,
     issue_text: str,
     issue_heading: str,
     selected_issue_title: str,
@@ -2116,6 +2208,7 @@ def run_selected_iteration(
         selected_issue_title,
         issue_heading,
         issue_file,
+        issue_work_context,
         *observer_issue_paths(manifest, issue_index, issue_file),
         log,
         manifest,
@@ -2183,7 +2276,7 @@ def run_selected_iteration(
             state_machine.transition(running_stage_state(spec), stage_name=spec.name)
             if spec.requires_issue_reload:
                 stage_issue_text = load_stage_issue_text(
-                    spec, issue_file, issue_heading
+                    spec, issue_work_context, issue_heading
                 )
             run_stage(
                 spec=spec,
@@ -2193,6 +2286,7 @@ def run_selected_iteration(
                 backend=backend,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 issue_heading=issue_heading,
                 issue_title=selected_issue_title,
                 issue_text=stage_issue_text,
@@ -2201,13 +2295,12 @@ def run_selected_iteration(
                 observer=observer,
                 interruption_is_teardown_caused=interruption_is_teardown_caused,
             )
-            updated_issue_text = extract_issue_by_title(issue_file, issue_heading)
-            if updated_issue_text is not None:
-                refresh_manifest_issue_acceptance_criteria(
-                    manifest,
-                    issue_index=issue_index,
-                    issue_text=updated_issue_text,
-                )
+            refresh_manifest_issue_acceptance_criteria(
+                manifest,
+                issue_index=issue_index,
+                issue_work_context=issue_work_context,
+                issue_heading=issue_heading,
+            )
             if spec.name == "implementation":
                 run_quality_gates_stage(
                     config=config,
@@ -2238,6 +2331,7 @@ def run_selected_iteration(
                 manifest=manifest,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 issue_title=selected_issue_title,
                 stage_name=spec.name,
                 message=f"interrupted during {spec.name}",
@@ -2265,6 +2359,7 @@ def run_selected_iteration(
                 manifest=manifest,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 issue_title=selected_issue_title,
                 stage_name=spec.name,
                 message=f"interrupted during {spec.name}",
@@ -2285,6 +2380,7 @@ def run_selected_iteration(
                 manifest=manifest,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 issue_title=selected_issue_title,
                 stage_name=spec.name,
                 classification=error.details.classification,
@@ -2308,6 +2404,7 @@ def run_selected_iteration(
                 manifest=manifest,
                 iteration_number=iteration_number,
                 issue_file=issue_file,
+                issue_work_context=issue_work_context,
                 issue_title=selected_issue_title,
                 stage_name=spec.name,
                 classification="internal_error",
@@ -2337,6 +2434,7 @@ def resume_iteration(
         backend=backend,
         iteration_number=plan.iteration_number,
         issue_file=plan.issue_file,
+        issue_work_context=plan.issue_work_context,
         issue_text=plan.issue_text,
         issue_heading=plan.issue_heading,
         selected_issue_title=plan.issue_title,
@@ -2408,6 +2506,7 @@ def run_loop(
                     backend=backend,
                     iteration_number=resume_plan.iteration_number,
                     issue_file=resume_plan.issue_file,
+                    issue_work_context=resume_plan.issue_work_context,
                     issue_text=resume_plan.issue_text,
                     issue_heading=resume_plan.issue_heading,
                     selected_issue_title=resume_plan.issue_title,
@@ -2495,6 +2594,7 @@ def run_loop(
             issue.lock,
             observer,
             interruption_is_teardown_caused,
+            issue_work_context=issue.work_context,
         )
         completed += 1
         manifest.record_completed_iterations(completed)
