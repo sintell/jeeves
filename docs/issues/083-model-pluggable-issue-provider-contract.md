@@ -1,14 +1,14 @@
 # Issue 83: Model pluggable issue provider contract
 
 - **Type**: Architecture
-- **Status**: Open
+- **Status**: Closed
 - **Priority**: Next
 - **Related issues**: Builds on Issue 6 and Issue 17. Unblocks the local provider migration in Issue 84, provider identity persistence in Issue 85, workfile handling in Issue 86, loop integration in Issue 87, and all remote providers.
 - **Problem**: Jeeves currently treats an issue as `Path + markdown text`. That works for local Markdown but cannot represent GitHub, Forgejo, or JIRA issues without leaking fake paths into locks, manifests, resume validation, TUI identity, and prompts.
 - **What to build**: Add provider-neutral issue domain types and a provider protocol. The core contract must represent stable issue identity, provider/source metadata, display labels, optional local file paths, labels, source order, parsed acceptance criteria, and a materialized work context for execution.
 - **Nuances**: Provider identity must not depend on mutable titles. Local Markdown needs a compatibility path so existing issue files and current parser behavior survive unchanged. Remote issue refs must be JSON-serializable and safe to store in manifests and lock records. The first implementation should be internal and typed; do not support third-party plugin loading yet. Avoid network dependencies in this issue.
-- **Action plan**: Add provider-neutral issue reference, task, work-context, and provider protocol types in core issue module boundaries; adapt current local Markdown selection/snapshot flow to populate those types without changing parser behavior or local ordering; add plain-dict serialization and identity coverage for local, GitHub, Forgejo, and JIRA refs; run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added internal `IssueRef`, `IssueTask`, `IssueWorkContext`, and `IssueProvider` contract types in `jeeves_core/issues.py`; adapted local Markdown selection and planned snapshot code to populate provider-neutral task/work-context data while keeping existing file/text behavior and ordering unchanged; added provider ref serialization and stable-identity coverage for local, GitHub, Forgejo, and JIRA refs in `tests/test_issues.py`; passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Action plan**: Remove markdown-specific `IssueSection` from provider-neutral `IssueTask` by replacing it with parser-neutral issue metadata fields while keeping current local selection and snapshot behavior unchanged; add regression coverage that `IssueTask` exposes provider-neutral parsed text and acceptance data without carrying local parser types; run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added internal `IssueRef`, `IssueTask`, `IssueWorkContext`, and `IssueProvider` contract types in `jeeves_core/issues.py`; adapted local Markdown selection and planned snapshot code to populate provider-neutral task/work-context data while keeping existing file/text behavior and ordering unchanged; added provider ref serialization and stable-identity coverage for local, GitHub, Forgejo, and JIRA refs in `tests/test_issues.py`; removed markdown-specific `IssueSection` from `IssueTask` by storing parser-neutral body text plus existing issue text and acceptance summary instead; extended `tests/test_issues.py` with regression coverage for parser-neutral task fields; passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] `IssueRef` or equivalent exists with provider name, provider source, native issue id, stable key, and human display reference.
   - [x] `IssueTask` or equivalent exists for planned/selectable issue metadata including title, status, priority, labels, source order, parsed issue text, acceptance summary, and optional source URL.
@@ -21,4 +21,5 @@
   - [x] `poetry run pytest tests/test_issues.py` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Remove markdown-specific `IssueSection` from the provider-neutral `IssueTask` contract and replace it with parser-neutral fields so remote providers do not depend on local markdown parser types.
 - **Non-goals**: Do not implement GitHub, Forgejo, or JIRA network access. Do not change CLI flags. Do not migrate manifests or locks in this issue.

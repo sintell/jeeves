@@ -406,9 +406,19 @@ def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
     assert planned[0].task is not None
     assert planned[0].task.title == "Normal task"
     assert planned[0].task.issue_ref.display_ref == "Issue 1"
+    assert planned[0].task.body_text == (
+        "\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Done task\n"
+        "  - [ ] Remaining task\n"
+        "  - [ ] [Review note] Follow-up note\n"
+        "\n"
+    )
     assert planned[0].task.source_order == 1
     assert planned[0].task.issue_text.startswith("# Issue 1: Normal task\n")
     assert planned[0].task.acceptance_summary == planned[0].acceptance_criteria
+    assert not hasattr(planned[0].task, "parsed_issue")
 
 
 def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source(

@@ -218,11 +218,11 @@ class IssueTask:
     issue_ref: IssueRef
     heading: str
     title: str
+    body_text: str
     status: str | None
     priority: str | None
     labels: tuple[str, ...]
     source_order: int
-    parsed_issue: IssueSection
     issue_text: str
     acceptance_summary: AcceptanceCriteriaSummary
     source_url: str | None = None
@@ -318,11 +318,11 @@ def local_issue_task(
         issue_ref=issue_ref,
         heading=section.title,
         title=section.display_title,
+        body_text=section.body,
         status=section.status,
         priority=section.priority,
         labels=(),
         source_order=source_order,
-        parsed_issue=section,
         issue_text=section.text,
         acceptance_summary=section.acceptance_summary,
     )
