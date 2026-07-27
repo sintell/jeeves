@@ -130,6 +130,7 @@ def make_config(
 class ResumableIssueSourceConfig(IssueSourceConfig):
     completion_marker: Path | None = None
     expected_manifest_path: Path | None = None
+    provider_token: str | None = None
 
     def resume_issue_lifecycle(self, resumed_manifest: RunManifest) -> IssueLifecycle:
         if self.expected_manifest_path is not None:
@@ -137,7 +138,12 @@ class ResumableIssueSourceConfig(IssueSourceConfig):
 
         def complete() -> None:
             if self.completion_marker is not None:
-                self.completion_marker.write_text("complete\n", encoding="utf-8")
+                lines = ["complete"]
+                if self.provider_token is not None:
+                    lines.append(self.provider_token)
+                self.completion_marker.write_text(
+                    "\n".join(lines) + "\n", encoding="utf-8"
+                )
 
         return IssueLifecycle(complete=complete)
 
@@ -7738,6 +7744,136 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
 
     assert main(["--resume", str(manifest.path)]) == 0
     assert completion_marker.read_text(encoding="utf-8") == "complete\n"
+
+
+def test_resume_manifest_keeps_issue_source_auth_unredacted_for_resume(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "089-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+        redactor=cli_module.build_redactor((r"TOPSECRET-\d+",)),
+    )
+    manifest.record_issue_source_config(
+        ResumableIssueSourceConfig(
+            issues_file=issue_file,
+            issues_dir=None,
+            provider_token="TOPSECRET-42",
+        )
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add remote label claim lifecycle",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    manifest.record_issue_failure(
+        issue_index,
+        failure_category="note",
+        failure_message="custom marker TOPSECRET-42",
+    )
+
+    stored_data = json.loads(manifest.path.read_text(encoding="utf-8"))
+    assert stored_data["selected_issues"][0]["failure_message"] == (
+        "custom marker [REDACTED]"
+    )
+    assert stored_data["issue_source"]["fields"]["provider_token"] == "TOPSECRET-42"
+
+    restored_config = cli_module._config_from_resume_manifest(
+        RunManifest.load(manifest.path),
+        resume_manifest=manifest.path,
+        dry_run=False,
+        dry_run_artifact_dir=None,
+        on_error=lambda message: pytest.fail(message),
+    )
+
+    assert isinstance(restored_config.issue_source, ResumableIssueSourceConfig)
+    assert restored_config.issue_source.provider_token == "TOPSECRET-42"
+
+
+def test_main_resume_keeps_issue_source_auth_when_rehydrating_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "089-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+        redactor=cli_module.build_redactor((r"TOPSECRET-\d+",)),
+    )
+    completion_marker = tmp_path / "completion-marker.txt"
+    manifest.record_issue_source_config(
+        ResumableIssueSourceConfig(
+            issues_file=issue_file,
+            issues_dir=None,
+            completion_marker=completion_marker,
+            expected_manifest_path=manifest.path,
+            provider_token="TOPSECRET-42",
+        )
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.observer: object | None = None
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        _tmp_dir: Path,
+        _backend: object,
+        _manifest: RunManifest,
+        _resume_plan: object = None,
+        **kwargs: object,
+    ) -> int:
+        assert isinstance(_config.issue_source, ResumableIssueSourceConfig)
+        assert _config.issue_source.provider_token == "TOPSECRET-42"
+        lifecycle = cast(IssueLifecycle | None, kwargs.get("issue_lifecycle"))
+        assert lifecycle is not None
+        lifecycle.complete()
+        return 1
+
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.validate_resume_plan", lambda *_args: object())
+    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+
+    assert main(["--resume", str(manifest.path)]) == 0
+    assert completion_marker.read_text(encoding="utf-8") == "complete\nTOPSECRET-42\n"
 
 
 def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(

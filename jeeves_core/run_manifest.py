@@ -204,9 +204,16 @@ class RunManifest:
         self._redactor = redactor
         self._timeline.set_redactor(redactor)
 
+    def _redacted_write_data(self) -> dict[str, object]:
+        payload = cast(dict[str, object], self._redactor.redact_object(self._data))
+        issue_source_payload = self._data.get("issue_source")
+        if issue_source_payload is not None:
+            payload["issue_source"] = issue_source_payload
+        return payload
+
     def _write(self) -> None:
         tmp_path = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
-        payload = json.dumps(self._redactor.redact_object(self._data), indent=2) + "\n"
+        payload = json.dumps(self._redacted_write_data(), indent=2) + "\n"
         try:
             with tmp_path.open("w", encoding="utf-8") as handle:
                 handle.write(payload)
