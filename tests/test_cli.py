@@ -2162,6 +2162,56 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     assert plain_config.runtime.resume_manifest is None
 
 
+def test_auto_resume_startup_rejects_remote_provider_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "070-issue.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text(
+        "# Issue 70: Recover remote stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "recovery-remote",
+        issue_file=issue_file,
+        issue_title="Recover remote stale lock",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            str(instruction_file),
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "Recover remote stale lock"),
+        issue_file=issue_file,
+        issue_title="Recover remote stale lock",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_module.auto_resume_startup_issue_locks(
+            tmp_path,
+            observer=CollectingObserver(),
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for GitHub "
+        "repository; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
+    )
+
+
 def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2778,6 +2828,84 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     assert [event.event_type for event in observer.events].count("backend_text") == 2
     assert (
         [event.event_type for event in observer.events].count("session_finished") == 2
+    )
+
+
+def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "071-issue.md"
+    issue_file.write_text(
+        "# Issue 71: TUI remote recover\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "tui-remote-recovery",
+        issue_file=issue_file,
+        issue_title="TUI remote recover",
+        instruction_file=instruction_file,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            str(instruction_file),
+        ],
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "TUI remote recover"),
+        issue_file=issue_file,
+        issue_title="TUI remote recover",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        del state_store
+
+        def run_callback(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_callback,
+        )
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+    assert excinfo.value.code == 1
+    assert (
+        "remote issue provider execution is not implemented yet for GitHub "
+        "repository; use --issues-file or --issues-dir for execution and dry-run"
+        in capsys.readouterr().err
     )
 
 

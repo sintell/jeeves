@@ -1776,6 +1776,7 @@ def _run_configured_main(
     command_line_inputs: list[str] | None = None,
     cancellation_handle: BackendCancellationHandle | None = None,
 ) -> int:
+    validate_runtime_issue_source_support(config)
     if command_line_inputs is None:
         command_line_inputs = list(sys.argv[1:])
     log_file = Path.cwd() / "jeeves.log"
