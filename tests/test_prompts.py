@@ -35,7 +35,7 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
 
     assert "Task-handling instructions:" in prompt
     assert "Line one\nImplemented issue: <selected issue title>" in prompt
-    assert f"Issue file path: {issue_file.resolve()}" in prompt
+    assert f"Issue file path: {issue_file}" in prompt
     assert f"Issue source ref: {issue_file}" in prompt
     assert "Issue provider type: local" in prompt
     assert f"Editable workfile path: {issue_file.resolve()}" in prompt
@@ -61,10 +61,32 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 
     assert "Review only the latest commit on the current branch (HEAD)." in prompt
     assert "- [ ] [Review note] <fix needed>" in prompt
-    assert f"Issue file path: {issue_file.resolve()}" in prompt
+    assert f"Issue file path: {issue_file}" in prompt
     assert issue_text in prompt
     assert "Reviewed issue: <selected issue title>" in prompt
     assert REVIEW_REPORT_PREFIXES == ("Reviewed issue",)
+
+
+def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_absolute(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("Line one\n", encoding="utf-8")
+    repo = tmp_path / "repo"
+    (repo / "docs" / "issues").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    issue_file = Path("docs/issues/087.md")
+    issue_text = "# Issue 87: Prompt path\n"
+
+    prompt = build_prompt(
+        instruction_file,
+        local_issue_work_context(issue_file),
+        issue_text,
+    )
+
+    assert f"Issue file path: {issue_file}" in prompt
+    assert f"Issue file path: {(repo / issue_file).resolve()}" not in prompt
+    assert f"Editable workfile path: {(repo / issue_file).resolve()}" in prompt
 
 
 def test_build_prompt_for_remote_provider_targets_local_workfile_only(

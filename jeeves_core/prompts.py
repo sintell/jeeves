@@ -15,7 +15,7 @@ def _issue_work_context_lines(work_context: IssueWorkContext) -> list[str]:
         f"Editable workfile path: {work_context.editable_workfile}",
     ]
     if work_context.is_local_provider:
-        lines.insert(0, f"Issue file path: {work_context.editable_workfile}")
+        lines.insert(0, f"Issue file path: {work_context.source_display_ref}")
     return lines
 
 
