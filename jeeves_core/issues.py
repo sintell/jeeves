@@ -197,6 +197,7 @@ class IssueSelection:
     task: IssueTask | None = None
     work_context: IssueWorkContext | None = None
     lock: IssueLockLease | None = None
+    ref: "LocalMarkdownIssueRef | None" = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,14 @@ class PlannedIssueEntry:
     status: str | None
     acceptance_criteria: AcceptanceCriteriaSummary
     task: IssueTask | None = None
+    ref: "LocalMarkdownIssueRef | None" = None
+
+
+@dataclass(frozen=True)
+class LocalMarkdownIssueRef:
+    issue_file: Path
+    heading: str
+    title: str
 
 
 @dataclass(frozen=True)
@@ -520,11 +529,11 @@ def find_issue_section_by_heading_in_text(
 
 
 def issue_files(config: IssueSourceConfig) -> list[Path]:
-    return config.issue_files()
+    return list(local_markdown_issue_provider(config).issue_files())
 
 
 def issue_source_description(config: IssueSourceConfig) -> str:
-    return config.description()
+    return local_markdown_issue_provider(config).description()
 
 
 def planned_issue_snapshot(
@@ -535,63 +544,16 @@ def planned_issue_snapshot(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
-    if limit is not None and limit <= 0:
-        return ()
-    files = issue_files(config)
-    priority_entries = list(
-        _planned_issue_entries(
-            files,
-            priority=NEXT_ISSUE_PRIORITY,
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
+    return local_markdown_issue_provider(config).planned_issue_snapshot(
+        limit=limit,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
     )
-    if limit is not None and len(priority_entries) >= limit:
-        return tuple(priority_entries[:limit])
-
-    general_entries = list(
-        _planned_issue_entries(
-            files,
-            priority=None,
-            skip_priority=True,
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    )
-    entries = priority_entries + general_entries
-    if limit is None:
-        return tuple(entries)
-    return tuple(entries[:limit])
 
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
-    files = issue_files(config)
-    for priority, skip_priority in ((NEXT_ISSUE_PRIORITY, False), (None, True)):
-        for entry in _iter_issue_section_entries(files):
-            if skip_priority and issue_priority_matches(
-                entry.section, NEXT_ISSUE_PRIORITY
-            ):
-                continue
-            if priority is not None and not issue_priority_matches(
-                entry.section, priority
-            ):
-                continue
-            if not is_actionable_issue_section(entry.section):
-                continue
-            task = local_issue_task(
-                entry.issue_file,
-                entry.section,
-                source_order=entry.source_order,
-            )
-            return IssueSelection(
-                issue_file=entry.issue_file,
-                text=entry.section.text,
-                task=task,
-                work_context=local_issue_work_context(entry.issue_file, entry.section),
-            )
-    return None
+    return local_markdown_issue_provider(config).find_next_issue()
 
 
 def find_next_issue_with_lock(
@@ -601,32 +563,11 @@ def find_next_issue_with_lock(
     owner: IssueLockOwner,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
-    files = issue_files(config)
-    priority_result = _locked_issue_conflicts(
-        files,
-        priority=NEXT_ISSUE_PRIORITY,
+    return local_markdown_issue_provider(config).find_next_issue_with_lock(
         lock_manager=lock_manager,
         owner=owner,
         include_issue=include_issue,
     )
-    if priority_result.selection is not None:
-        return priority_result.selection
-
-    general_result = _locked_issue_conflicts(
-        files,
-        priority=None,
-        lock_manager=lock_manager,
-        owner=owner,
-        skip_priority=True,
-        include_issue=include_issue,
-    )
-    if general_result.selection is not None:
-        return general_result.selection
-
-    conflicts = priority_result.conflicts + general_result.conflicts
-    if conflicts:
-        raise ActionableIssueLocksError(conflicts)
-    return None
 
 
 def find_next_issue_for_planning(
@@ -636,32 +577,11 @@ def find_next_issue_for_planning(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
-    files = issue_files(config)
-    priority_result = _planned_issue_conflicts(
-        files,
-        priority=NEXT_ISSUE_PRIORITY,
+    return local_markdown_issue_provider(config).find_next_issue_for_planning(
         lock_manager=lock_manager,
         owner=owner,
         include_issue=include_issue,
     )
-    if priority_result.selection is not None:
-        return priority_result.selection
-
-    general_result = _planned_issue_conflicts(
-        files,
-        priority=None,
-        lock_manager=lock_manager,
-        owner=owner,
-        skip_priority=True,
-        include_issue=include_issue,
-    )
-    if general_result.selection is not None:
-        return general_result.selection
-
-    conflicts = priority_result.conflicts + general_result.conflicts
-    if conflicts:
-        raise ActionableIssueLocksError(conflicts)
-    return None
 
 
 @dataclass(frozen=True)
@@ -675,26 +595,161 @@ class _IssueSectionEntry:
     issue_file: Path
     source_order: int
     section: IssueSection
+    ref: LocalMarkdownIssueRef
 
 
-def _iter_issue_section_entries(files: list[Path]) -> tuple[_IssueSectionEntry, ...]:
-    entries: list[_IssueSectionEntry] = []
-    source_order = 1
-    for issues_file in files:
-        for section in parse_issue_sections(issues_file):
-            entries.append(
-                _IssueSectionEntry(
-                    issue_file=issues_file,
-                    source_order=source_order,
-                    section=section,
-                )
+class LocalMarkdownIssueProvider:
+    def __init__(self, config: IssueSourceConfig) -> None:
+        self._config = config
+
+    def issue_files(self) -> tuple[Path, ...]:
+        return tuple(self._config.issue_files())
+
+    def description(self) -> str:
+        return self._config.description()
+
+    def planned_issue_snapshot(
+        self,
+        *,
+        limit: int | None = None,
+        lock_manager: IssueLockManager | None = None,
+        owner: IssueLockOwner | None = None,
+        include_issue: IssueSectionFilter | None = None,
+    ) -> tuple[PlannedIssueEntry, ...]:
+        if limit is not None and limit <= 0:
+            return ()
+        entries = self._iter_issue_section_entries()
+        priority_entries = list(
+            _planned_issue_entries(
+                entries,
+                priority=NEXT_ISSUE_PRIORITY,
+                lock_manager=lock_manager,
+                owner=owner,
+                include_issue=include_issue,
             )
-            source_order += 1
-    return tuple(entries)
+        )
+        if limit is not None and len(priority_entries) >= limit:
+            return tuple(priority_entries[:limit])
+
+        general_entries = list(
+            _planned_issue_entries(
+                entries,
+                priority=None,
+                skip_priority=True,
+                lock_manager=lock_manager,
+                owner=owner,
+                include_issue=include_issue,
+            )
+        )
+        planned = priority_entries + general_entries
+        if limit is None:
+            return tuple(planned)
+        return tuple(planned[:limit])
+
+    def find_next_issue(self) -> IssueSelection | None:
+        entries = self._iter_issue_section_entries()
+        priority_selection = _issue_selection(entries, priority=NEXT_ISSUE_PRIORITY)
+        if priority_selection is not None:
+            return priority_selection
+        return _issue_selection(entries, priority=None, skip_priority=True)
+
+    def find_next_issue_with_lock(
+        self,
+        *,
+        lock_manager: IssueLockManager,
+        owner: IssueLockOwner,
+        include_issue: IssueSectionFilter | None = None,
+    ) -> IssueSelection | None:
+        entries = self._iter_issue_section_entries()
+        priority_result = _locked_issue_conflicts(
+            entries,
+            priority=NEXT_ISSUE_PRIORITY,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
+        if priority_result.selection is not None:
+            return priority_result.selection
+
+        general_result = _locked_issue_conflicts(
+            entries,
+            priority=None,
+            lock_manager=lock_manager,
+            owner=owner,
+            skip_priority=True,
+            include_issue=include_issue,
+        )
+        if general_result.selection is not None:
+            return general_result.selection
+
+        conflicts = priority_result.conflicts + general_result.conflicts
+        if conflicts:
+            raise ActionableIssueLocksError(conflicts)
+        return None
+
+    def find_next_issue_for_planning(
+        self,
+        *,
+        lock_manager: IssueLockManager,
+        owner: IssueLockOwner | None = None,
+        include_issue: IssueSectionFilter | None = None,
+    ) -> IssueSelection | None:
+        entries = self._iter_issue_section_entries()
+        priority_result = _planned_issue_conflicts(
+            entries,
+            priority=NEXT_ISSUE_PRIORITY,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
+        if priority_result.selection is not None:
+            return priority_result.selection
+
+        general_result = _planned_issue_conflicts(
+            entries,
+            priority=None,
+            lock_manager=lock_manager,
+            owner=owner,
+            skip_priority=True,
+            include_issue=include_issue,
+        )
+        if general_result.selection is not None:
+            return general_result.selection
+
+        conflicts = priority_result.conflicts + general_result.conflicts
+        if conflicts:
+            raise ActionableIssueLocksError(conflicts)
+        return None
+
+    def _iter_issue_section_entries(self) -> tuple[_IssueSectionEntry, ...]:
+        entries: list[_IssueSectionEntry] = []
+        source_order = 1
+        for issues_file in self.issue_files():
+            for section in parse_issue_sections(issues_file):
+                entries.append(
+                    _IssueSectionEntry(
+                        issue_file=issues_file,
+                        source_order=source_order,
+                        section=section,
+                        ref=LocalMarkdownIssueRef(
+                            issue_file=issues_file.resolve(),
+                            heading=section.title,
+                            title=section.display_title,
+                        ),
+                    )
+                )
+                source_order += 1
+        return tuple(entries)
+
+
+def local_markdown_issue_provider(
+    config: IssueSourceConfig,
+) -> LocalMarkdownIssueProvider:
+    return LocalMarkdownIssueProvider(config)
 
 
 def _planned_issue_entries(
-    files: list[Path],
+    entries: tuple[_IssueSectionEntry, ...],
     *,
     priority: str | None,
     skip_priority: bool = False,
@@ -703,7 +758,7 @@ def _planned_issue_entries(
     include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     planned: list[PlannedIssueEntry] = []
-    for entry in _iter_issue_section_entries(files):
+    for entry in entries:
         if skip_priority and issue_priority_matches(entry.section, NEXT_ISSUE_PRIORITY):
             continue
         if priority is not None and not issue_priority_matches(entry.section, priority):
@@ -734,9 +789,38 @@ def _planned_issue_entries(
                 status=entry.section.status,
                 acceptance_criteria=entry.section.acceptance_summary,
                 task=task,
+                ref=entry.ref,
             )
         )
     return tuple(planned)
+
+
+def _issue_selection(
+    entries: tuple[_IssueSectionEntry, ...],
+    *,
+    priority: str | None,
+    skip_priority: bool = False,
+) -> IssueSelection | None:
+    for entry in entries:
+        if skip_priority and issue_priority_matches(entry.section, NEXT_ISSUE_PRIORITY):
+            continue
+        if priority is not None and not issue_priority_matches(entry.section, priority):
+            continue
+        if not is_actionable_issue_section(entry.section):
+            continue
+        task = local_issue_task(
+            entry.issue_file,
+            entry.section,
+            source_order=entry.source_order,
+        )
+        return IssueSelection(
+            issue_file=entry.issue_file,
+            text=entry.section.text,
+            task=task,
+            work_context=local_issue_work_context(entry.issue_file, entry.section),
+            ref=entry.ref,
+        )
+    return None
 
 
 def _issue_entry_available_for_snapshot(
@@ -747,8 +831,7 @@ def _issue_entry_available_for_snapshot(
 ) -> bool:
     if lock_manager is None:
         return True
-    issue_title = entry.section.display_title
-    lock_path = lock_manager.lock_path_for_issue(entry.issue_file, issue_title)
+    lock_path = lock_manager.lock_path_for_issue(entry.issue_file, entry.ref.title)
     if not lock_path.exists():
         return True
     record = lock_manager.read(lock_path)
@@ -760,7 +843,7 @@ def _issue_entry_available_for_snapshot(
 
 
 def _locked_issue_conflicts(
-    files: list[Path],
+    entries: tuple[_IssueSectionEntry, ...],
     *,
     priority: str | None,
     lock_manager: IssueLockManager,
@@ -769,21 +852,21 @@ def _locked_issue_conflicts(
     include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
-    for entry in _iter_issue_section_entries(files):
-        section = entry.section
-        if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
+    for entry in entries:
+        if skip_priority and issue_priority_matches(entry.section, NEXT_ISSUE_PRIORITY):
             continue
-        if priority is not None and not issue_priority_matches(section, priority):
+        if priority is not None and not issue_priority_matches(entry.section, priority):
             continue
-        if not is_actionable_issue_section(section):
+        if not is_actionable_issue_section(entry.section):
             continue
-        if include_issue is not None and not include_issue(entry.issue_file, section):
+        if include_issue is not None and not include_issue(
+            entry.issue_file, entry.section
+        ):
             continue
-        issue_title = issue_heading_title(section.title)
         try:
             lease = lock_manager.acquire(
                 issue_file=entry.issue_file,
-                issue_title=issue_title,
+                issue_title=entry.ref.title,
                 owner=owner,
             )
         except IssueLockConflict as error:
@@ -791,16 +874,17 @@ def _locked_issue_conflicts(
             continue
         selection_task = local_issue_task(
             entry.issue_file,
-            section,
+            entry.section,
             source_order=entry.source_order,
         )
         return _IssueLockSearchResult(
             selection=IssueSelection(
                 issue_file=entry.issue_file,
-                text=section.text,
+                text=entry.section.text,
                 task=selection_task,
-                work_context=local_issue_work_context(entry.issue_file, section),
+                work_context=local_issue_work_context(entry.issue_file, entry.section),
                 lock=lease,
+                ref=entry.ref,
             ),
             conflicts=tuple(conflicts),
         )
@@ -808,7 +892,7 @@ def _locked_issue_conflicts(
 
 
 def _planned_issue_conflicts(
-    files: list[Path],
+    entries: tuple[_IssueSectionEntry, ...],
     *,
     priority: str | None,
     lock_manager: IssueLockManager,
@@ -817,20 +901,20 @@ def _planned_issue_conflicts(
     include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
-    for entry in _iter_issue_section_entries(files):
-        section = entry.section
-        if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
+    for entry in entries:
+        if skip_priority and issue_priority_matches(entry.section, NEXT_ISSUE_PRIORITY):
             continue
-        if priority is not None and not issue_priority_matches(section, priority):
+        if priority is not None and not issue_priority_matches(entry.section, priority):
             continue
-        if not is_actionable_issue_section(section):
+        if not is_actionable_issue_section(entry.section):
             continue
-        if include_issue is not None and not include_issue(entry.issue_file, section):
+        if include_issue is not None and not include_issue(
+            entry.issue_file, entry.section
+        ):
             continue
-        issue_title = issue_heading_title(section.title)
         conflict = lock_manager.inspect_conflict(
             issue_file=entry.issue_file,
-            issue_title=issue_title,
+            issue_title=entry.ref.title,
             owner=owner,
         )
         if conflict is not None:
@@ -839,13 +923,14 @@ def _planned_issue_conflicts(
         return _IssueLockSearchResult(
             selection=IssueSelection(
                 issue_file=entry.issue_file,
-                text=section.text,
+                text=entry.section.text,
                 task=local_issue_task(
                     entry.issue_file,
-                    section,
+                    entry.section,
                     source_order=entry.source_order,
                 ),
-                work_context=local_issue_work_context(entry.issue_file, section),
+                work_context=local_issue_work_context(entry.issue_file, entry.section),
+                ref=entry.ref,
             ),
             conflicts=tuple(conflicts),
         )
