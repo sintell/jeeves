@@ -871,7 +871,7 @@ class TuiPlannedTaskRefresher:
         else:
             self._last_snapshot_signature = ()
 
-    def _remaining_planned_slots(self) -> int:
+    def _remaining_planned_slots(self) -> int | None:
         return PLANNED_TASK_PREVIEW_LIMIT
 
     def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:

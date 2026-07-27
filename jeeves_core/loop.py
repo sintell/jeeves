@@ -575,7 +575,7 @@ def issue_lock_owner(manifest: RunManifest) -> IssueLockOwner:
     )
 
 
-PLANNED_TASK_PREVIEW_LIMIT = 3
+PLANNED_TASK_PREVIEW_LIMIT: int | None = None
 
 
 def emit_planned_snapshot_event(

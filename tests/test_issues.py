@@ -408,6 +408,72 @@ def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source
     assert third_issue not in [entry.issue_file for entry in planned]
 
 
+def test_planned_issue_snapshot_returns_all_actionable_issues_without_limit(
+    tmp_path: Path,
+) -> None:
+    first_issue = write_issue_file(
+        tmp_path / "029-normal.md",
+        """
+        # Issue 29: Normal task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Normal task
+        """,
+    )
+    priority_issue = write_issue_file(
+        tmp_path / "046-priority.md",
+        """
+        # Issue 46: Priority task
+
+        - **Status**: Open
+        - **Priority**: Next
+        - **Acceptance criteria**:
+          - [ ] Priority task
+        """,
+    )
+    second_issue = write_issue_file(
+        tmp_path / "047-normal.md",
+        """
+        # Issue 47: Later task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Later task
+        """,
+    )
+    third_issue = write_issue_file(
+        tmp_path / "048-normal.md",
+        """
+        # Issue 48: Another task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Another task
+        """,
+    )
+    fourth_issue = write_issue_file(
+        tmp_path / "049-normal.md",
+        """
+        # Issue 49: Final task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Final task
+        """,
+    )
+
+    planned = planned_issue_snapshot(IssueSourceConfig(None, tmp_path))
+
+    assert [entry.issue_file for entry in planned] == [
+        priority_issue,
+        first_issue,
+        second_issue,
+        third_issue,
+        fourth_issue,
+    ]
+
+
 def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
     tmp_path: Path,
 ) -> None:

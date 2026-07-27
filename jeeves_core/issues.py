@@ -283,11 +283,11 @@ def issue_source_description(config: IssueSourceConfig) -> str:
 def planned_issue_snapshot(
     config: IssueSourceConfig,
     *,
-    limit: int,
+    limit: int | None = None,
     lock_manager: IssueLockManager | None = None,
     owner: IssueLockOwner | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
-    if limit <= 0:
+    if limit is not None and limit <= 0:
         return ()
     files = issue_files(config)
     priority_entries = list(
@@ -298,7 +298,7 @@ def planned_issue_snapshot(
             owner=owner,
         )
     )
-    if len(priority_entries) >= limit:
+    if limit is not None and len(priority_entries) >= limit:
         return tuple(priority_entries[:limit])
 
     general_entries = list(
@@ -310,7 +310,10 @@ def planned_issue_snapshot(
             owner=owner,
         )
     )
-    return tuple((priority_entries + general_entries)[:limit])
+    entries = priority_entries + general_entries
+    if limit is None:
+        return tuple(entries)
+    return tuple(entries[:limit])
 
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:

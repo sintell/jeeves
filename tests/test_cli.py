@@ -2673,6 +2673,63 @@ def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
     assert [task.issue_title for task in observer.events[-1].planned_tasks] == ["First"]
 
 
+def test_tui_planned_task_refresher_emits_all_actionable_tasks(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    observer = CollectingObserver()
+
+    for number, title in (
+        (53, "First"),
+        (54, "Second"),
+        (55, "Third"),
+        (56, "Fourth"),
+    ):
+        (issues_dir / f"{number:03d}-{title.lower()}.md").write_text(
+            f"# Issue {number}: {title}\n"
+            "- **Status**: Open\n"
+            "- **Acceptance criteria**:\n"
+            f"  - [ ] {title} task\n",
+            encoding="utf-8",
+        )
+
+    config = make_config(
+        issues_file=None,
+        issues_dir=issues_dir,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        poll_seconds=0.01,
+    )
+
+    (issues_dir / "057-fifth.md").write_text(
+        "# Issue 57: Fifth\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Fifth task\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is True
+    assert [task.issue_title for task in observer.events[-1].planned_tasks] == [
+        "First",
+        "Second",
+        "Third",
+        "Fourth",
+        "Fifth",
+    ]
+
+
 def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
     tmp_path: Path,
 ) -> None:
