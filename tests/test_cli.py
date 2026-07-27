@@ -3689,6 +3689,55 @@ def test_run_quality_gate_command_cancels_process_and_preserves_partial_output(
     assert stderr_path.read_text(encoding="utf-8") == "partial stderr\n"
 
 
+def test_run_quality_gate_command_records_completed_process_before_teardown_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process_events: list[str] = []
+
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.pid = 999999
+            self.stdout = io.BytesIO(b"done stdout\n")
+            self.stderr = io.BytesIO(b"")
+
+        def poll(self) -> int | None:
+            return 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            return 0
+
+        def terminate(self) -> None:
+            process_events.append("terminate")
+
+        def kill(self) -> None:
+            process_events.append("kill")
+
+    monkeypatch.setattr(
+        loop_module.subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: FakeProcess(),
+    )
+    stdout_path = tmp_path / "quality-gate.stdout"
+    stderr_path = tmp_path / "quality-gate.stderr"
+
+    returncode, elapsed_seconds = loop_module.run_quality_gate_command(
+        command="true",
+        cwd=tmp_path,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        interruption_is_teardown_caused=lambda: True,
+        poll_interval_seconds=0.0,
+        termination_timeout_seconds=0.0,
+    )
+
+    assert returncode == 0
+    assert elapsed_seconds >= 0
+    assert process_events == []
+    assert stdout_path.read_text(encoding="utf-8") == "done stdout\n"
+    assert stderr_path.read_text(encoding="utf-8") == ""
+
+
 def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

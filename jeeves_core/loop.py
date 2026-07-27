@@ -503,17 +503,17 @@ def run_quality_gate_command(
 
     try:
         while True:
-            if _teardown_interrupt_requested(interruption_is_teardown_caused):
-                _stop_quality_gate_process(
-                    process, timeout_seconds=termination_timeout_seconds
-                )
-                raise InterruptedRunError(
-                    stage="quality_gates", teardown_caused=True
-                )
             try:
                 returncode = process.wait(timeout=poll_interval_seconds)
                 break
             except subprocess.TimeoutExpired:
+                if _teardown_interrupt_requested(interruption_is_teardown_caused):
+                    _stop_quality_gate_process(
+                        process, timeout_seconds=termination_timeout_seconds
+                    )
+                    raise InterruptedRunError(
+                        stage="quality_gates", teardown_caused=True
+                    )
                 continue
     except KeyboardInterrupt:
         _stop_quality_gate_process(process, timeout_seconds=termination_timeout_seconds)
