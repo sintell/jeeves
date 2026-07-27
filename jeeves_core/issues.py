@@ -1,10 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import hashlib
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, Protocol, cast
 
 from jeeves_core.config import IssueSourceConfig
+from jeeves_core.issue_identity import normalized_issue_file
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -25,12 +29,173 @@ TERMINAL_ISSUE_STATUSES = {
 
 NEXT_ISSUE_PRIORITY = "next"
 IssueSectionFilter = Callable[[Path, "IssueSection"], bool]
+ISSUE_HEADING_PATTERN = re.compile(r"^#{1,2}\s+Issue\s+(?P<native_id>[^:]+):")
+
+
+def _issue_ref_stable_key(
+    provider_name: str, provider_source: str, native_issue_id: str
+) -> str:
+    return hashlib.sha256(
+        f"{provider_name}\0{provider_source}\0{native_issue_id}".encode("utf-8")
+    ).hexdigest()
+
+
+@dataclass(frozen=True)
+class IssueRef:
+    provider_name: str
+    provider_source: str
+    native_issue_id: str
+    stable_key: str
+    display_ref: str
+    local_file: Path | None = None
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        provider_name: str,
+        provider_source: str,
+        native_issue_id: str,
+        display_ref: str,
+        local_file: Path | None = None,
+    ) -> IssueRef:
+        normalized_local_file = None if local_file is None else local_file.resolve()
+        return cls(
+            provider_name=provider_name,
+            provider_source=provider_source,
+            native_issue_id=native_issue_id,
+            stable_key=_issue_ref_stable_key(
+                provider_name, provider_source, native_issue_id
+            ),
+            display_ref=display_ref,
+            local_file=normalized_local_file,
+        )
+
+    @classmethod
+    def for_local_markdown(
+        cls,
+        issue_file: Path,
+        *,
+        native_issue_id: str,
+        display_ref: str | None = None,
+    ) -> IssueRef:
+        return cls.create(
+            provider_name="local_markdown",
+            provider_source=normalized_issue_file(issue_file),
+            native_issue_id=native_issue_id,
+            display_ref=display_ref or f"Issue {native_issue_id}",
+            local_file=issue_file,
+        )
+
+    @classmethod
+    def for_github(cls, repository: str, issue_number: int | str) -> IssueRef:
+        native_issue_id = str(issue_number)
+        return cls.create(
+            provider_name="github",
+            provider_source=repository,
+            native_issue_id=native_issue_id,
+            display_ref=f"#{native_issue_id}",
+        )
+
+    @classmethod
+    def for_forgejo(cls, repository: str, issue_number: int | str) -> IssueRef:
+        native_issue_id = str(issue_number)
+        return cls.create(
+            provider_name="forgejo",
+            provider_source=repository,
+            native_issue_id=native_issue_id,
+            display_ref=f"#{native_issue_id}",
+        )
+
+    @classmethod
+    def for_jira(cls, site: str, issue_key: str) -> IssueRef:
+        return cls.create(
+            provider_name="jira",
+            provider_source=site,
+            native_issue_id=issue_key,
+            display_ref=issue_key,
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> IssueRef:
+        provider_name = data.get("provider_name")
+        provider_source = data.get("provider_source")
+        native_issue_id = data.get("native_issue_id")
+        display_ref = data.get("display_ref")
+        local_file_value = data.get("local_file")
+        stable_key = data.get("stable_key")
+        if not all(
+            isinstance(value, str) and value
+            for value in (
+                provider_name,
+                provider_source,
+                native_issue_id,
+                display_ref,
+            )
+        ):
+            raise ValueError("issue ref payload missing required string fields")
+        if local_file_value is not None and not isinstance(local_file_value, str):
+            raise ValueError("issue ref local_file must be string or null")
+        typed_provider_name = cast(str, provider_name)
+        typed_provider_source = cast(str, provider_source)
+        typed_native_issue_id = cast(str, native_issue_id)
+        typed_display_ref = cast(str, display_ref)
+        issue_ref = cls.create(
+            provider_name=typed_provider_name,
+            provider_source=typed_provider_source,
+            native_issue_id=typed_native_issue_id,
+            display_ref=typed_display_ref,
+            local_file=(None if local_file_value is None else Path(local_file_value)),
+        )
+        if stable_key is not None:
+            if not isinstance(stable_key, str) or stable_key != issue_ref.stable_key:
+                raise ValueError("issue ref stable_key does not match identity fields")
+        return issue_ref
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "provider_name": self.provider_name,
+            "provider_source": self.provider_source,
+            "native_issue_id": self.native_issue_id,
+            "stable_key": self.stable_key,
+            "display_ref": self.display_ref,
+            "local_file": None if self.local_file is None else str(self.local_file),
+        }
+
+    @property
+    def is_local(self) -> bool:
+        return self.local_file is not None
+
+
+@dataclass(frozen=True)
+class IssueWorkContext:
+    editable_file: Path | None
+    source_ref: IssueRef
+    original_source_ref: IssueRef
+    execution_issue_text: str
+    mode: Literal["local", "remote"]
+
+
+class IssueProvider(Protocol):
+    def list_issues(self, *, limit: int | None = None) -> tuple[IssueTask, ...]: ...
+
+    def claim_issue(self) -> IssueTask | None: ...
+
+    def completion_labels(self, issue: IssueTask) -> tuple[str, ...]: ...
+
+    def materialize(self, issue: IssueTask) -> IssueWorkContext: ...
+
+    def reload(self, issue_ref: IssueRef) -> IssueTask | None: ...
+
+    def describe(self) -> str: ...
 
 
 @dataclass(frozen=True)
 class IssueSelection:
     issue_file: Path
     text: str
+    task: IssueTask | None = None
+    work_context: IssueWorkContext | None = None
     lock: IssueLockLease | None = None
 
 
@@ -50,6 +215,21 @@ class AcceptanceCriteriaSummary:
 
 
 @dataclass(frozen=True)
+class IssueTask:
+    issue_ref: IssueRef
+    heading: str
+    title: str
+    body_text: str
+    status: str | None
+    priority: str | None
+    labels: tuple[str, ...]
+    source_order: int
+    issue_text: str
+    acceptance_summary: AcceptanceCriteriaSummary
+    source_url: str | None = None
+
+
+@dataclass(frozen=True)
 class PlannedIssueEntry:
     issue_file: Path
     heading: str
@@ -57,6 +237,7 @@ class PlannedIssueEntry:
     source_order: int
     status: str | None
     acceptance_criteria: AcceptanceCriteriaSummary
+    task: IssueTask | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +276,57 @@ class IssueSection:
 
 def is_issue_heading(line: str) -> bool:
     return line.startswith(("# Issue ", "## Issue ")) and ":" in line
+
+
+def issue_heading_native_id(issue_heading: str) -> str:
+    match = ISSUE_HEADING_PATTERN.match(issue_heading)
+    if match is not None:
+        return match.group("native_id").strip()
+    return issue_heading.strip()
+
+
+def local_issue_ref(issue_file: Path, issue_heading: str) -> IssueRef:
+    native_issue_id = issue_heading_native_id(issue_heading)
+    return IssueRef.for_local_markdown(
+        issue_file,
+        native_issue_id=native_issue_id,
+        display_ref=f"Issue {native_issue_id}",
+    )
+
+
+def issue_heading_title(issue_heading: str) -> str:
+    return issue_heading.split(": ", 1)[1] if ": " in issue_heading else issue_heading
+
+
+def local_issue_work_context(
+    issue_file: Path, section: IssueSection
+) -> IssueWorkContext:
+    issue_ref = local_issue_ref(issue_file, section.title)
+    return IssueWorkContext(
+        editable_file=issue_file,
+        source_ref=issue_ref,
+        original_source_ref=issue_ref,
+        execution_issue_text=section.text,
+        mode="local",
+    )
+
+
+def local_issue_task(
+    issue_file: Path, section: IssueSection, *, source_order: int
+) -> IssueTask:
+    issue_ref = local_issue_ref(issue_file, section.title)
+    return IssueTask(
+        issue_ref=issue_ref,
+        heading=section.title,
+        title=section.display_title,
+        body_text=section.body,
+        status=section.status,
+        priority=section.priority,
+        labels=(),
+        source_order=source_order,
+        issue_text=section.text,
+        acceptance_summary=section.acceptance_summary,
+    )
 
 
 def read_issue_lines(issues_file: Path) -> list[str]:
@@ -336,14 +568,29 @@ def planned_issue_snapshot(
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     files = issue_files(config)
-    for issues_file in files:
-        issue_text = extract_next_issue(issues_file, priority=NEXT_ISSUE_PRIORITY)
-        if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
-    for issues_file in files:
-        issue_text = extract_next_issue(issues_file)
-        if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
+    for priority, skip_priority in ((NEXT_ISSUE_PRIORITY, False), (None, True)):
+        for entry in _iter_issue_section_entries(files):
+            if skip_priority and issue_priority_matches(
+                entry.section, NEXT_ISSUE_PRIORITY
+            ):
+                continue
+            if priority is not None and not issue_priority_matches(
+                entry.section, priority
+            ):
+                continue
+            if not is_actionable_issue_section(entry.section):
+                continue
+            task = local_issue_task(
+                entry.issue_file,
+                entry.section,
+                source_order=entry.source_order,
+            )
+            return IssueSelection(
+                issue_file=entry.issue_file,
+                text=entry.section.text,
+                task=task,
+                work_context=local_issue_work_context(entry.issue_file, entry.section),
+            )
     return None
 
 
@@ -473,6 +720,11 @@ def _planned_issue_entries(
             owner=owner,
         ):
             continue
+        task = local_issue_task(
+            entry.issue_file,
+            entry.section,
+            source_order=entry.source_order,
+        )
         planned.append(
             PlannedIssueEntry(
                 issue_file=entry.issue_file,
@@ -481,6 +733,7 @@ def _planned_issue_entries(
                 source_order=entry.source_order,
                 status=entry.section.status,
                 acceptance_criteria=entry.section.acceptance_summary,
+                task=task,
             )
         )
     return tuple(planned)
@@ -516,39 +769,41 @@ def _locked_issue_conflicts(
     include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
-    for issues_file in files:
-        for section in parse_issue_sections(issues_file):
-            if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
-                continue
-            if priority is not None and not issue_priority_matches(section, priority):
-                continue
-            if not is_actionable_issue_section(section):
-                continue
-            if include_issue is not None and not include_issue(issues_file, section):
-                continue
-            issue_heading = section.title
-            issue_title = (
-                issue_heading.split(": ", 1)[1]
-                if ": " in issue_heading
-                else issue_heading
+    for entry in _iter_issue_section_entries(files):
+        section = entry.section
+        if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
+            continue
+        if priority is not None and not issue_priority_matches(section, priority):
+            continue
+        if not is_actionable_issue_section(section):
+            continue
+        if include_issue is not None and not include_issue(entry.issue_file, section):
+            continue
+        issue_title = issue_heading_title(section.title)
+        try:
+            lease = lock_manager.acquire(
+                issue_file=entry.issue_file,
+                issue_title=issue_title,
+                owner=owner,
             )
-            try:
-                lease = lock_manager.acquire(
-                    issue_file=issues_file,
-                    issue_title=issue_title,
-                    owner=owner,
-                )
-            except IssueLockConflict as error:
-                conflicts.append(error)
-                continue
-            return _IssueLockSearchResult(
-                selection=IssueSelection(
-                    issue_file=issues_file,
-                    text=section.text,
-                    lock=lease,
-                ),
-                conflicts=tuple(conflicts),
-            )
+        except IssueLockConflict as error:
+            conflicts.append(error)
+            continue
+        selection_task = local_issue_task(
+            entry.issue_file,
+            section,
+            source_order=entry.source_order,
+        )
+        return _IssueLockSearchResult(
+            selection=IssueSelection(
+                issue_file=entry.issue_file,
+                text=section.text,
+                task=selection_task,
+                work_context=local_issue_work_context(entry.issue_file, section),
+                lock=lease,
+            ),
+            conflicts=tuple(conflicts),
+        )
     return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))
 
 
@@ -562,32 +817,36 @@ def _planned_issue_conflicts(
     include_issue: IssueSectionFilter | None = None,
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
-    for issues_file in files:
-        for section in parse_issue_sections(issues_file):
-            if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
-                continue
-            if priority is not None and not issue_priority_matches(section, priority):
-                continue
-            if not is_actionable_issue_section(section):
-                continue
-            if include_issue is not None and not include_issue(issues_file, section):
-                continue
-            issue_heading = section.title
-            issue_title = (
-                issue_heading.split(": ", 1)[1]
-                if ": " in issue_heading
-                else issue_heading
-            )
-            conflict = lock_manager.inspect_conflict(
-                issue_file=issues_file,
-                issue_title=issue_title,
-                owner=owner,
-            )
-            if conflict is not None:
-                conflicts.append(conflict)
-                continue
-            return _IssueLockSearchResult(
-                selection=IssueSelection(issue_file=issues_file, text=section.text),
-                conflicts=tuple(conflicts),
-            )
+    for entry in _iter_issue_section_entries(files):
+        section = entry.section
+        if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
+            continue
+        if priority is not None and not issue_priority_matches(section, priority):
+            continue
+        if not is_actionable_issue_section(section):
+            continue
+        if include_issue is not None and not include_issue(entry.issue_file, section):
+            continue
+        issue_title = issue_heading_title(section.title)
+        conflict = lock_manager.inspect_conflict(
+            issue_file=entry.issue_file,
+            issue_title=issue_title,
+            owner=owner,
+        )
+        if conflict is not None:
+            conflicts.append(conflict)
+            continue
+        return _IssueLockSearchResult(
+            selection=IssueSelection(
+                issue_file=entry.issue_file,
+                text=section.text,
+                task=local_issue_task(
+                    entry.issue_file,
+                    section,
+                    source_order=entry.source_order,
+                ),
+                work_context=local_issue_work_context(entry.issue_file, section),
+            ),
+            conflicts=tuple(conflicts),
+        )
     return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))
