@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import uuid
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
+from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockLease
 from jeeves_core.issues import AcceptanceCriterionItem
@@ -39,6 +41,88 @@ def _serialize_acceptance_criteria_items(
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
 ) -> list[dict[str, object]]:
     return [asdict(item) for item in acceptance_criteria_items]
+
+
+def _json_safe_value(value: object) -> object:
+    if isinstance(value, Path):
+        return {"__type__": "path", "value": str(value)}
+    if isinstance(value, tuple):
+        return {
+            "__type__": "tuple",
+            "items": [_json_safe_value(item) for item in value],
+        }
+    if isinstance(value, list):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _json_safe_value(item) for key, item in value.items()}
+    return value
+
+
+def _restore_json_safe_value(value: object) -> object:
+    if isinstance(value, dict):
+        value_type = value.get("__type__")
+        if value_type == "path":
+            raw_path = value.get("value")
+            if not isinstance(raw_path, str) or not raw_path:
+                raise TypeError("manifest issue source path value must be non-empty")
+            return Path(raw_path)
+        if value_type == "tuple":
+            raw_items = value.get("items")
+            if not isinstance(raw_items, list):
+                raise TypeError("manifest issue source tuple items must be a list")
+            return tuple(_restore_json_safe_value(item) for item in raw_items)
+        return {
+            str(key): _restore_json_safe_value(item) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_restore_json_safe_value(item) for item in value]
+    return value
+
+
+def serialize_issue_source_config(issue_source: IssueSourceConfig) -> dict[str, object]:
+    if not is_dataclass(issue_source):
+        raise TypeError("issue source must be a dataclass instance")
+    return {
+        "module": type(issue_source).__module__,
+        "qualname": type(issue_source).__qualname__,
+        "fields": {
+            field_name: _json_safe_value(field_value)
+            for field_name, field_value in asdict(issue_source).items()
+        },
+    }
+
+
+def deserialize_issue_source_config(payload: object) -> IssueSourceConfig:
+    if not isinstance(payload, dict):
+        raise TypeError("manifest issue source entry must be an object")
+    module_name = payload.get("module")
+    qualname = payload.get("qualname")
+    fields = payload.get("fields")
+    if not isinstance(module_name, str) or not module_name:
+        raise TypeError("manifest issue source module must be a non-empty string")
+    if not isinstance(qualname, str) or not qualname:
+        raise TypeError("manifest issue source qualname must be a non-empty string")
+    if not isinstance(fields, dict):
+        raise TypeError("manifest issue source fields must be an object")
+    issue_source_class: Any = importlib.import_module(module_name)
+    for attribute in qualname.split("."):
+        if attribute == "<locals>":
+            raise TypeError(
+                "manifest issue source qualname cannot contain <locals>"
+            )
+        issue_source_class = getattr(issue_source_class, attribute)
+    if not isinstance(issue_source_class, type) or not issubclass(
+        issue_source_class, IssueSourceConfig
+    ):
+        raise TypeError(
+            "manifest issue source class must be an IssueSourceConfig subclass"
+        )
+    restored_fields = {
+        str(field_name): _restore_json_safe_value(field_value)
+        for field_name, field_value in fields.items()
+    }
+    issue_source_factory = cast(Any, issue_source_class)
+    return cast(IssueSourceConfig, issue_source_factory(**restored_fields))
 
 
 @dataclass(frozen=True)
@@ -93,6 +177,7 @@ class RunManifest:
             "failure_message": None,
             "budget_config": None,
             "quality_gate_config": [],
+            "issue_source": None,
             "selected_issues": [],
         }
         self._write()
@@ -220,6 +305,10 @@ class RunManifest:
     @property
     def selected_issues(self) -> list[dict[str, object]]:
         return self._issues()
+
+    @property
+    def issue_source_payload(self) -> object | None:
+        return self._data.get("issue_source")
 
     @property
     def run_id(self) -> str:
@@ -415,6 +504,10 @@ class RunManifest:
 
     def record_quality_gate_config(self, *, commands: tuple[str, ...]) -> None:
         self._data["quality_gate_config"] = list(commands)
+        self._write()
+
+    def record_issue_source_config(self, issue_source: IssueSourceConfig) -> None:
+        self._data["issue_source"] = serialize_issue_source_config(issue_source)
         self._write()
 
     def record_execution_context(

@@ -65,7 +65,7 @@ from jeeves_core.observer import (
     utc_timestamp,
 )
 from jeeves_core.redaction import build_redactor
-from jeeves_core.run_manifest import RunManifest
+from jeeves_core.run_manifest import RunManifest, deserialize_issue_source_config
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
 from jeeves_core.terminal import capture_current_thread_output, suppress_terminal_output
@@ -417,8 +417,17 @@ def _config_from_resume_manifest(
     except argparse.ArgumentError as error:
         on_error(str(error))
         raise AssertionError("unreachable") from error
+    issue_source = resumed.issue_source
+    if manifest.issue_source_payload is not None:
+        try:
+            issue_source = deserialize_issue_source_config(
+                manifest.issue_source_payload
+            )
+        except (AttributeError, ImportError, TypeError, ValueError) as error:
+            on_error(f"stored issue source cannot be restored: {error}")
+            raise AssertionError("unreachable") from error
     return Config(
-        issue_source=resumed.issue_source,
+        issue_source=issue_source,
         runtime=RuntimeConfig(
             instruction_file=resumed.runtime.instruction_file,
             debug=resumed.runtime.debug,
@@ -1498,6 +1507,8 @@ def _run_configured_main(
                 redactor=redactor,
             )
             manifest.set_redactor(redactor)
+            if resume_manifest is None:
+                manifest.record_issue_source_config(config.issue_source)
             issue_lifecycle = (
                 _resume_issue_lifecycle(config, manifest)
                 if resume_manifest is not None

@@ -126,6 +126,22 @@ def make_config(
     )
 
 
+@dataclass(frozen=True)
+class ResumableIssueSourceConfig(IssueSourceConfig):
+    completion_marker: Path | None = None
+    expected_manifest_path: Path | None = None
+
+    def resume_issue_lifecycle(self, resumed_manifest: RunManifest) -> IssueLifecycle:
+        if self.expected_manifest_path is not None:
+            assert resumed_manifest.path == self.expected_manifest_path
+
+        def complete() -> None:
+            if self.completion_marker is not None:
+                self.completion_marker.write_text("complete\n", encoding="utf-8")
+
+        return IssueLifecycle(complete=complete)
+
+
 def read_manifest(tmp_path: Path) -> dict[str, Any]:
     return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
 
@@ -7679,43 +7695,14 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
         ],
         repository_root=tmp_path,
     )
-    lifecycle_complete_calls = 0
-
-    def complete() -> None:
-        nonlocal lifecycle_complete_calls
-        lifecycle_complete_calls += 1
-
-    @dataclass(frozen=True)
-    class ResumeLifecycleIssueSource:
-        issues_file: Path | None
-        issues_dir: Path | None
-
-        def issue_files(self) -> list[Path]:
-            if self.issues_file is None:
-                return []
-            return [self.issues_file]
-
-        def resume_issue_lifecycle(
-            self, resumed_manifest: RunManifest
-        ) -> IssueLifecycle:
-            assert resumed_manifest.path == manifest.path
-            return IssueLifecycle(complete=complete)
-
-    config = Config(
-        issue_source=cast(
-            Any,
-            ResumeLifecycleIssueSource(
-                issues_file=issue_file,
-                issues_dir=None,
-            ),
-        ),
-        runtime=RuntimeConfig(
-            instruction_file=instruction_file,
-            iterations=1,
-            keep_temp=True,
-            resume_manifest=manifest.path,
-        ),
-        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    completion_marker = tmp_path / "completion-marker.txt"
+    manifest.record_issue_source_config(
+        ResumableIssueSourceConfig(
+            issues_file=issue_file,
+            issues_dir=None,
+            completion_marker=completion_marker,
+            expected_manifest_path=manifest.path,
+        )
     )
 
     class FakeBackendContext:
@@ -7737,15 +7724,12 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
         _resume_plan: object = None,
         **kwargs: object,
     ) -> int:
+        assert isinstance(_config.issue_source, ResumableIssueSourceConfig)
         lifecycle = cast(IssueLifecycle | None, kwargs.get("issue_lifecycle"))
         assert lifecycle is not None
         lifecycle.complete()
         return 1
 
-    monkeypatch.setattr(
-        "jeeves_core.cli._config_from_resume_manifest",
-        lambda *_args, **_kwargs: config,
-    )
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr("jeeves_core.cli.validate_resume_plan", lambda *_args: object())
@@ -7753,7 +7737,7 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
     monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     assert main(["--resume", str(manifest.path)]) == 0
-    assert lifecycle_complete_calls == 1
+    assert completion_marker.read_text(encoding="utf-8") == "complete\n"
 
 
 def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(
