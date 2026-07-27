@@ -38,7 +38,12 @@ from jeeves_core.config import (
 from jeeves_core.errors import die
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
-from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
+from jeeves_core.issues import (
+    SYNTHETIC_ACCEPTANCE_TEXT,
+    AcceptanceCriterionItem,
+    IssueSelection,
+    IssueWorkContext,
+)
 from jeeves_core.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -1207,6 +1212,50 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
 
     assert excinfo.value.code == 1
     assert "jeeves: instruction file is not readable:" in capsys.readouterr().err
+
+
+def test_build_dry_run_plan_uses_issue_work_context_workfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_issue_file = tmp_path / "remote-source.md"
+    workfile_path = tmp_path / "artifacts" / "issue-workfiles" / "issue-091.md"
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=source_issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        dry_run=True,
+        dry_run_artifact_dir=tmp_path / "artifacts",
+    )
+    issue_text = "# Issue 91: Remote task\n- **Status**: Open\n"
+    work_context = IssueWorkContext(
+        workfile_path=workfile_path,
+        provider_ref="github:octo/repo#91",
+        source_display_label="GitHub octo/repo#91",
+        selected_issue_text=(
+            issue_text
+            + "- **Acceptance criteria**:\n"
+            + f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
+        ),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.find_next_issue_for_planning",
+        lambda *_args, **_kwargs: IssueSelection(
+            issue_file=source_issue_file,
+            text=issue_text,
+            work_context=work_context,
+        ),
+    )
+
+    plan = cli_module.build_dry_run_plan(config)
+
+    assert plan is not None
+    assert plan.issue_file == workfile_path
+    assert plan.issue_title == "Remote task"
 
 
 def test_main_dry_run_reports_no_actionable_issue_without_waiting(
@@ -10369,6 +10418,98 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
 
     assert excinfo.value.code == 1
     assert expected_error in capsys.readouterr().err
+
+
+def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_commit",
+        lambda _cwd=None: "abc123abc123abc123abc123abc123abc123abcd",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.resolve_repository_commit",
+        lambda _root, commit: commit,
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    source_issue_file = tmp_path / "091-source.md"
+    source_issue_text = "# Issue 91: Remote task\n- **Status**: Open\n"
+    source_issue_file.write_text(source_issue_text, encoding="utf-8")
+    workfile_path = tmp_path / "issue-workfiles" / "issue-091.md"
+    materialized_issue_text = (
+        "# Issue 91: Remote task\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
+    )
+    workfile_path.parent.mkdir(parents=True)
+    workfile_path.write_text(materialized_issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=source_issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    requests: list[AgentRequest] = []
+
+    class Backend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            report = (
+                "\n".join(
+                    [
+                        "Implemented issue: Remote task",
+                        "Branch: main",
+                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+                if request.report_prefixes == ("Implemented issue",)
+                else "\n".join(
+                    [
+                        "Reviewed issue: Remote task",
+                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            Backend(),
+            1,
+            source_issue_file,
+            source_issue_text,
+            work_context=IssueWorkContext(
+                workfile_path=workfile_path,
+                provider_ref="github:octo/repo#91",
+                source_display_label="GitHub octo/repo#91",
+                selected_issue_text=materialized_issue_text,
+            ),
+        )
+
+    assert len(requests) == 2
+    assert str(workfile_path) in requests[0].prompt
+    assert str(source_issue_file) not in requests[0].prompt
+    assert SYNTHETIC_ACCEPTANCE_TEXT in requests[0].prompt
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["issue_file"] == "issue-workfiles/issue-091.md"
+    assert issue_entry["original_issue_file"] is None
+    assert issue_entry["execution_issue_file"] == "issue-workfiles/issue-091.md"
 
 
 def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it(

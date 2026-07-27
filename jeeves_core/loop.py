@@ -30,7 +30,9 @@ from jeeves_core.issue_locks import (
 from jeeves_core.issues import (
     IssueSection,
     IssueSelection,
+    IssueWorkContext,
     PlannedIssueEntry,
+    build_local_issue_work_context,
     extract_issue_by_title,
     find_issue_section_by_heading_in_text,
     find_next_issue_with_lock,
@@ -1992,6 +1994,7 @@ def run_iteration(
     issue_lock: IssueLockLease | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    work_context: IssueWorkContext | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -2004,8 +2007,16 @@ def run_iteration(
             execution_cwd=Path.cwd(),
             command_line_inputs=[],
         )
+    if work_context is None:
+        work_context = build_local_issue_work_context(issue_file, issue_text)
+    issue_file = work_context.workfile_path.resolve()
+    issue_text = work_context.selected_issue_text
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
-    original_issue_file = issue_file.resolve()
+    original_issue_file = (
+        work_context.source_issue_file.resolve()
+        if work_context.source_issue_file is not None
+        else None
+    )
     worktree_execution = prepare_worktree_execution(
         worktree_config=config.runtime.worktree,
         original_cwd=manifest.cwd,
@@ -2013,9 +2024,8 @@ def run_iteration(
         issue_heading=issue_heading,
         base_ref=cast(str, _invoke_git_reader(current_git_commit, manifest.cwd)),
     )
-    issue_file, recorded_original_issue_file = resolve_issue_paths(
-        original_issue_file, worktree_execution
-    )
+    issue_file = worktree_execution.map_path(issue_file)
+    recorded_original_issue_file = original_issue_file
     manifest.record_execution_context(
         execution_cwd=worktree_execution.execution_cwd,
         worktree_path=worktree_execution.worktree_path,
@@ -2072,7 +2082,7 @@ def run_iteration(
                 issue_file=issue_file,
                 issue_text=(
                     issue_text
-                    if issue_file == original_issue_file
+                    if recorded_original_issue_file == issue_file
                     else load_stage_issue_text(
                         stage_specs()[0], issue_file, issue_heading
                     )
@@ -2495,6 +2505,7 @@ def run_loop(
             issue.lock,
             observer,
             interruption_is_teardown_caused,
+            issue.work_context,
         )
         completed += 1
         manifest.record_completed_iterations(completed)
