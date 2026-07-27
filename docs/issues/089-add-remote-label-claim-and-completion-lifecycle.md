@@ -7,19 +7,19 @@
 - **Problem**: Remote issues are not modified locally, so Jeeves needs a remote-safe claim mechanism to avoid multiple runs picking the same work and to avoid reselecting completed remote issues.
 - **What to build**: Add generic remote lifecycle hooks for label-based eligibility, claim, and completion. Remote providers must require every configured eligibility label, skip claim/done labels, add the claim label before work starts, and on successful review remove the claim label and add the done label.
 - **Nuances**: Claim labeling failure must prevent work from starting. Completion labeling happens only after the review stage succeeds. Failed or interrupted runs leave the claim label in place for human inspection. Local provider should not require labels unless explicitly configured in a later issue. Provider API calls can race; providers must re-check labels at claim time and treat already-claimed or already-done issues as unavailable. If completion label update fails after successful local work, surface an operational failure while leaving the claim label as the safe fallback.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add a minimal issue-source lifecycle abstraction with local no-op behavior and hookable remote label eligibility/claim/completion operations, thread claim before iteration setup and completion after successful review while preserving claim labels on failures and interrupts, record provider completion failures in manifest/observer output with a provider-specific classification, add fake-provider coverage for label filtering and lifecycle races/failures, and run `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added generic issue lifecycle hooks for claim and completion plus a reusable remote label eligibility policy, wired claim before iteration setup so unavailable or failed claims never run the backend, wired completion after successful review so completion failures surface as provider-specific harness failures, and added regression coverage for label filtering, claim races, claim failure, success completion, failed runs, interrupted runs, and completion failure visibility. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Provider selection requires all configured eligibility labels for remote providers.
-  - [ ] Provider selection excludes issues with the configured claim label.
-  - [ ] Provider selection excludes issues with the configured done label.
-  - [ ] The loop calls provider claim before creating or running implementation work.
-  - [ ] If claim fails because labels changed or API update fails, Jeeves skips or fails safely without running the backend for that issue.
-  - [ ] Successful review completion triggers provider completion labeling: remove claim label and add done label.
-  - [ ] Failed or interrupted implementation, quality gates, or review leaves claim label unchanged.
-  - [ ] Completion-label failure is visible in manifest/log/observer output with a provider-specific failure classification.
-  - [ ] Tests cover all-label eligibility, claim skip, done skip, claim race, success completion, failed run retaining claim label, and interrupted run retaining claim label.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Provider selection requires all configured eligibility labels for remote providers.
+  - [x] Provider selection excludes issues with the configured claim label.
+  - [x] Provider selection excludes issues with the configured done label.
+  - [x] The loop calls provider claim before creating or running implementation work.
+  - [x] If claim fails because labels changed or API update fails, Jeeves skips or fails safely without running the backend for that issue.
+  - [x] Successful review completion triggers provider completion labeling: remove claim label and add done label.
+  - [x] Failed or interrupted implementation, quality gates, or review leaves claim label unchanged.
+  - [x] Completion-label failure is visible in manifest/log/observer output with a provider-specific failure classification.
+  - [x] Tests cover all-label eligibility, claim skip, done skip, claim race, success completion, failed run retaining claim label, and interrupted run retaining claim label.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_issue_locks.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not update remote issue body, status, comments, description, assignee, milestone, or transitions. Do not auto-remove claim labels after failed runs.

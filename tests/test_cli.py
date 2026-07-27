@@ -38,7 +38,13 @@ from jeeves_core.config import (
 from jeeves_core.errors import die
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
-from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
+from jeeves_core.issues import (
+    AcceptanceCriterionItem,
+    IssueClaimResult,
+    IssueLifecycle,
+    IssueLifecycleError,
+    IssueSelection,
+)
 from jeeves_core.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -10686,3 +10692,357 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
 
     assert excinfo.value.code == 1
     assert expected_error in capsys.readouterr().err
+
+
+def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    first_issue_file = tmp_path / "089-first.md"
+    first_issue_text = "# Issue 89: Claimed elsewhere\n- **Status**: Open\n"
+    first_issue_file.write_text(first_issue_text, encoding="utf-8")
+    second_issue_file = tmp_path / "090-second.md"
+    second_issue_text = "# Issue 90: Available issue\n- **Status**: Open\n"
+    second_issue_file.write_text(second_issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=first_issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    selections = [
+        IssueSelection(
+            issue_file=first_issue_file,
+            text=first_issue_text,
+            lifecycle=IssueLifecycle(
+                claim=lambda: IssueClaimResult(
+                    status="unavailable", reason="claim label already added"
+                )
+            ),
+        ),
+        IssueSelection(issue_file=second_issue_file, text=second_issue_text),
+        None,
+    ]
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Available issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Available issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest)
+
+    assert manifest.completed_iterations == 1
+    assert [request.report_prefixes[0] for request in backend._requests] == [
+        "Implemented issue",
+        "Reviewed issue",
+    ]
+
+
+def test_run_iteration_fails_when_provider_claim_errors_before_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = "# Issue 89: Claim failure\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    backend = FakeBackend([], reports=[])
+
+    with (
+        LogWriter(tmp_path / "jeeves.log") as log,
+        pytest.raises(SystemExit) as excinfo,
+    ):
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            issue_lifecycle=IssueLifecycle(
+                claim=lambda: (_ for _ in ()).throw(
+                    IssueLifecycleError(
+                        "github_claim_failed", "GitHub label update failed"
+                    )
+                )
+            ),
+        )
+
+    assert excinfo.value.code == 1
+    assert backend._requests == []
+    assert "github_claim_failed: GitHub label update failed" in capsys.readouterr().err
+
+
+def test_run_iteration_calls_provider_completion_after_successful_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = "# Issue 89: Completion success\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    complete_calls = 0
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Completion success",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Completion success",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    def complete() -> None:
+        nonlocal complete_calls
+        complete_calls += 1
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        assert (
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                issue_lifecycle=IssueLifecycle(complete=complete),
+            )
+            is True
+        )
+
+    assert complete_calls == 1
+
+
+def test_run_iteration_leaves_claim_in_place_when_stage_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = "# Issue 89: Failed implementation\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    complete_calls = 0
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Wrong title",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+
+    def complete() -> None:
+        nonlocal complete_calls
+        complete_calls += 1
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(SystemExit):
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            issue_lifecycle=IssueLifecycle(complete=complete),
+        )
+
+    assert complete_calls == 0
+
+
+def test_run_iteration_leaves_claim_in_place_when_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = "# Issue 89: Interrupted implementation\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    complete_calls = 0
+
+    def complete() -> None:
+        nonlocal complete_calls
+        complete_calls += 1
+
+    class InterruptingBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            del request
+            raise KeyboardInterrupt
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            InterruptingBackend(),
+            1,
+            issue_file,
+            issue_text,
+            issue_lifecycle=IssueLifecycle(complete=complete),
+        )
+
+    assert complete_calls == 0
+
+
+def test_run_iteration_surfaces_provider_completion_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = "# Issue 89: Completion failure\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Completion failure",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Completion failure",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with (
+        LogWriter(tmp_path / "jeeves.log") as log,
+        pytest.raises(SystemExit) as excinfo,
+    ):
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            manifest,
+            observer=observer,
+            issue_lifecycle=IssueLifecycle(
+                complete=lambda: (_ for _ in ()).throw(
+                    IssueLifecycleError(
+                        "github_completion_failed", "GitHub done label update failed"
+                    )
+                )
+            ),
+        )
+
+    assert excinfo.value.code == 1
+    assert manifest.selected_issues[0]["failure_category"] == "github_completion_failed"
+    assert any(
+        event.event_type == "failure"
+        and event.failure_category == "github_completion_failed"
+        for event in observer.events
+    )
