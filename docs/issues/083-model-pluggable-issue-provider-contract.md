@@ -7,18 +7,18 @@
 - **Problem**: Jeeves currently treats an issue as `Path + markdown text`. That works for local Markdown but cannot represent GitHub, Forgejo, or JIRA issues without leaking fake paths into locks, manifests, resume validation, TUI identity, and prompts.
 - **What to build**: Add provider-neutral issue domain types and a provider protocol. The core contract must represent stable issue identity, provider/source metadata, display labels, optional local file paths, labels, source order, parsed acceptance criteria, and a materialized work context for execution.
 - **Nuances**: Provider identity must not depend on mutable titles. Local Markdown needs a compatibility path so existing issue files and current parser behavior survive unchanged. Remote issue refs must be JSON-serializable and safe to store in manifests and lock records. The first implementation should be internal and typed; do not support third-party plugin loading yet. Avoid network dependencies in this issue.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add provider-neutral issue reference, task, work-context, and provider protocol types in core issue module boundaries; adapt current local Markdown selection/snapshot flow to populate those types without changing parser behavior or local ordering; add plain-dict serialization and identity coverage for local, GitHub, Forgejo, and JIRA refs; run `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added internal `IssueRef`, `IssueTask`, `IssueWorkContext`, and `IssueProvider` contract types in `jeeves_core/issues.py`; adapted local Markdown selection and planned snapshot code to populate provider-neutral task/work-context data while keeping existing file/text behavior and ordering unchanged; added provider ref serialization and stable-identity coverage for local, GitHub, Forgejo, and JIRA refs in `tests/test_issues.py`; passed `poetry run pytest tests/test_issues.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] `IssueRef` or equivalent exists with provider name, provider source, native issue id, stable key, and human display reference.
-  - [ ] `IssueTask` or equivalent exists for planned/selectable issue metadata including title, status, priority, labels, source order, parsed issue text, acceptance summary, and optional source URL.
-  - [ ] `IssueWorkContext` or equivalent exists for the selected editable workfile, original source reference, execution issue text, and local/remote mode.
-  - [ ] `IssueProvider` protocol or abstract base class defines listing, claiming, completion labeling, materialization, reload, and description behavior without assuming local files.
-  - [ ] Current Markdown parser types remain reusable and are not coupled to remote provider logic.
-  - [ ] Provider refs can be serialized into plain dict/JSON data and restored without losing identity.
-  - [ ] Provider identity has unit coverage for local path refs, GitHub refs, Forgejo refs, and JIRA issue keys.
-  - [ ] No current local issue selection behavior changes in this issue.
-  - [ ] `poetry run pytest tests/test_issues.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] `IssueRef` or equivalent exists with provider name, provider source, native issue id, stable key, and human display reference.
+  - [x] `IssueTask` or equivalent exists for planned/selectable issue metadata including title, status, priority, labels, source order, parsed issue text, acceptance summary, and optional source URL.
+  - [x] `IssueWorkContext` or equivalent exists for the selected editable workfile, original source reference, execution issue text, and local/remote mode.
+  - [x] `IssueProvider` protocol or abstract base class defines listing, claiming, completion labeling, materialization, reload, and description behavior without assuming local files.
+  - [x] Current Markdown parser types remain reusable and are not coupled to remote provider logic.
+  - [x] Provider refs can be serialized into plain dict/JSON data and restored without losing identity.
+  - [x] Provider identity has unit coverage for local path refs, GitHub refs, Forgejo refs, and JIRA issue keys.
+  - [x] No current local issue selection behavior changes in this issue.
+  - [x] `poetry run pytest tests/test_issues.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not implement GitHub, Forgejo, or JIRA network access. Do not change CLI flags. Do not migrate manifests or locks in this issue.

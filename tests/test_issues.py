@@ -8,9 +8,12 @@ import pytest
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    IssueRef,
     extract_issue_by_title,
     extract_next_issue,
     find_next_issue,
+    issue_heading_native_id,
+    local_issue_ref,
     parse_issue_sections,
     planned_issue_snapshot,
 )
@@ -51,6 +54,41 @@ def test_extract_next_issue_selects_first_issue_with_open_acceptance(
 
     assert issue_text is not None
     assert issue_text.startswith("# Issue 1: First open issue\n")
+
+
+def test_issue_heading_native_id_uses_stable_issue_number() -> None:
+    assert issue_heading_native_id("# Issue 83: Mutable title") == "83"
+    assert issue_heading_native_id("## Issue ABC-12: Remote mirror") == "ABC-12"
+
+
+def test_issue_ref_round_trip_preserves_identity_for_supported_providers(
+    tmp_path: Path,
+) -> None:
+    local_path = tmp_path / "083-local.md"
+    refs = (
+        IssueRef.for_local_markdown(local_path, native_issue_id="83"),
+        IssueRef.for_github("octo-org/jeeves", 83),
+        IssueRef.for_forgejo("forgejo.example/jeeves/core", 84),
+        IssueRef.for_jira("jira.example.com", "JEEVES-85"),
+    )
+
+    for issue_ref in refs:
+        restored = IssueRef.from_dict(issue_ref.to_dict())
+
+        assert restored == issue_ref
+        assert restored.stable_key == issue_ref.stable_key
+
+
+def test_local_issue_ref_uses_file_and_issue_number_not_title(tmp_path: Path) -> None:
+    issue_file = tmp_path / "083-local.md"
+
+    first = local_issue_ref(issue_file, "# Issue 83: Original title")
+    second = local_issue_ref(issue_file, "# Issue 83: Renamed title")
+
+    assert first.native_issue_id == "83"
+    assert second.native_issue_id == "83"
+    assert first.stable_key == second.stable_key
+    assert first.provider_source == str(issue_file.resolve())
 
 
 def test_parse_issue_sections_returns_ordered_sections_with_exact_text(
@@ -227,6 +265,11 @@ def test_find_next_issue_selects_priority_next_before_earlier_file(
     assert selection is not None
     assert selection.issue_file == priority_issue
     assert selection.text.startswith("# Issue 46: Priority issue\n")
+    assert selection.task is not None
+    assert selection.task.issue_ref.native_issue_id == "46"
+    assert selection.work_context is not None
+    assert selection.work_context.editable_file == priority_issue
+    assert selection.work_context.mode == "local"
 
 
 def test_find_next_issue_selects_priority_next_before_earlier_section(
@@ -360,6 +403,12 @@ def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
         AcceptanceCriterionItem(text="Remaining task", checked=False),
         AcceptanceCriterionItem(text="[Review note] Follow-up note", checked=False),
     )
+    assert planned[0].task is not None
+    assert planned[0].task.title == "Normal task"
+    assert planned[0].task.issue_ref.display_ref == "Issue 1"
+    assert planned[0].task.source_order == 1
+    assert planned[0].task.issue_text.startswith("# Issue 1: Normal task\n")
+    assert planned[0].task.acceptance_summary == planned[0].acceptance_criteria
 
 
 def test_planned_issue_snapshot_limits_requested_iterations_for_directory_source(
