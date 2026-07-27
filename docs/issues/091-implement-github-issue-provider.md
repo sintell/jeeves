@@ -1,28 +1,30 @@
 # Issue 91: Implement GitHub issue provider
 
 - **Type**: Provider
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83, Issue 86, Issue 88, Issue 89, Issue 90
 - **Related issues**: First remote provider implementation. Exercises provider identity from Issue 85, workfiles from Issue 86, prompts from Issue 87, and label lifecycle from Issue 89.
 - **Problem**: Users need Jeeves to fetch eligible GitHub issues, claim them by label, work locally, and mark them done by label without changing issue bodies, comments, or state.
 - **What to build**: Implement `GitHubIssueProvider` for one configured repository. It should list open issues with all configured eligibility labels, skip pull requests, skip claim/done labels, materialize issue title/body/metadata into a local workfile, add claim label before work, and on successful review replace claim with done label.
 - **Nuances**: GitHub issues API includes pull requests; skip entries with `pull_request`. GitHub label filtering should be validated locally even if the API supports label query filters. Use issue number for native id and `owner/repo#number` for display. Support pagination. If body is empty or lacks acceptance criteria, synthesize local criteria. Do not close issues, comment, assign, edit labels other than claim/done, or modify milestones/projects.
 - **Configuration**: Required repo `owner/repo`; repeatable `--github-label`; optional claim and done labels; token from configured env such as `GITHUB_TOKEN` or `GH_TOKEN`.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Refresh materialized GitHub workfiles from the latest fetched issue text during selection/planning, carry provider identity through resume lock reacquisition, add focused regression tests for both review notes, and rerun `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added GitHub issue source flags and validation, shared HTTP transport, and `GitHubIssueProvider` with paginated listing, local eligibility checks, stable provider identity, local Markdown workfile materialization, synthetic acceptance fallback, claim labeling before execution, and done-label completion after successful review. Wired provider-backed identity into locks/manifests/resume paths, documented GitHub usage in `README.md`, ignored local `.jeeves/` workfiles, and added fake-HTTP provider plus loop lifecycle coverage. Follow-up review fixes now refresh existing GitHub workfiles from the latest fetched issue text before execution and reuse the original provider-backed lock identity during resume lock reacquisition. Quality gates passed: `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
-  - [ ] GitHub provider lists open repository issues matching every configured eligibility label.
-  - [ ] GitHub provider excludes pull requests returned by the issues API.
-  - [ ] GitHub provider excludes issues already carrying claim or done labels.
-  - [ ] GitHub provider uses stable identity based on repository owner/name and issue number.
-  - [ ] GitHub provider materializes title, URL, labels, state, and body into a local Markdown workfile.
-  - [ ] Missing acceptance criteria are synthesized locally without editing the GitHub issue body.
-  - [ ] Claim adds only the configured claim label before work starts.
-  - [ ] Successful completion removes claim label and adds done label.
-  - [ ] Failure/interruption leaves claim label in place.
-  - [ ] Provider handles pagination and common API errors through the shared transport.
-  - [ ] Tests use fake HTTP responses and require no live GitHub access.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with GitHub provider tests.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] GitHub provider lists open repository issues matching every configured eligibility label.
+  - [x] GitHub provider excludes pull requests returned by the issues API.
+  - [x] GitHub provider excludes issues already carrying claim or done labels.
+  - [x] GitHub provider uses stable identity based on repository owner/name and issue number.
+  - [x] GitHub provider materializes title, URL, labels, state, and body into a local Markdown workfile.
+  - [x] Missing acceptance criteria are synthesized locally without editing the GitHub issue body.
+  - [x] Claim adds only the configured claim label before work starts.
+  - [x] Successful completion removes claim label and adds done label.
+  - [x] Failure/interruption leaves claim label in place.
+  - [x] Provider handles pagination and common API errors through the shared transport.
+  - [x] Tests use fake HTTP responses and require no live GitHub access.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with GitHub provider tests.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+  - [x] [Review note] Refresh an existing GitHub workfile with the latest fetched issue text before execution so reruns do not ignore remote title/body/acceptance-criteria changes once `.jeeves/github-issues/.../*.md` already exists.
+  - [x] [Review note] Carry the provider-backed identity through resume lock acquisition so resumed GitHub runs reuse the same lock record instead of creating a second path-keyed lock and leaving the original provider lock behind.
 - **Non-goals**: Do not support GitHub Enterprise unless the final config naturally allows a base API URL. Do not mutate issue bodies, comments, state, assignees, milestones, or projects.

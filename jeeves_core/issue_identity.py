@@ -79,8 +79,8 @@ def normalized_issue_file(issue_file: Path) -> str:
 
 
 def issue_identity_key(
-    issue_file: Path,
-    issue_title: str,
+    issue_file: Path | None = None,
+    issue_title: str | None = None,
     *,
     original_issue_file: Path | None = None,
     issue_ref: IssueProviderRef | None = None,
@@ -95,6 +95,8 @@ def issue_identity_key(
             )
         )
         return hashlib.sha256(identity_value.encode("utf-8")).hexdigest()
+    if issue_file is None or issue_title is None:
+        raise TypeError("issue_file and issue_title are required for local identity")
     identity_file = original_issue_file or issue_file
     return hashlib.sha256(
         f"{normalized_issue_file(identity_file)}\0{issue_title}".encode("utf-8")

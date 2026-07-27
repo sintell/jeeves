@@ -42,6 +42,7 @@ class GitHubIssueSourceConfig:
     claim_label: str = "jeeves/in-progress"
     done_label: str = "jeeves/done"
     token_env: str = "GITHUB_TOKEN"
+    api_base_url: str = "https://api.github.com"
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,6 @@ def provider_registry() -> dict[ProviderKind, IssueProviderDefinition]:
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
-
     github: GitHubIssueSourceConfig | None = None
     forgejo: ForgejoIssueSourceConfig | None = None
     jira: JiraIssueSourceConfig | None = None

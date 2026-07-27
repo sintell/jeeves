@@ -6,3 +6,4 @@ __pycache__/
 .mypy_cache/
 jeeves.log
 .jeeves-locks/
+.jeeves/

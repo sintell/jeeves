@@ -471,9 +471,7 @@ def _stop_quality_gate_process(
     if process.poll() is not None:
         return
 
-    _signal_quality_gate_process_group(
-        process, signal.SIGTERM, process.terminate
-    )
+    _signal_quality_gate_process_group(process, signal.SIGTERM, process.terminate)
     try:
         process.wait(timeout=timeout_seconds)
         return
@@ -1096,19 +1094,29 @@ def validate_resume_plan(
 
     issue_provider_type_value = issue_entry.get("issue_provider_type")
     issue_source_ref_value = issue_entry.get("issue_source_ref")
+    issue_provider_type = (
+        issue_provider_type_value
+        if isinstance(issue_provider_type_value, str) and issue_provider_type_value
+        else "local"
+    )
+    remote_provider_backed = (
+        issue_ref is not None
+        and original_issue_file is None
+        and issue_provider_type != "local"
+    )
     issue_work_context = IssueWorkContext(
-        provider_type=(
-            issue_provider_type_value
-            if isinstance(issue_provider_type_value, str) and issue_provider_type_value
-            else "local"
-        ),
+        provider_type=issue_provider_type,
         source_display_ref=(
             issue_source_ref_value
             if isinstance(issue_source_ref_value, str) and issue_source_ref_value
             else str(original_issue_file or issue_file)
         ),
         editable_workfile=issue_file,
-        source_issue_file=original_issue_file or issue_file,
+        source_issue_file=(
+            None if remote_provider_backed else original_issue_file or issue_file
+        ),
+        provider_ref=None if issue_ref is None else issue_ref.stable_key,
+        mode="remote" if remote_provider_backed else "local",
     )
 
     stages = issue_entry.get("stages")
@@ -1141,9 +1149,8 @@ def validate_resume_plan(
                 "manifest is missing implementation commit for review resume",
             )
         branch_matches = current_branch == implementation_branch
-        detached_head_matches = (
-            not current_branch
-            and git_branch_exists(current_repository_root, implementation_branch)
+        detached_head_matches = not current_branch and git_branch_exists(
+            current_repository_root, implementation_branch
         )
         if (not branch_matches and not detached_head_matches) or (
             current_commit != implementation_commit
@@ -1516,8 +1523,7 @@ def run_quality_gates(
     log.line(f"Quality gates configured: {len(commands)}")
     if recorded_results:
         log.line(
-            "Quality gates already completed: "
-            f"{len(recorded_results)}/{len(commands)}"
+            f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
         )
     for gate_index, command in enumerate(
         commands[len(recorded_results) :], start=len(recorded_results) + 1
@@ -1528,9 +1534,7 @@ def run_quality_gates(
         stderr_path = build_quality_gate_artifact_path(
             tmp_dir, iteration_number, gate_index, "stderr"
         )
-        log.line(
-            f"Quality gate {gate_index}/{len(commands)}: {command}"
-        )
+        log.line(f"Quality gate {gate_index}/{len(commands)}: {command}")
         returncode, elapsed_seconds = run_quality_gate_command(
             command=command,
             cwd=manifest.execution_cwd,
@@ -1555,9 +1559,7 @@ def run_quality_gates(
             f"stdout={stdout_path} stderr={stderr_path}"
         )
         if returncode != 0:
-            message = (
-                f"quality gate failed: {command} (exit {returncode})"
-            )
+            message = f"quality gate failed: {command} (exit {returncode})"
             details = failure_details(
                 classification="validation_failed",
                 message=message,
@@ -2093,11 +2095,7 @@ def run_stage(
         for postcondition_result in postcondition_results:
             log_postcondition_result(log, postcondition_result)
         failed_postcondition = next(
-            (
-                result
-                for result in postcondition_results
-                if result.status == "failed"
-            ),
+            (result for result in postcondition_results if result.status == "failed"),
             None,
         )
         if failed_postcondition is not None:
@@ -2278,6 +2276,17 @@ def run_iteration(
         recorded_original_issue_file,
     ) = resolve_issue_work_context(selected_issue_work_context, worktree_execution)
     issue_file = selected_issue_work_context.editable_workfile
+    if (
+        selected_issue_work_context.mode == "remote"
+        and selected_issue_work_context.selected_issue_text is not None
+    ):
+        selected_issue_work_context.editable_workfile.parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        selected_issue_work_context.editable_workfile.write_text(
+            selected_issue_work_context.selected_issue_text,
+            encoding="utf-8",
+        )
     manifest.record_execution_context(
         execution_cwd=worktree_execution.execution_cwd,
         worktree_path=worktree_execution.worktree_path,
@@ -2308,7 +2317,9 @@ def run_iteration(
         issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
-        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
+        acceptance_criteria_items=parse_issue_text(
+            issue_text
+        ).acceptance_criteria_items,
     )
     emit_observer_event(
         observer,

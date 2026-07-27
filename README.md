@@ -55,7 +55,6 @@ Remote providers:
 
 Remote provider flags configure issue selection and label lifecycle only. They do
 not imply editing remote issue bodies.
-
 Common options:
 
 - `--model MODEL` to choose opencode model.
@@ -64,6 +63,14 @@ Common options:
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.
 - `--worktree-dir PATH` to run each issue in isolated git worktree.
+
+GitHub provider rules:
+
+- Jeeves requires every configured `--github-label`.
+- Jeeves skips pull requests and issues already carrying claim or done label.
+- Jeeves materializes remote issues into local `.jeeves/github-issues/` workfiles.
+- Jeeves mutates GitHub labels only: claim label before work, done label after successful review.
+- Jeeves never edits remote issue body, comments, state, assignees, milestones, or projects.
 
 Use `./jeeves.py --help` for full option reference.
 

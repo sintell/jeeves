@@ -552,9 +552,9 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
             "--model",
             "test-model",
             "--debug",
-                "--keep-temp",
-                "instructions.md",
-            ]
+            "--keep-temp",
+            "instructions.md",
+        ]
     )
 
     assert config.model == "test-model"
@@ -564,9 +564,7 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
 
 
 def test_parse_args_supports_tui_flag() -> None:
-    config = parse_args(
-        ["--issues-file", "docs/issues.md", "--tui", "instructions.md"]
-    )
+    config = parse_args(["--issues-file", "docs/issues.md", "--tui", "instructions.md"])
 
     assert config.runtime.display_mode == "tui"
 
@@ -813,10 +811,10 @@ def test_parse_args_supports_budget_flags() -> None:
             "0.25",
             "--max-run-cost",
             "0.5",
-                "--token-price-per-million",
-                "3.5",
-                "instructions.md",
-            ]
+            "--token-price-per-million",
+            "3.5",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.budgets == BudgetConfig(
@@ -834,11 +832,11 @@ def test_parse_args_supports_quality_gate_flags() -> None:
             "--issues-file",
             "docs/issues.md",
             "--quality-gate",
-                "poetry run pytest",
-                "--quality-gate",
-                "poetry run ruff check .",
-                "instructions.md",
-            ]
+            "poetry run pytest",
+            "--quality-gate",
+            "poetry run ruff check .",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.quality_gates == (
@@ -858,10 +856,10 @@ def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
         [
             "--issues-file",
             "docs/issues.md",
-                "--quality-gates-file",
-                str(quality_gates_file),
-                "instructions.md",
-            ]
+            "--quality-gates-file",
+            str(quality_gates_file),
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.quality_gates == (
@@ -876,11 +874,11 @@ def test_parse_args_supports_redaction_patterns() -> None:
             "--issues-file",
             "docs/issues.md",
             "--redaction-pattern",
-                "TOPSECRET-[0-9]+",
-                "--redaction-pattern",
-                "internal-[a-z]+",
-                "instructions.md",
-            ]
+            "TOPSECRET-[0-9]+",
+            "--redaction-pattern",
+            "internal-[a-z]+",
+            "instructions.md",
+        ]
     )
 
     assert config.runtime.redaction_patterns == (
@@ -1062,11 +1060,6 @@ def test_validate_config_accepts_github_provider_with_credentials(
     ("argv", "env_vars", "provider_label"),
     [
         (
-            ["--github-repo", "acme/widgets"],
-            {"GITHUB_TOKEN": "secret"},
-            "GitHub repository",
-        ),
-        (
             [
                 "--forgejo-base-url",
                 "https://forgejo.example.com",
@@ -1121,11 +1114,6 @@ def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exist
 @pytest.mark.parametrize(
     ("argv", "env_vars", "provider_label"),
     [
-        (
-            ["--github-repo", "acme/widgets"],
-            {"GITHUB_TOKEN": "secret"},
-            "GitHub repository",
-        ),
         (
             [
                 "--forgejo-base-url",
@@ -2272,7 +2260,9 @@ def test_auto_resume_startup_rejects_remote_provider_manifest(
         issue_title="Recover remote stale lock",
         instruction_file=instruction_file,
         command_line_inputs=[
-            "--github-repo",
+            "--forgejo-base-url",
+            "https://forgejo.example.com",
+            "--forgejo-repo",
             "acme/widgets",
             str(instruction_file),
         ],
@@ -2297,7 +2287,7 @@ def test_auto_resume_startup_rejects_remote_provider_manifest(
 
     assert excinfo.value.code == 1
     assert (
-        "remote issue provider execution is not implemented yet for GitHub "
+        "remote issue provider execution is not implemented yet for Forgejo "
         "repository; use --issues-file or --issues-dir for execution and dry-run"
         in capsys.readouterr().err
     )
@@ -2743,15 +2733,11 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     beta_selected_issues = cast(
         list[dict[str, Any]], beta_manifest.data["selected_issues"]
     )
-    alpha_selected_issues[alpha_index]["issue_heading"] = (
-        "# Issue 71: Alpha recover"
-    )
+    alpha_selected_issues[alpha_index]["issue_heading"] = "# Issue 71: Alpha recover"
     alpha_selected_issues[alpha_index]["acceptance_criteria_items"] = [
         {"text": "Recover alpha", "checked": False}
     ]
-    beta_selected_issues[beta_index]["issue_heading"] = (
-        "# Issue 71: Beta recover"
-    )
+    beta_selected_issues[beta_index]["issue_heading"] = "# Issue 71: Beta recover"
     beta_selected_issues[beta_index]["acceptance_criteria_items"] = [
         {"text": "Recover beta", "checked": False}
     ]
@@ -2917,9 +2903,9 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     ]
     assert len(captured_store.state.tasks) == 2
     assert [event.event_type for event in observer.events].count("backend_text") == 2
-    assert (
-        [event.event_type for event in observer.events].count("session_finished") == 2
-    )
+    assert [event.event_type for event in observer.events].count(
+        "session_finished"
+    ) == 2
 
 
 def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
@@ -2943,7 +2929,9 @@ def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
         issue_title="TUI remote recover",
         instruction_file=instruction_file,
         command_line_inputs=[
-            "--github-repo",
+            "--forgejo-base-url",
+            "https://forgejo.example.com",
+            "--forgejo-repo",
             "acme/widgets",
             str(instruction_file),
         ],
@@ -2994,7 +2982,7 @@ def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
 
     assert excinfo.value.code == 1
     assert (
-        "remote issue provider execution is not implemented yet for GitHub "
+        "remote issue provider execution is not implemented yet for Forgejo "
         "repository; use --issues-file or --issues-dir for execution and dry-run"
         in capsys.readouterr().err
     )
@@ -4117,6 +4105,96 @@ def test_run_iteration_reloads_issue_section_before_review(
     assert issue_text in requests[0].prompt
     assert "- **Results**: implementation updated issue file" in requests[1].prompt
     assert "- **Results**: implementation updated issue file" not in requests[0].prompt
+
+
+def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
+    issue_file.parent.mkdir(parents=True, exist_ok=True)
+    issue_file.write_text(
+        "# Issue acme/widgets#401: Old title\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#401: Fresh title",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Use latest remote body",
+            "",
+            "## Source issue body",
+            "",
+            "Fresh body text",
+        ]
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Fresh title",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Fresh title",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="401",
+        display_ref="acme/widgets#401",
+    )
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            issue_ref=issue_ref,
+            issue_work_context=IssueWorkContext(
+                provider_type="github",
+                source_display_ref="acme/widgets#401",
+                editable_workfile=issue_file,
+                source_issue_file=None,
+                provider_ref=issue_ref.stable_key,
+                source_display_label="GitHub acme/widgets#401",
+                selected_issue_text=issue_text,
+                mode="remote",
+            ),
+        )
+
+    refreshed_text = issue_file.read_text(encoding="utf-8")
+    assert refreshed_text.startswith("# Issue acme/widgets#401: Fresh title\n")
+    assert "Fresh body text" in refreshed_text
+    assert "Old title" not in refreshed_text
 
 
 def test_run_iteration_without_budgets_keeps_budget_checks_empty(
@@ -5250,6 +5328,96 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
+
+
+def test_run_loop_resume_reuses_provider_backed_lock_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
+    issue_file.parent.mkdir(parents=True, exist_ok=True)
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#401: Refresh provider locks",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Reuse the provider lock on resume",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="401",
+        display_ref="acme/widgets#401",
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    owner = loop_module.issue_lock_owner(manifest)
+    existing_lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Refresh provider locks",
+        owner=owner,
+        issue_ref=issue_ref,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Refresh provider locks",
+        issue_ref=issue_ref,
+        issue_heading="# Issue acme/widgets#401: Refresh provider locks",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        issue_lock=existing_lease,
+    )
+
+    def interrupting_run_selected_iteration(**_kwargs: object) -> None:
+        raise InterruptedRunError(
+            issue_heading="# Issue acme/widgets#401: Refresh provider locks"
+        )
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.run_selected_iteration", interrupting_run_selected_iteration
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            FakeBackend([], reports=[]),
+            manifest,
+            loop_module.ResumePlan(
+                issue_index=0,
+                iteration_number=1,
+                issue_file=issue_file,
+                issue_work_context=IssueWorkContext(editable_workfile=issue_file),
+                issue_heading="# Issue acme/widgets#401: Refresh provider locks",
+                issue_title="Refresh provider locks",
+                issue_text=issue_text,
+                issue_ref=issue_ref,
+                source_url=None,
+                start_stage_index=0,
+                resume_state="selected",
+            ),
+        )
+
+    assert lock_manager.list_lock_paths() == (existing_lease.lock_path,)
 
 
 def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
@@ -11180,6 +11348,7 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         ),
     )
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+
     def fake_completed_run_loop(
         _config: Config,
         _log: LogWriter,

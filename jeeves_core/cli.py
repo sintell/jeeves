@@ -184,9 +184,7 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
         )
 
     artifact_label = (
-        format_path(lock.artifact_path)
-        if lock.artifact_path is not None
-        else "unknown"
+        format_path(lock.artifact_path) if lock.artifact_path is not None else "unknown"
     )
     stale_reason = lock.stale_reason or "manual inspection required"
     return (
@@ -559,9 +557,7 @@ def audit_startup_issue_locks(
             + "\n".join(_format_startup_lock_audit_entry(lock) for lock in stale_locks)
         ),
         artifact_paths=tuple(
-            path
-            for lock in stale_locks
-            for path in _startup_lock_artifact_paths(lock)
+            path for lock in stale_locks for path in _startup_lock_artifact_paths(lock)
         ),
     )
     emit_observer_event(
@@ -1488,7 +1484,7 @@ def print_dry_run_plan(config: Config) -> None:
 
 
 def validate_runtime_issue_source_support(config: Config) -> None:
-    if config.issue_source.is_local:
+    if config.issue_source.is_local or config.issue_source.github is not None:
         return
     die(
         "remote issue provider execution is not implemented yet for "
