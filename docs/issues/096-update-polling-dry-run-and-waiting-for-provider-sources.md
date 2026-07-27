@@ -1,0 +1,24 @@
+# Issue 96: Update polling, dry-run, and waiting for provider sources
+
+- **Type**: Runtime UX
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 88, Issue 91, Issue 92, Issue 93
+- **Related issues**: Extends dry-run from Issue 31, planned snapshots from Issue 37, TUI directory refresh from Issue 53, task preservation from Issue 66, and waiting after empty sources from Issue 73.
+- **Problem**: Dry-run and waiting messages assume local issue files/directories, and TUI planned-task refresh watches directory mtime/size. Remote providers need provider polling, safe API error behavior, and source descriptions that make sense to users.
+- **What to build**: Make planning snapshots, dry-run output, session waiting, and TUI planned-task refresh provider-aware. Providers should expose a description and either a snapshot signature or polling strategy that works for local and remote sources.
+- **Nuances**: Remote polling should not hammer APIs every TUI frame; reuse the existing poll interval or provider-specific interval. If a remote API call fails while idle, show a clear waiting/failure state rather than crashing repeatedly. Dry-run should not claim labels or mutate remote issues. Dry-run should still show the issue source ref, title, stage plan, and materialized artifact destinations if configured. TUI refresher should keep existing local directory optimization but not require files for remote providers.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Dry-run works for local, GitHub, Forgejo, and JIRA provider configs without mutating remote labels.
+  - [ ] Dry-run output shows issue source/reference, title, provider description, and workfile/artifact plan rather than only `Issue file`.
+  - [ ] Session waiting messages use provider descriptions for all sources.
+  - [ ] Planned snapshot refresh works for remote providers through provider polling or snapshot signatures.
+  - [ ] TUI planned-task refresher supports local file/dir optimization and remote provider polling.
+  - [ ] Remote polling errors are classified and surfaced without leaking tokens.
+  - [ ] Planned snapshots exclude already-claimed and done-labeled remote issues.
+  - [ ] Tests cover dry-run for each provider, no-label-mutation dry-run, remote waiting with no eligible issues, remote polling update, and remote polling error handling.
+  - [ ] `poetry run pytest tests/test_cli.py tests/test_tui_state.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add webhooks. Do not add background daemon behavior. Do not claim issues during dry-run.

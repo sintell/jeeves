@@ -1,0 +1,24 @@
+# Issue 85: Use provider identity in locks and manifests
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 84
+- **Related issues**: Extends Issue 23, Issue 24, Issue 30, Issue 34, Issue 68, Issue 69, Issue 70, and Issue 71 to stop assuming issues are local paths.
+- **Problem**: Lock records and manifest issue ids are currently hashes of resolved issue file paths and titles. Remote issues need stable identity based on provider-native ids, and existing local manifests/locks are persisted data that cannot be broken casually.
+- **What to build**: Persist provider identity in selected issue records, lock records, timeline events, and resume metadata. Keep legacy path/title fields for existing local behavior and compatibility with old manifests where needed.
+- **Nuances**: GitHub and Forgejo issue titles can change; identity must use owner/repo and issue number. JIRA summaries can change; identity must use issue key. Local identity should keep path plus heading/title compatibility. Lock file names should remain human-readable but collision-safe. Startup stale-lock recovery must be able to read old records and new provider records. Redaction must cover provider URLs and tokens if they ever appear in payloads.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Lock records store provider identity fields in addition to legacy issue file/title fields when available.
+  - [ ] Lock acquisition, conflict detection, release, inventory, and stale classification key by provider identity for provider-backed issues.
+  - [ ] `RunManifest.record_issue_selection()` stores provider ref metadata, display ref, source URL when present, and legacy path fields when present.
+  - [ ] Timeline `issue_selected` payload includes provider identity metadata.
+  - [ ] Existing local manifests without provider identity can still be loaded for resume and TUI hydration.
+  - [ ] Existing lock records without provider identity can still be inspected and classified.
+  - [ ] Provider identity is used for duplicate title cases in manifests and locks.
+  - [ ] Tests cover local legacy locks, new local provider locks, GitHub-like refs, Forgejo-like refs, and JIRA-like refs.
+  - [ ] `poetry run pytest tests/test_issue_locks.py tests/test_cli.py tests/test_timeline.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement remote API calls. Do not remove legacy manifest fields. Do not change stale-lock human cleanup policy.

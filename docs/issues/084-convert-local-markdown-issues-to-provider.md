@@ -1,0 +1,24 @@
+# Issue 84: Convert local Markdown issues to provider
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 83
+- **Related issues**: Preserves the behavior introduced across Issue 6, Issue 17, Issue 30, Issue 31, Issue 37, Issue 53, Issue 56, and Issue 57 while making local Markdown one provider among several.
+- **Problem**: Local issue selection, parsing, snapshots, and lookup are currently implemented as free functions over `IssueSourceConfig.issue_files()`. Remote providers need the same selection contract without copying or special-casing the loop.
+- **What to build**: Wrap existing `--issues-file` and `--issues-dir` behavior in `LocalMarkdownIssueProvider`. Existing helper functions may remain as compatibility wrappers, but they should delegate to provider logic or provider-produced tasks.
+- **Nuances**: Preserve exact source ordering: single file section order, directory sorted file order, and `Priority: Next` precedence. Preserve terminal-status and `[Review note]` behavior. Preserve multi-section files and one-issue-per-file directories. Local provider refs should include enough information to distinguish duplicate headings in different files. Do not filter by `.md` unless existing behavior intentionally changes and tests document it.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `LocalMarkdownIssueProvider` supports both one issue file and an issue directory.
+  - [ ] `find_next_issue`, `find_next_issue_with_lock`, `find_next_issue_for_planning`, and `planned_issue_snapshot` keep their public behavior through provider-backed implementation or compatibility wrappers.
+  - [ ] Local issue refs preserve resolved file path plus stable heading/title information sufficient for current locks, TUI identity, and resume flows.
+  - [ ] Priority `Next` issues are still selected before earlier non-priority issues.
+  - [ ] Terminal statuses are still skipped except terminal issues with open `[Review note]` criteria.
+  - [ ] Directory and single-file tests continue to pass without changing expected selected issue text.
+  - [ ] Local provider description still prints the configured file or directory path.
+  - [ ] Tests cover duplicate issue titles in different files and confirm provider refs stay distinct.
+  - [ ] `poetry run pytest tests/test_issues.py tests/test_issue_locks.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add remote providers. Do not change CLI syntax. Do not alter the Markdown issue schema beyond provider wrapping.

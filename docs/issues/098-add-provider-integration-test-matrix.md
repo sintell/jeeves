@@ -1,0 +1,29 @@
+# Issue 98: Add provider integration test matrix
+
+- **Type**: Test coverage
+- **Status**: Open
+- **Blocked by**: Issue 91, Issue 92, Issue 93, Issue 94, Issue 95, Issue 96, Issue 97
+- **Related issues**: Final hardening issue for the provider feature. Consolidates coverage across parser tests, CLI tests, issue locks, prompts, postconditions, TUI state, TUI commit report, and provider HTTP transport.
+- **Problem**: Provider support touches almost every runtime seam. Individual provider tests can pass while end-to-end behavior still regresses around labels, locks, resume, materialized workfiles, TUI identity, dry-run, or postconditions.
+- **What to build**: Add an integration-oriented test matrix using fake providers/transports that exercises the complete lifecycle for local Markdown, GitHub, Forgejo, and JIRA without live network access.
+- **Nuances**: Tests should avoid real credentials and remote services. Use fake provider implementations or fake HTTP transports with deterministic label state. Cover duplicate titles across providers, missing acceptance criteria, provider API failures, label race conditions, resume states, and dry-run no-mutation behavior. Keep tests focused enough that failures identify the broken seam.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Test matrix covers local Markdown file provider and directory provider.
+  - [ ] Test matrix covers GitHub provider lifecycle with fake HTTP responses.
+  - [ ] Test matrix covers Forgejo provider lifecycle with fake HTTP responses.
+  - [ ] Test matrix covers JIRA provider lifecycle with fake HTTP responses.
+  - [ ] Tests verify all-label eligibility and claim/done exclusion for every remote provider.
+  - [ ] Tests verify claim label is added before backend execution for every remote provider.
+  - [ ] Tests verify successful review removes claim label and adds done label for every remote provider.
+  - [ ] Tests verify failed and interrupted runs leave claim label in place.
+  - [ ] Tests verify dry-run performs no provider label mutations.
+  - [ ] Tests verify missing acceptance criteria are synthesized locally for local and remote providers.
+  - [ ] Tests verify duplicate issue titles across providers do not collide in locks, manifests, TUI state, or commit report lookup.
+  - [ ] Tests verify remote resume from selected and implementation-complete states.
+  - [ ] Tests verify provider errors are classified and redacted.
+  - [ ] Full `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not require live GitHub, Forgejo, or JIRA services in CI. Do not add slow end-to-end tests that spawn real opencode.

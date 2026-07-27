@@ -1,0 +1,24 @@
+# Issue 99: Handle missing-manifest stale lock cleanup
+
+- **Type**: Harness recovery
+- **Status**: Open
+- **Priority**: Next
+- **Blocked by**: Issue 70
+- **Related issues**: Builds on stale-lock inventory from Issue 68, startup audit from Issue 69, plain startup recovery from Issue 70, and TUI startup recovery from Issue 71. Also affects interrupted worktree runs from Issue 29 when the run manifest was stored in a temporary directory that has already been removed.
+- **Problem**: Normal startup auto-recovery treats every stale lock with readable metadata as a resumable recovery candidate and calls `load_resume_manifest()` before checking whether the recorded `artifact_path` still exists. If the stale lock points at a deleted temporary `run-manifest.json`, startup fails with `resume_manifest_not_found` instead of telling the user which lock must be inspected and removed. This makes stale lock cleanup unclear and can block unrelated new worktree runs.
+- **What to build**: Change startup stale-lock recovery queue construction so locks whose recorded manifest path is missing are classified as non-recoverable stale locks that need manual cleanup. The startup path should surface the existing lock-audit style `issue_locked` guidance with lock path, issue title, run metadata, and missing artifact path instead of attempting `--resume` for that lock.
+- **Action plan**:
+- **Acceptance criteria**:
+  - [ ] Plain startup with a stale lock whose `artifact_path` points at a missing `run-manifest.json` does not call `load_resume_manifest()` for that path.
+  - [ ] The user-facing failure is classified as `issue_locked` or another stale-lock cleanup classification, not `resume_manifest_not_found`.
+  - [ ] The message includes the lock path, issue title, run id, process id, hostname, start time, and missing artifact path.
+  - [ ] TUI startup handles the same missing-manifest stale lock through the same cleanup-needed path before starting backend work.
+  - [ ] Recoverable stale locks with existing manifests still auto-resume in deterministic order.
+  - [ ] Mixed queues stop before backend work if any stale lock is non-recoverable because its manifest is missing, rather than partially recovering other locks and hiding the cleanup problem.
+  - [ ] `--dry-run` remains read-only and reports missing-manifest stale locks without creating temp dirs, logs, manifests, backend instances, worktrees, or deleting locks.
+  - [ ] Explicit `--resume MISSING_MANIFEST` behavior remains unchanged and still reports `resume_manifest_not_found`.
+  - [ ] Tests cover plain startup, TUI startup or TUI fallback, dry-run, mixed recoverable/non-recoverable stale locks, and explicit `--resume` unchanged behavior.
+  - [ ] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py` passes.
+- **Non-goals**: Do not automatically delete, rewrite, or steal stale locks. Do not infer resume metadata from logs when the manifest is gone. Do not change explicit `--resume` missing-file behavior.

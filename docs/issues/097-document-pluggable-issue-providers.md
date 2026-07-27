@@ -1,0 +1,26 @@
+# Issue 97: Document pluggable issue providers
+
+- **Type**: Documentation
+- **Status**: Open
+- **Blocked by**: Issue 88, Issue 91, Issue 92, Issue 93, Issue 94, Issue 95, Issue 96
+- **Related issues**: Updates the simplified README from Issue 82 and should reference implementation behavior from the provider issues rather than duplicating internal details excessively.
+- **Problem**: Users currently only see local Markdown issue usage. Pluggable providers add new configuration, credentials, remote label behavior, materialized workfiles, and important safety limits that must be documented clearly.
+- **What to build**: Update README and any necessary docs to explain local, GitHub, Forgejo, and JIRA issue sources; eligibility labels; claim/done label lifecycle; remote read-only rules; synthetic acceptance criteria; dry-run; resume; and TUI display changes.
+- **Nuances**: Documentation must make it clear that remote issue bodies, comments, descriptions, statuses, assignees, and transitions are not changed. Label semantics are all-labels for eligibility. On success claim becomes done; on failure/interruption claim remains. JIRA label default may differ from GitHub/Forgejo if slashes are invalid. Avoid turning README back into an exhaustive internals manual; link to command help for full flag reference.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] README documents local Markdown usage as the default/simple path.
+  - [ ] README documents GitHub provider configuration with required labels, claim label, done label, and token env.
+  - [ ] README documents Forgejo provider configuration with base URL, repo, required labels, claim label, done label, and token env.
+  - [ ] README documents JIRA provider configuration with base URL, JQL, required labels, claim label, done label, and auth env.
+  - [ ] Documentation states that eligibility labels use all-labels semantics.
+  - [ ] Documentation states that remote providers mutate labels only and never edit remote body/comment/status/description fields.
+  - [ ] Documentation explains synthetic local acceptance criteria for issues that lack parseable criteria.
+  - [ ] Documentation explains what happens to remote labels on success, failure, interruption, dry-run, and resume.
+  - [ ] Documentation explains where remote workfiles/artifacts are stored and how they appear in the TUI.
+  - [ ] `poetry run python jeeves.py --help` output matches documented CLI examples.
+  - [ ] `poetry run pytest` passes if documentation tests or help-output tests change.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add a large separate provider operations manual unless README becomes too long. Do not document unsupported remote mutations.

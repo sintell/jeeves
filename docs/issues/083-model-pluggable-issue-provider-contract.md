@@ -1,0 +1,24 @@
+# Issue 83: Model pluggable issue provider contract
+
+- **Type**: Architecture
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Builds on Issue 6 and Issue 17. Unblocks the local provider migration in Issue 84, provider identity persistence in Issue 85, workfile handling in Issue 86, loop integration in Issue 87, and all remote providers.
+- **Problem**: Jeeves currently treats an issue as `Path + markdown text`. That works for local Markdown but cannot represent GitHub, Forgejo, or JIRA issues without leaking fake paths into locks, manifests, resume validation, TUI identity, and prompts.
+- **What to build**: Add provider-neutral issue domain types and a provider protocol. The core contract must represent stable issue identity, provider/source metadata, display labels, optional local file paths, labels, source order, parsed acceptance criteria, and a materialized work context for execution.
+- **Nuances**: Provider identity must not depend on mutable titles. Local Markdown needs a compatibility path so existing issue files and current parser behavior survive unchanged. Remote issue refs must be JSON-serializable and safe to store in manifests and lock records. The first implementation should be internal and typed; do not support third-party plugin loading yet. Avoid network dependencies in this issue.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `IssueRef` or equivalent exists with provider name, provider source, native issue id, stable key, and human display reference.
+  - [ ] `IssueTask` or equivalent exists for planned/selectable issue metadata including title, status, priority, labels, source order, parsed issue text, acceptance summary, and optional source URL.
+  - [ ] `IssueWorkContext` or equivalent exists for the selected editable workfile, original source reference, execution issue text, and local/remote mode.
+  - [ ] `IssueProvider` protocol or abstract base class defines listing, claiming, completion labeling, materialization, reload, and description behavior without assuming local files.
+  - [ ] Current Markdown parser types remain reusable and are not coupled to remote provider logic.
+  - [ ] Provider refs can be serialized into plain dict/JSON data and restored without losing identity.
+  - [ ] Provider identity has unit coverage for local path refs, GitHub refs, Forgejo refs, and JIRA issue keys.
+  - [ ] No current local issue selection behavior changes in this issue.
+  - [ ] `poetry run pytest tests/test_issues.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement GitHub, Forgejo, or JIRA network access. Do not change CLI flags. Do not migrate manifests or locks in this issue.

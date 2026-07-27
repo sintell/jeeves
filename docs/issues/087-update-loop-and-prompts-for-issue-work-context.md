@@ -1,0 +1,24 @@
+# Issue 87: Update loop and prompts for issue work context
+
+- **Type**: Harness refactor
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 86
+- **Related issues**: Touches prompt construction from Issue 7, stage artifacts from Issue 13, stage state from Issue 22, postconditions from Issue 28, worktree execution from Issue 29, and long-running wait behavior from Issue 73.
+- **Problem**: The loop, stages, and prompts still pass `issue_file: Path` and say “update the issue file”. That is inaccurate for remote providers where the editable target is a local materialized workfile and the source issue must remain unchanged except for labels.
+- **What to build**: Thread `IssueWorkContext` through selection, iteration, stage prompt building, issue reload, acceptance refresh, and observer events. Update prompts to distinguish source reference from editable workfile path.
+- **Nuances**: The agent should not be asked to label remote issues; the harness owns labels. For local issues, prompt behavior should remain natural and say the workfile is the source issue file. For remote issues, prompts must explicitly say to update only the local workfile and not remote body/status/comments/description. Worktree path mapping only applies when the workfile is inside the repository. Review prompt must still add review notes to the local workfile. Budget, quality-gate, and report validation should keep the same stage ordering.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Stage prompt builders accept issue work context or equivalent provider-aware data instead of only `Path`.
+  - [ ] Implementation prompt includes issue source display ref, provider type, editable workfile path, and selected issue text.
+  - [ ] Review prompt includes the same workfile path and explicitly limits remote providers to local workfile updates.
+  - [ ] Local provider prompt text remains compatible with existing instruction files and tests.
+  - [ ] Stage issue reload reads from the selected workfile or provider context instead of assuming a configured local source file.
+  - [ ] Acceptance refresh after implementation and review reads the workfile and supports synthesized criteria.
+  - [ ] Worktree path mapping is skipped or handled safely for remote artifact workfiles outside the repository.
+  - [ ] Tests cover local prompt compatibility and remote prompt wording that prohibits remote body/status/comment/description edits.
+  - [ ] `poetry run pytest tests/test_prompts.py tests/test_cli.py tests/test_worktree.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement remote providers. Do not change final report field names unless required by later provider work.

@@ -1,0 +1,28 @@
+# Issue 91: Implement GitHub issue provider
+
+- **Type**: Provider
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 86, Issue 88, Issue 89, Issue 90
+- **Related issues**: First remote provider implementation. Exercises provider identity from Issue 85, workfiles from Issue 86, prompts from Issue 87, and label lifecycle from Issue 89.
+- **Problem**: Users need Jeeves to fetch eligible GitHub issues, claim them by label, work locally, and mark them done by label without changing issue bodies, comments, or state.
+- **What to build**: Implement `GitHubIssueProvider` for one configured repository. It should list open issues with all configured eligibility labels, skip pull requests, skip claim/done labels, materialize issue title/body/metadata into a local workfile, add claim label before work, and on successful review replace claim with done label.
+- **Nuances**: GitHub issues API includes pull requests; skip entries with `pull_request`. GitHub label filtering should be validated locally even if the API supports label query filters. Use issue number for native id and `owner/repo#number` for display. Support pagination. If body is empty or lacks acceptance criteria, synthesize local criteria. Do not close issues, comment, assign, edit labels other than claim/done, or modify milestones/projects.
+- **Configuration**: Required repo `owner/repo`; repeatable `--github-label`; optional claim and done labels; token from configured env such as `GITHUB_TOKEN` or `GH_TOKEN`.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] GitHub provider lists open repository issues matching every configured eligibility label.
+  - [ ] GitHub provider excludes pull requests returned by the issues API.
+  - [ ] GitHub provider excludes issues already carrying claim or done labels.
+  - [ ] GitHub provider uses stable identity based on repository owner/name and issue number.
+  - [ ] GitHub provider materializes title, URL, labels, state, and body into a local Markdown workfile.
+  - [ ] Missing acceptance criteria are synthesized locally without editing the GitHub issue body.
+  - [ ] Claim adds only the configured claim label before work starts.
+  - [ ] Successful completion removes claim label and adds done label.
+  - [ ] Failure/interruption leaves claim label in place.
+  - [ ] Provider handles pagination and common API errors through the shared transport.
+  - [ ] Tests use fake HTTP responses and require no live GitHub access.
+  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with GitHub provider tests.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not support GitHub Enterprise unless the final config naturally allows a base API URL. Do not mutate issue bodies, comments, state, assignees, milestones, or projects.

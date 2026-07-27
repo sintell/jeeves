@@ -1,0 +1,26 @@
+# Issue 95: Support provider-aware resume and startup recovery
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 85, Issue 86, Issue 89, Issue 91, Issue 92, Issue 93
+- **Related issues**: Extends resume from Issue 24, worktree behavior from Issue 29, locking from Issue 30, stale audits from Issue 68 and Issue 69, plain auto-resume from Issue 70, and TUI startup recovery from Issue 71.
+- **Problem**: Resume validation assumes configured local issue files still exist and contain the selected heading. Remote issue runs need resume based on provider identity and materialized workfiles, while old local manifests must remain resumable.
+- **What to build**: Make resume and startup recovery provider-aware. Validate repository and git state as before, validate provider issue identity from the manifest, reload local materialized workfiles for remote issues, and handle remote claim labels consistently for resumed runs.
+- **Nuances**: A remote issue may no longer match eligibility labels during resume; if the manifest owns the claim label for that run, resume should continue rather than selecting it as new work. If a remote issue has a done label before resume, fail clearly unless it belongs to already completed review. If provider credentials are missing during resume, fail before backend startup. Local old manifests must use the legacy path validation path. Startup stale locks should display provider refs, not fake files.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Resume validates provider identity for provider-backed selected issues.
+  - [ ] Resume uses the manifest/materialized workfile for remote issues instead of requiring source issue files.
+  - [ ] Resume can continue from selected-before-implementation state for remote issues when the claim label is still present.
+  - [ ] Resume can continue from implementation-complete/review-pending state for remote issues.
+  - [ ] Resume refuses unsafe provider states, including missing credentials, provider identity mismatch, or remote issue already marked done unexpectedly.
+  - [ ] Startup stale lock audit prints provider display refs and relevant artifact paths.
+  - [ ] Plain startup auto-resume works for provider-backed stale locks when validation passes.
+  - [ ] TUI startup recovery hydrates provider-backed tasks before work resumes.
+  - [ ] Old local path-only manifests and locks remain supported.
+  - [ ] Tests cover remote resume success, remote resume credential failure, remote done-label mismatch, stale lock audit display, plain auto-resume, and TUI startup recovery.
+  - [ ] `poetry run pytest tests/test_cli.py tests/test_tui_state.py tests/test_issue_locks.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not retry failed stages automatically. Do not remove remote claim labels during failed resume validation.

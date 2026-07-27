@@ -1,0 +1,26 @@
+# Issue 88: Add provider registry and CLI configuration
+
+- **Type**: CLI configuration
+- **Status**: Open
+- **Blocked by**: Issue 83
+- **Related issues**: Extends configuration decomposition from Issue 20 and CLI characterization from Issue 4. Unblocks remote label lifecycle in Issue 89 and provider implementations in Issue 91, Issue 92, and Issue 93.
+- **Problem**: The CLI only knows `--issues-file`, `--issues-dir`, and positional `ISSUES_FILE INSTRUCTION_FILE`. Users need to select local, GitHub, Forgejo, or JIRA providers and configure provider-specific labels and credentials without ambiguous combinations.
+- **What to build**: Add provider config dataclasses, a provider registry/factory, and CLI parsing/validation for all four providers. Keep current local flags and positional form as local-provider shortcuts.
+- **Configuration**: GitHub should accept repo, repeatable eligibility labels, claim label, done label, and token env name. Forgejo should accept base URL, repo, repeatable eligibility labels, claim label, done label, and token env name. JIRA should accept base URL, JQL, repeatable eligibility labels, claim label, done label, and auth env settings. Eligibility labels use all-labels semantics.
+- **Nuances**: Exactly one issue source/provider should be configured. Remote provider validation should check required config shape and credentials presence when runtime needs network access. Defaults should be safe: claim label `jeeves/in-progress`, done label `jeeves/done` where allowed by provider syntax. JIRA label names may reject slashes, so provider-specific defaults may need `jeeves-in-progress` and `jeeves-done`. Stored command-line inputs must be sufficient for resume.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `IssueSourceConfig` or successor can represent local file, local directory, GitHub, Forgejo, and JIRA providers.
+  - [ ] Existing `jeeves ISSUES_FILE INSTRUCTION_FILE`, `--issues-file`, and `--issues-dir` behavior remains accepted.
+  - [ ] CLI rejects multiple provider/source configurations in one run with a clear error.
+  - [ ] GitHub config supports repeatable labels with all-label semantics, claim label, done label, repo, and token env.
+  - [ ] Forgejo config supports base URL, repo, repeatable labels with all-label semantics, claim label, done label, and token env.
+  - [ ] JIRA config supports base URL, JQL, repeatable labels with all-label semantics, claim label, done label, and auth/token env configuration.
+  - [ ] Dry-run and resume parse stored provider arguments correctly.
+  - [ ] Help text describes local and remote provider forms without implying remote issue bodies are modified.
+  - [ ] Tests cover valid and invalid CLI combinations for all providers.
+  - [ ] `poetry run pytest tests/test_cli.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not implement network API calls in this issue. Do not support multiple providers in one run yet. Do not add config files unless necessary.

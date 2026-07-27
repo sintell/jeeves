@@ -1,0 +1,25 @@
+# Issue 94: Update TUI observer and commit report for provider identities
+
+- **Type**: TUI and observability
+- **Status**: Open
+- **Blocked by**: Issue 83, Issue 85, Issue 86, Issue 87
+- **Related issues**: Extends observer events from Issue 38, TUI state from Issue 40, details from Issue 42, acceptance rendering from Issue 48, commit reports from Issue 51, and stable identity work from Issue 55 through Issue 57.
+- **Problem**: TUI state, task identity, detail views, and commit report lookup are path-centered. Remote issues need stable provider ids, clear source labels, and local workfile display without pretending every source is a repo file.
+- **What to build**: Add provider identity metadata to observer planned task entries and harness events, then update TUI state, TUI rendering, and commit report matching to prefer provider ids while preserving local path aliases.
+- **Nuances**: Existing local path alias behavior for worktrees must keep working. Detail panels should render `Source` and `Workfile` rather than only `File` when provider metadata exists. TUI acceptance refresh should read the workfile for remote issues and source file for local issues. Commit report task scoping should match by provider issue id and iteration number, with path fallback for old manifests. Hydration from old manifests must still work.
+- **Action plan**:
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] `PlannedTaskObserverEntry` carries provider issue identity/display metadata while keeping local path fields for compatibility.
+  - [ ] `HarnessEvent` carries provider issue identity/display metadata for selection, state changes, stages, failures, and interruptions.
+  - [ ] TUI task identity prefers provider issue id and falls back to existing path/title logic.
+  - [ ] TUI detail views show source provider/reference and editable workfile path when available.
+  - [ ] TUI acceptance criteria refresh works for remote materialized workfiles and local issue files.
+  - [ ] TUI hydration supports new provider manifest fields and old path-only manifest fields.
+  - [ ] Commit report task matching uses provider issue id plus iteration when available.
+  - [ ] Existing local TUI tests for path aliases and acceptance hydration continue to pass.
+  - [ ] Tests cover duplicate remote titles, provider id task preservation across planned refreshes, and commit report lookup by provider id.
+  - [ ] `poetry run pytest tests/test_tui_state.py tests/test_tui.py tests/test_tui_commit_report.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not redesign the TUI layout beyond source/workfile labels. Do not add provider-specific TUI panels in this issue.
