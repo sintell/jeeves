@@ -184,7 +184,7 @@ class ProviderHttpClient:
         return self._parse_json_response(method, url, response)
 
     def next_page_url(self, response: JsonResponse) -> str | None:
-        link_header = response.headers.get("Link") or response.headers.get("link")
+        link_header = response.headers.get("link")
         if not link_header:
             return None
         for item in link_header.split(","):
@@ -229,7 +229,7 @@ class ProviderHttpClient:
                 data=None,
             )
 
-        content_type = headers.get("Content-Type", "")
+        content_type = headers.get("content-type", "")
         if not _is_json_content_type(content_type):
             raise self._error(
                 classification="invalid_response",
@@ -367,7 +367,7 @@ def redact_url(url: str, *, redactor: Redactor | None = None) -> str:
 
 
 def _normalize_headers(headers: Mapping[str, str]) -> dict[str, str]:
-    return {key: value for key, value in headers.items()}
+    return {key.lower(): value for key, value in headers.items()}
 
 
 def _is_json_content_type(content_type: str) -> bool:

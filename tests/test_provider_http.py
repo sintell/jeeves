@@ -101,6 +101,33 @@ def test_provider_http_get_json_supports_fake_transport_and_special_url_segments
     assert transport.requests[0].headers["X-test"] == "yes"
 
 
+def test_provider_http_normalizes_lowercase_response_headers() -> None:
+    transport = FakeTransport(
+        FakeResponse(
+            status=200,
+            headers={
+                "content-type": "application/json",
+                "link": '<https://api.example.test/items?page=2>; rel="next"',
+            },
+            body=b'{"ok": true}',
+            url="https://api.example.test/items?page=1",
+        )
+    )
+    client = ProviderHttpClient(
+        base_url="https://api.example.test",
+        transport=transport,
+    )
+
+    response = client.get_json("items", query={"page": 1})
+
+    assert response.data == {"ok": True}
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["link"] == (
+        '<https://api.example.test/items?page=2>; rel="next"'
+    )
+    assert client.next_page_url(response) == "https://api.example.test/items?page=2"
+
+
 def test_provider_http_post_json_sends_json_body() -> None:
     transport = FakeTransport(
         FakeResponse(
