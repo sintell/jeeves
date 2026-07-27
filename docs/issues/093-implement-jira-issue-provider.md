@@ -1,29 +1,29 @@
 # Issue 93: Implement JIRA issue provider
 
 - **Type**: Provider
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83, Issue 86, Issue 88, Issue 89, Issue 90
 - **Related issues**: Adds the third remote provider after GitHub and Forgejo. Exercises non-Markdown source materialization and JIRA-specific label mutation.
 - **Problem**: JIRA issues have keys, summaries, descriptions, statuses, priorities, and labels rather than GitHub-style Markdown issues. Jeeves needs to fetch them as local work items and only mutate labels remotely.
 - **What to build**: Implement `JiraIssueProvider` using configured base URL, JQL, required labels, claim label, and done label. Fetch matching issues, enforce all-label eligibility locally, materialize summary/description/status/priority/labels into Markdown, claim with a label before work, and on success remove claim and add done.
 - **Nuances**: JIRA Cloud and Server/Data Center can differ in REST paths, authentication, rich-text description format, pagination, and label update rules. Prefer a tested minimal API shape and make auth/config explicit. JIRA descriptions may be Atlassian Document Format, plain text, wiki markup, or missing; materialization must preserve useful human-readable content without needing round-trip fidelity. JIRA label names may not support slashes, so defaults may need `jeeves-in-progress` and `jeeves-done`. Do not transition issues or add comments.
 - **Configuration**: Required base URL and JQL; repeatable `--jira-label` with all-label semantics; optional claim and done labels; auth via bearer token env or email/API token env pair.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Add focused JIRA provider module with explicit auth/config, shared JSON transport, JQL pagination, local label eligibility filtering, stable key-based identity, Markdown materialization with synthetic acceptance criteria, and label-only claim/complete mutations. Integrate only minimal package exports needed, add offline fake-transport tests for pagination/materialization/error paths, then run `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `jeeves_core.jira` with explicit JIRA auth/config, shared JSON transport errors, `/rest/api/3` to `/rest/api/2` search fallback, paginated JQL fetch, local label eligibility filtering, stable instance-plus-key identity, Markdown materialization with synthetic acceptance criteria, and label-only claim/completion updates. Added offline tests for pagination, plain/missing/structured descriptions, auth, and label mutation/error paths. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] JIRA provider fetches issues from configured JQL with pagination.
-  - [ ] JIRA provider requires every configured eligibility label after local post-filtering.
-  - [ ] JIRA provider excludes issues with claim or done labels.
-  - [ ] JIRA provider uses stable identity based on JIRA issue key and instance/source.
-  - [ ] JIRA provider materializes key, summary, URL, status, priority, labels, and description into a local Markdown workfile.
-  - [ ] Missing acceptance criteria are synthesized locally without editing the JIRA description.
-  - [ ] Claim adds only the configured claim label before work starts.
-  - [ ] Successful completion removes claim label and adds done label.
-  - [ ] Failure/interruption leaves claim label in place.
-  - [ ] Provider handles common JIRA auth, search, pagination, and label update errors through the shared transport.
-  - [ ] Tests cover plain text, missing description, and structured/rich description materialization where feasible.
-  - [ ] Tests require no live JIRA access.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with JIRA provider tests.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] JIRA provider fetches issues from configured JQL with pagination.
+  - [x] JIRA provider requires every configured eligibility label after local post-filtering.
+  - [x] JIRA provider excludes issues with claim or done labels.
+  - [x] JIRA provider uses stable identity based on JIRA issue key and instance/source.
+  - [x] JIRA provider materializes key, summary, URL, status, priority, labels, and description into a local Markdown workfile.
+  - [x] Missing acceptance criteria are synthesized locally without editing the JIRA description.
+  - [x] Claim adds only the configured claim label before work starts.
+  - [x] Successful completion removes claim label and adds done label.
+  - [x] Failure/interruption leaves claim label in place.
+  - [x] Provider handles common JIRA auth, search, pagination, and label update errors through the shared transport.
+  - [x] Tests cover plain text, missing description, and structured/rich description materialization where feasible.
+  - [x] Tests require no live JIRA access.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with JIRA provider tests.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not transition JIRA statuses, add comments, edit descriptions, assign users, set fix versions, or update sprint/project fields.
