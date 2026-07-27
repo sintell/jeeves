@@ -12,6 +12,7 @@ def test_redactor_redacts_common_secrets_but_keeps_commits_and_issues() -> None:
     text = "\n".join(
         [
             "Authorization: Bearer abcdef1234567890TOKEN",
+            "X-Api-Key: very-secret-key",
             "OPENAI_API_KEY=sk-secretSecret12345",
             "DATABASE_PASSWORD=hunter2",
             "MY_OPENAI_API_KEY=sk-prefixedSecret12345",
@@ -25,11 +26,13 @@ def test_redactor_redacts_common_secrets_but_keeps_commits_and_issues() -> None:
     redacted = build_redactor().redact(text)
 
     assert "abcdef1234567890TOKEN" not in redacted
+    assert "very-secret-key" not in redacted
     assert "sk-secretSecret12345" not in redacted
     assert "sk-prefixedSecret12345" not in redacted
     assert "hunter2" not in redacted
     assert "ghp_1234567890abcdef1234567890abcd" not in redacted
     assert "Authorization: Bearer [REDACTED]" in redacted
+    assert "X-Api-Key: [REDACTED]" in redacted
     assert "OPENAI_API_KEY=[REDACTED]" in redacted
     assert "DATABASE_PASSWORD=[REDACTED]" in redacted
     assert "MY_OPENAI_API_KEY=[REDACTED]" in redacted

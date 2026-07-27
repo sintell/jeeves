@@ -43,6 +43,9 @@ _SECRET_VARIABLE_NAME_PATTERN = (
 _SECRET_ASSIGNMENT_RE = re.compile(
     rf"(?i)(?P<name>\b(?:export\s+)?{_SECRET_VARIABLE_NAME_PATTERN}\b)(?P<spacing>\s*[:=]\s*)(?P<quote>['\"]?)(?P<value>[^\s'\",;]+)(?P=quote)"
 )
+_SENSITIVE_HEADER_VALUE_RE = re.compile(
+    r"(?im)^(?P<name>(?:x-api-key|x-auth-token|private-token)\s*:\s*)(?P<value>.+)$"
+)
 
 
 def _replace_assignment(match: re.Match[str]) -> str:
@@ -66,6 +69,10 @@ class Redactor:
 
     def redact(self, text: str) -> str:
         redacted = _PRIVATE_KEY_BLOCK_RE.sub(REDACTED_PRIVATE_KEY, text)
+        redacted = _SENSITIVE_HEADER_VALUE_RE.sub(
+            lambda match: f"{match.group('name')}{REDACTED_TEXT}",
+            redacted,
+        )
         redacted = _BEARER_TOKEN_RE.sub(
             lambda match: f"{match.group('prefix')} {REDACTED_TEXT}",
             redacted,
