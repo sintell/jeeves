@@ -2387,6 +2387,7 @@ def resume_iteration(
     backend: AgentBackend,
     manifest: RunManifest,
     observer: HarnessObserver | None = None,
+    issue_lifecycle: IssueLifecycle | None = None,
 ) -> None:
     observer = cast(
         HarnessObserver,
@@ -2408,7 +2409,7 @@ def resume_iteration(
         start_stage_index=plan.start_stage_index,
         state_before_resume=plan.resume_state,
         observer=observer,
-        issue_lifecycle=IssueLifecycle(),
+        issue_lifecycle=issue_lifecycle,
     )
 
 
@@ -2421,6 +2422,7 @@ def run_loop(
     resume_plan: ResumePlan | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    issue_lifecycle: IssueLifecycle | None = None,
 ) -> int:
     observer = cast(
         HarnessObserver,
@@ -2481,7 +2483,7 @@ def run_loop(
                     state_before_resume=resume_plan.resume_state,
                     observer=observer,
                     interruption_is_teardown_caused=interruption_is_teardown_caused,
-                    issue_lifecycle=IssueLifecycle(),
+                    issue_lifecycle=issue_lifecycle,
                 )
             resumed_completed = True
         finally:

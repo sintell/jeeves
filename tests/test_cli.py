@@ -7541,6 +7541,122 @@ def test_run_loop_resumes_review_after_completed_implementation(
     ]
 
 
+def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-89-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "089-issue.md"
+    issue_text = (
+        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add remote label claim lifecycle",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Add remote label claim lifecycle",
+                    "Branch: issue-89-resume",
+                    "Commit: def456",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Add remote label claim lifecycle",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+    )
+    complete_calls = 0
+
+    def complete() -> None:
+        nonlocal complete_calls
+        complete_calls += 1
+
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+            issue_lifecycle=IssueLifecycle(complete=complete),
+        )
+
+    assert manifest.completed_iterations == 1
+    assert complete_calls == 1
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-review.output"
+    ]
+
+
 def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
