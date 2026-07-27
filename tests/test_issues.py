@@ -7,12 +7,17 @@ import pytest
 
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issues import (
+    ISSUE_WORKFILE_DIRECTORY,
+    SYNTHETIC_ACCEPTANCE_TEXT,
     AcceptanceCriterionItem,
+    ensure_local_issue_file_acceptance,
     extract_issue_by_title,
     extract_next_issue,
     find_next_issue,
+    materialize_remote_issue_work_context,
     parse_issue_sections,
     planned_issue_snapshot,
+    synthesize_issue_document_acceptance,
 )
 
 
@@ -506,3 +511,144 @@ def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
         "# Issue 2: Closed review fix",
         "# Issue 3: Open task",
     ]
+
+
+def test_find_next_issue_synthesizes_local_acceptance_once_and_sets_work_context(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Missing acceptance
+
+        - **Status**: Open
+        - **Results**:
+        """,
+    )
+
+    first_selection = find_next_issue(IssueSourceConfig(issues_file, None))
+    second_selection = find_next_issue(IssueSourceConfig(issues_file, None))
+    updated_text = issues_file.read_text(encoding="utf-8")
+
+    assert first_selection is not None
+    assert second_selection is not None
+    assert first_selection.work_context is not None
+    assert first_selection.work_context.workfile_path == issues_file
+    assert first_selection.work_context.source_issue_file == issues_file
+    assert first_selection.work_context.selected_issue_text == first_selection.text
+    assert first_selection.work_context.source_display_label == str(issues_file)
+    assert first_selection.text == second_selection.text
+    assert updated_text.count(SYNTHETIC_ACCEPTANCE_TEXT) == 1
+    assert parse_issue_sections(issues_file)[0].acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text=SYNTHETIC_ACCEPTANCE_TEXT,
+            checked=False,
+        ),
+    )
+
+
+def test_planned_issue_snapshot_includes_synthesized_acceptance_for_local_issue(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Missing acceptance
+
+        - **Status**: Open
+        """,
+    )
+
+    planned = planned_issue_snapshot(IssueSourceConfig(issues_file, None), limit=1)
+
+    assert len(planned) == 1
+    assert planned[0].acceptance_criteria.items == (
+        AcceptanceCriterionItem(
+            text=SYNTHETIC_ACCEPTANCE_TEXT,
+            checked=False,
+        ),
+    )
+
+
+def test_materialize_remote_issue_work_context_creates_resume_safe_workfile(
+    tmp_path: Path,
+) -> None:
+    issue_text = textwrap.dedent(
+        """
+        # Issue 91: Remote missing acceptance
+
+        - **Status**: Open
+        - **Problem**: Remote issue body stays read-only.
+        """
+    ).lstrip("\n")
+
+    first_context = materialize_remote_issue_work_context(
+        artifact_dir=tmp_path,
+        provider_ref="github:octo/repo#91",
+        source_display_label="GitHub octo/repo#91",
+        issue_text=issue_text,
+    )
+    second_context = materialize_remote_issue_work_context(
+        artifact_dir=tmp_path,
+        provider_ref="github:octo/repo#91",
+        source_display_label="GitHub octo/repo#91",
+        issue_text=issue_text,
+    )
+
+    assert first_context.workfile_path == second_context.workfile_path
+    assert first_context.workfile_path.parent == tmp_path / ISSUE_WORKFILE_DIRECTORY
+    assert first_context.selected_issue_text != issue_text
+    assert SYNTHETIC_ACCEPTANCE_TEXT in first_context.selected_issue_text
+    assert issue_text == textwrap.dedent(
+        """
+        # Issue 91: Remote missing acceptance
+
+        - **Status**: Open
+        - **Problem**: Remote issue body stays read-only.
+        """
+    ).lstrip("\n")
+    assert first_context.workfile_path.read_text(encoding="utf-8").count(
+        SYNTHETIC_ACCEPTANCE_TEXT
+    ) == 1
+
+
+def test_synthesize_issue_document_acceptance_keeps_existing_section_and_preamble(
+) -> None:
+    original = textwrap.dedent(
+        """
+        Intro text.
+
+        # Issue 1: Missing acceptance
+
+        - **Status**: Open
+
+        # Issue 2: Existing acceptance
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Existing task
+        """
+    ).lstrip("\n")
+
+    updated, changed = synthesize_issue_document_acceptance(original)
+
+    assert changed is True
+    assert updated.startswith("Intro text.\n\n# Issue 1: Missing acceptance\n")
+    assert updated.count(SYNTHETIC_ACCEPTANCE_TEXT) == 1
+    assert updated.count("Existing task") == 1
+
+
+def test_ensure_local_issue_file_acceptance_is_idempotent(tmp_path: Path) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Missing acceptance
+
+        - **Status**: Open
+        """,
+    )
+
+    assert ensure_local_issue_file_acceptance(issues_file) is True
+    first_text = issues_file.read_text(encoding="utf-8")
+    assert ensure_local_issue_file_acceptance(issues_file) is False
+    assert issues_file.read_text(encoding="utf-8") == first_text

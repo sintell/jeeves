@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha1
 from pathlib import Path
 
 from jeeves_core.config import IssueSourceConfig
@@ -25,12 +27,25 @@ TERMINAL_ISSUE_STATUSES = {
 
 NEXT_ISSUE_PRIORITY = "next"
 IssueSectionFilter = Callable[[Path, "IssueSection"], bool]
+SYNTHETIC_ACCEPTANCE_TEXT = "Resolve the issue described by the source ticket."
+SYNTHETIC_ACCEPTANCE_LINE = f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
+ISSUE_WORKFILE_DIRECTORY = "issue-workfiles"
+
+
+@dataclass(frozen=True)
+class IssueWorkContext:
+    workfile_path: Path
+    provider_ref: str
+    source_display_label: str
+    selected_issue_text: str
+    source_issue_file: Path | None = None
 
 
 @dataclass(frozen=True)
 class IssueSelection:
     issue_file: Path
     text: str
+    work_context: IssueWorkContext | None = None
     lock: IssueLockLease | None = None
 
 
@@ -101,6 +116,53 @@ def read_issue_lines(issues_file: Path) -> list[str]:
     return issues_file.read_text(encoding="utf-8").splitlines(keepends=True)
 
 
+def local_issue_provider_ref(issue_file: Path, issue_heading: str) -> str:
+    return f"local:{issue_file.resolve()}#{issue_heading}"
+
+
+def build_local_issue_work_context(
+    issue_file: Path, issue_text: str
+) -> IssueWorkContext:
+    issue_heading = issue_text.splitlines()[0]
+    return IssueWorkContext(
+        workfile_path=issue_file,
+        provider_ref=local_issue_provider_ref(issue_file, issue_heading),
+        source_display_label=str(issue_file),
+        selected_issue_text=issue_text,
+        source_issue_file=issue_file,
+    )
+
+
+def _materialized_workfile_name(provider_ref: str) -> str:
+    safe_ref = re.sub(r"[^A-Za-z0-9._-]+", "-", provider_ref).strip("-._")
+    safe_ref = safe_ref[:40] or "issue"
+    digest = sha1(provider_ref.encode("utf-8")).hexdigest()[:12]
+    return f"{safe_ref}-{digest}.md"
+
+
+def materialize_remote_issue_work_context(
+    *,
+    artifact_dir: Path,
+    provider_ref: str,
+    source_display_label: str,
+    issue_text: str,
+) -> IssueWorkContext:
+    selected_issue_text, _changed = synthesize_issue_text_acceptance(issue_text)
+    workfile_path = (
+        artifact_dir
+        / ISSUE_WORKFILE_DIRECTORY
+        / _materialized_workfile_name(provider_ref)
+    )
+    workfile_path.parent.mkdir(parents=True, exist_ok=True)
+    workfile_path.write_text(selected_issue_text, encoding="utf-8")
+    return IssueWorkContext(
+        workfile_path=workfile_path,
+        provider_ref=provider_ref,
+        source_display_label=source_display_label,
+        selected_issue_text=selected_issue_text,
+    )
+
+
 def _acceptance_criterion_item(line: str) -> AcceptanceCriterionItem | None:
     stripped = line.lstrip()
     checked = False
@@ -109,6 +171,85 @@ def _acceptance_criterion_item(line: str) -> AcceptanceCriterionItem | None:
     elif not stripped.startswith("- [ ]"):
         return None
     return AcceptanceCriterionItem(text=stripped[5:].strip(), checked=checked)
+
+
+def synthesize_issue_text_acceptance(issue_text: str) -> tuple[str, bool]:
+    section = parse_issue_text(issue_text)
+    if section.acceptance_total_count > 0:
+        return issue_text, False
+
+    lines = issue_text.splitlines(keepends=True)
+    if not lines:
+        raise ValueError("issue text must not be empty")
+
+    title_line = lines[0]
+    body_lines = lines[1:]
+    acceptance_heading_index: int | None = None
+    for index, line in enumerate(body_lines):
+        if line.startswith("- **Acceptance criteria**:"):
+            acceptance_heading_index = index
+            break
+
+    if acceptance_heading_index is not None:
+        updated_body_lines = list(body_lines)
+        updated_body_lines.insert(
+            acceptance_heading_index + 1, SYNTHETIC_ACCEPTANCE_LINE
+        )
+        return "".join([title_line, *updated_body_lines]), True
+
+    body_text = "".join(body_lines)
+    separator = ""
+    if body_text and not body_text.endswith("\n"):
+        body_text += "\n"
+    if body_text and not body_text.endswith("\n\n"):
+        separator = "\n"
+    return (
+        title_line
+        + body_text
+        + separator
+        + "- **Acceptance criteria**:\n"
+        + SYNTHETIC_ACCEPTANCE_LINE,
+        True,
+    )
+
+
+def synthesize_issue_document_acceptance(document_text: str) -> tuple[str, bool]:
+    lines = document_text.splitlines(keepends=True)
+    rebuilt: list[str] = []
+    current_section_lines: list[str] = []
+    changed = False
+
+    for line in lines:
+        if is_issue_heading(line):
+            if current_section_lines:
+                updated_section_text, section_changed = (
+                    synthesize_issue_text_acceptance("".join(current_section_lines))
+                )
+                rebuilt.append(updated_section_text)
+                changed = changed or section_changed
+            current_section_lines = [line]
+            continue
+        if current_section_lines:
+            current_section_lines.append(line)
+            continue
+        rebuilt.append(line)
+
+    if current_section_lines:
+        updated_section_text, section_changed = synthesize_issue_text_acceptance(
+            "".join(current_section_lines)
+        )
+        rebuilt.append(updated_section_text)
+        changed = changed or section_changed
+
+    return "".join(rebuilt), changed
+
+
+def ensure_local_issue_file_acceptance(issues_file: Path) -> bool:
+    original_text = issues_file.read_text(encoding="utf-8")
+    updated_text, changed = synthesize_issue_document_acceptance(original_text)
+    if changed:
+        issues_file.write_text(updated_text, encoding="utf-8")
+    return changed
 
 
 def _build_issue_section(title: str, body_lines: list[str]) -> IssueSection:
@@ -232,6 +373,7 @@ def issue_priority_matches(section: IssueSection, priority: str) -> bool:
 
 
 def extract_next_issue(issues_file: Path, *, priority: str | None = None) -> str | None:
+    ensure_local_issue_file_acceptance(issues_file)
     for section in parse_issue_sections(issues_file):
         if priority is not None and not issue_priority_matches(section, priority):
             continue
@@ -339,11 +481,19 @@ def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     for issues_file in files:
         issue_text = extract_next_issue(issues_file, priority=NEXT_ISSUE_PRIORITY)
         if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
+            return IssueSelection(
+                issue_file=issues_file,
+                text=issue_text,
+                work_context=build_local_issue_work_context(issues_file, issue_text),
+            )
     for issues_file in files:
         issue_text = extract_next_issue(issues_file)
         if issue_text is not None:
-            return IssueSelection(issue_file=issues_file, text=issue_text)
+            return IssueSelection(
+                issue_file=issues_file,
+                text=issue_text,
+                work_context=build_local_issue_work_context(issues_file, issue_text),
+            )
     return None
 
 
@@ -434,6 +584,7 @@ def _iter_issue_section_entries(files: list[Path]) -> tuple[_IssueSectionEntry, 
     entries: list[_IssueSectionEntry] = []
     source_order = 1
     for issues_file in files:
+        ensure_local_issue_file_acceptance(issues_file)
         for section in parse_issue_sections(issues_file):
             entries.append(
                 _IssueSectionEntry(
@@ -517,6 +668,7 @@ def _locked_issue_conflicts(
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
     for issues_file in files:
+        ensure_local_issue_file_acceptance(issues_file)
         for section in parse_issue_sections(issues_file):
             if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
                 continue
@@ -545,6 +697,9 @@ def _locked_issue_conflicts(
                 selection=IssueSelection(
                     issue_file=issues_file,
                     text=section.text,
+                    work_context=build_local_issue_work_context(
+                        issues_file, section.text
+                    ),
                     lock=lease,
                 ),
                 conflicts=tuple(conflicts),
@@ -563,6 +718,7 @@ def _planned_issue_conflicts(
 ) -> _IssueLockSearchResult:
     conflicts: list[IssueLockConflict] = []
     for issues_file in files:
+        ensure_local_issue_file_acceptance(issues_file)
         for section in parse_issue_sections(issues_file):
             if skip_priority and issue_priority_matches(section, NEXT_ISSUE_PRIORITY):
                 continue
@@ -587,7 +743,13 @@ def _planned_issue_conflicts(
                 conflicts.append(conflict)
                 continue
             return _IssueLockSearchResult(
-                selection=IssueSelection(issue_file=issues_file, text=section.text),
+                selection=IssueSelection(
+                    issue_file=issues_file,
+                    text=section.text,
+                    work_context=build_local_issue_work_context(
+                        issues_file, section.text
+                    ),
+                ),
                 conflicts=tuple(conflicts),
             )
     return _IssueLockSearchResult(selection=None, conflicts=tuple(conflicts))

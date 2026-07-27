@@ -2537,6 +2537,25 @@ class FakeBackend:
         )
 
 
+def mark_first_acceptance_completed(issue_file: Path) -> None:
+    issue_text = issue_file.read_text(encoding="utf-8")
+    if "- [ ]" in issue_text:
+        updated_text = issue_text.replace("- [ ]", "- [x]", 1)
+    elif "- [x]" in issue_text or "- [X]" in issue_text:
+        updated_text = issue_text
+    else:
+        separator = "" if issue_text.endswith("\n\n") else "\n"
+        if not issue_text.endswith("\n"):
+            issue_text += "\n"
+        updated_text = (
+            issue_text
+            + separator
+            + "- **Acceptance criteria**:\n"
+            + "  - [x] Synthetic completion for test\n"
+        )
+    issue_file.write_text(updated_text, encoding="utf-8")
+
+
 class CollectingObserver:
     def __init__(self) -> None:
         self.events: list[HarnessEvent] = []
@@ -3644,6 +3663,7 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -4009,6 +4029,7 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -4269,6 +4290,7 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "resume.log") as log:
@@ -4329,6 +4351,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
         "jeeves_core.loop.parse_implementation_report",
@@ -4458,6 +4481,7 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
         "jeeves_core.loop.parse_review_report",
@@ -7314,6 +7338,7 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     lock_manager = loop_module.issue_lock_manager(tmp_path)
     lock_owner = loop_module.issue_lock_owner(manifest)
@@ -7357,7 +7382,12 @@ def test_run_loop_resumes_when_implementation_never_started(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
-    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume task\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -7409,6 +7439,7 @@ def test_run_loop_resumes_when_implementation_never_started(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -7442,7 +7473,12 @@ def test_run_loop_resumes_review_after_completed_implementation(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
-    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume task\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -7516,6 +7552,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -7802,6 +7839,8 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: original source snapshot",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -7816,6 +7855,8 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: worktree execution copy",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -7866,6 +7907,8 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: source body changed after interruption",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -7893,6 +7936,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -7930,6 +7974,8 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: original source snapshot",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -7944,6 +7990,8 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: worktree execution copy",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -7984,6 +8032,8 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 "",
                 "- **Status**: Open",
                 "- **Results**: source body changed before implementation",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -8011,6 +8061,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -8048,6 +8099,8 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 "",
                 "- **Status**: Open",
                 "- **Results**: original source snapshot",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -8062,6 +8115,8 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 "",
                 "- **Status**: Open",
                 "- **Results**: stale worktree execution copy",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -8102,6 +8157,8 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 "",
                 "- **Status**: Open",
                 "- **Results**: source body changed before implementation",
+                "- **Acceptance criteria**:",
+                "  - [ ] Resume task",
             ]
         ),
         encoding="utf-8",
@@ -8129,6 +8186,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -8178,7 +8236,12 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 27: Add harness-owned quality gates\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Run quality gates\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -8267,6 +8330,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -8322,7 +8386,12 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 27: Add harness-owned quality gates\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Run quality gates\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -8401,6 +8470,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -8461,7 +8531,12 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 27: Add harness-owned quality gates\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Run quality gates\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -8540,6 +8615,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -8693,6 +8769,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -8749,6 +8826,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -8871,6 +8949,7 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -8907,7 +8986,12 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
-    issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume task\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -9001,6 +9085,7 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
