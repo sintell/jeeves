@@ -58,7 +58,9 @@ Use `./jeeves.py --help` for full option reference.
 ## Issue Format
 
 Jeeves looks for headings starting with `# Issue ` or `## Issue ` and selects
-first issue with unchecked acceptance criterion.
+first non-terminal issue with unchecked acceptance criterion. Issues already in a
+terminal status are only retried when unchecked criteria are marked
+`[Review note]`.
 
 Minimal shape:
 
@@ -73,8 +75,7 @@ Minimal shape:
   - [ ] Endpoint returns `200` with small JSON payload.
 ```
 
-Issue stays actionable while any acceptance criterion is unchecked. Contributor
-workflow in this repo uses one issue per file under `docs/issues/`.
+Contributor workflow in this repo uses one issue per file under `docs/issues/`.
 
 ## Instruction File
 
