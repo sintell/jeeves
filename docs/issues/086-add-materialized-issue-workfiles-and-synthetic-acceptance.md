@@ -1,25 +1,26 @@
 # Issue 86: Add materialized issue workfiles and synthetic acceptance
 
 - **Type**: Feature
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83, Issue 84
 - **Related issues**: Supports remote providers from Issue 91, Issue 92, and Issue 93. Updates assumptions from Issue 13, Issue 17, Issue 28, Issue 56, and Issue 57.
 - **Problem**: The agent currently edits the source issue file directly. Remote issues must not have their body, description, status, or comments changed, but the agent still needs an editable Markdown target for action plan, results, review notes, and acceptance criteria.
 - **What to build**: Introduce materialized issue workfiles. Local issues use the real source file. Remote issues are rendered into local artifact/workfiles. If an issue has no parseable acceptance criteria, synthesize a local acceptance section before selection work starts.
 - **Nuances**: Remote materialized files must be deterministic enough for resume but not committed by default. Synthetic acceptance criteria must be local-only for remote providers. For local provider issues missing acceptance criteria, Jeeves should add the synthetic section to the local issue file because local is the source of truth. Synthetic criteria should not hide original remote body text. Baselines for postconditions should be captured after synthetic insertion so the implementation still has to update results/criteria.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Finish review-note follow-up by routing dry-run planning and loop execution through `IssueSelection.work_context`, record materialized workfile paths in the manifest, add focused CLI loop tests for remote workfiles, then rerun `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_postconditions.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `IssueWorkContext` plus local/remote workfile helpers in `jeeves_core/issues.py`, materialized remote workfiles under artifact-local `issue-workfiles/`, synthesize missing acceptance criteria for local issue sources before selection/planning and for remote workfiles during materialization, and expanded issue/CLI tests for synthesis, idempotency, resume-safe paths, and remote/local behavior. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_postconditions.py`, `poetry run ruff check .`, and `poetry run mypy`. Follow-up review fix: dry-run planning now uses `IssueSelection.work_context.workfile_path` and synthesized `selected_issue_text`, and `run_iteration` now executes and records manifest paths against materialized workfiles instead of source issue paths when a work context is present. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_postconditions.py`, `poetry run ruff check .`, and `poetry run mypy` after the review-note fix. Review notes: none.
 - **Acceptance criteria**:
-  - [ ] Selected issues have an `IssueWorkContext` with a workfile path, provider ref, source display label, and selected issue text.
-  - [ ] Remote provider workfiles are created under the run artifact directory and are not placed in the target repository unless explicitly configured later.
-  - [ ] Local provider issues use the actual configured issue file as the workfile.
-  - [ ] Issues without parseable acceptance criteria receive a synthesized section containing `Resolve the issue described by the source ticket.` or equivalent local criterion.
-  - [ ] Synthetic acceptance criteria are inserted only once on repeated planning, resume, or reload.
-  - [ ] Remote synthetic acceptance criteria are never written back to remote issue bodies or descriptions.
-  - [ ] Local synthetic acceptance criteria are written to the local source issue file and are visible to normal local issue parsing.
-  - [ ] Acceptance summaries in planned snapshots include synthesized criteria when applicable.
-  - [ ] Tests cover remote materialization, local missing criteria insertion, remote missing criteria insertion, idempotent synthesis, and resume-safe workfile paths.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_postconditions.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Selected issues have an `IssueWorkContext` with a workfile path, provider ref, source display label, and selected issue text.
+  - [x] Remote provider workfiles are created under the run artifact directory and are not placed in the target repository unless explicitly configured later.
+  - [x] Local provider issues use the actual configured issue file as the workfile.
+  - [x] Issues without parseable acceptance criteria receive a synthesized section containing `Resolve the issue described by the source ticket.` or equivalent local criterion.
+  - [x] Synthetic acceptance criteria are inserted only once on repeated planning, resume, or reload.
+  - [x] Remote synthetic acceptance criteria are never written back to remote issue bodies or descriptions.
+  - [x] Local synthetic acceptance criteria are written to the local source issue file and are visible to normal local issue parsing.
+  - [x] Acceptance summaries in planned snapshots include synthesized criteria when applicable.
+  - [x] Tests cover remote materialization, local missing criteria insertion, remote missing criteria insertion, idempotent synthesis, and resume-safe workfile paths.
+  - [x] [Review note] Wire `IssueSelection.work_context` through dry-run planning and `run_iteration`/manifest path recording so remote issues execute against the materialized workfile and synthesized `selected_issue_text` instead of the source issue path/text.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_postconditions.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add remote write-back beyond labels. Do not create a configurable synthetic acceptance template in this issue unless needed for tests.

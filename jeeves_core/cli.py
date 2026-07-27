@@ -38,6 +38,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    build_local_issue_work_context,
     find_next_issue_for_planning,
     issue_source_description,
     planned_issue_snapshot,
@@ -1184,8 +1185,13 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
         if issue is None:
             return None
 
-        issue_file = issue.issue_file
-        _issue_heading, issue_title = issue_heading_title(issue.text)
+        issue_work_context = issue.work_context or build_local_issue_work_context(
+            issue.issue_file, issue.text
+        )
+        issue_file = issue_work_context.workfile_path
+        _issue_heading, issue_title = issue_heading_title(
+            issue_work_context.selected_issue_text
+        )
 
     artifact_dir = config.runtime.dry_run_artifact_dir
     stages: list[DryRunStagePlan] = []
