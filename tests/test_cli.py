@@ -7346,6 +7346,105 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
     assert issue_entry["issue_lock"]["issue_id"] == issue_entry["issue_id"]
 
 
+def test_run_loop_records_provider_metadata_from_selected_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "094-remote.md"
+    issue_text = "# Issue 94: Remote provider identity\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Remote provider identity",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Remote provider identity",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    lock_owner = loop_module.issue_lock_owner(manifest)
+    lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Remote provider identity",
+        owner=lock_owner,
+    )
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_text,
+            lock=lease,
+            provider_name="github",
+            provider_issue_id="github:acme/widgets#94",
+            provider_issue_ref="acme/widgets#94",
+            source_label="GitHub acme/widgets#94",
+            workfile_path=issue_file,
+        ),
+        None,
+    ]
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            observer=observer,
+        )
+
+    assert manifest.completed_iterations == 1
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["provider_name"] == "github"
+    assert issue_entry["provider_issue_id"] == "github:acme/widgets#94"
+    assert issue_entry["provider_issue_ref"] == "acme/widgets#94"
+    assert issue_entry["source_label"] == "GitHub acme/widgets#94"
+    issue_selected = next(
+        event for event in observer.events if event.event_type == "issue_selected"
+    )
+    assert issue_selected.provider_name == "github"
+    assert issue_selected.provider_issue_id == "github:acme/widgets#94"
+    assert issue_selected.provider_issue_ref == "acme/widgets#94"
+    assert issue_selected.source_label == "GitHub acme/widgets#94"
+
+
 def test_run_loop_resumes_when_implementation_never_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

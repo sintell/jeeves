@@ -32,6 +32,11 @@ class IssueSelection:
     issue_file: Path
     text: str
     lock: IssueLockLease | None = None
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
 
 
 @dataclass(frozen=True)
