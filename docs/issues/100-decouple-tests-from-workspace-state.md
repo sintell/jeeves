@@ -1,0 +1,22 @@
+# Issue 100: Decouple tests from workspace state
+
+- **Type**: Test infrastructure
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Blocks reliable verification for Issue 99 and any follow-up startup recovery fixes. Builds on the startup lock behavior from Issue 69, Issue 70, and Issue 71.
+- **Problem**: Some CLI and TUI tests run against the actual repository root when they call startup recovery paths. If the developer workspace contains real `.jeeves-locks/` entries, stale worktree metadata, or lock records pointing at deleted temporary `run-manifest.json` files, unrelated tests fail before they reach the behavior under test. This makes error-fixing work fragile because local runtime state can block the test suite.
+- **What to build**: Isolate tests from the developer workspace by ensuring CLI/TUI tests use temporary repository roots and lock directories unless a test explicitly opts into real startup-lock behavior. Tests that exercise stale locks should create all lock files, manifests, worktrees, and issue files under `tmp_path` and cleanly monkeypatch repository-root discovery.
+- **Action plan**: Audit tests that call `main()`, `run_with_tui()`, `_run_plain_startup_recovery_if_needed()`, `auto_resume_startup_issue_locks()`, or `TuiPlannedTaskRefresher`; add shared fixtures/helpers that isolate `Path.cwd()`, `git_repository_root()`, and startup lock inventory by default; update stale-lock-specific tests to opt into tmp-path lock inventories explicitly; add a regression that proves a stale `.jeeves-locks` entry in the real checkout cannot affect unrelated tests; then rerun the CLI/TUI/lock test suite.
+- **Acceptance criteria**:
+  - [ ] `poetry run pytest tests/test_cli.py` passes when the developer checkout contains a real stale `.jeeves-locks/*.lock.json` pointing at a missing `run-manifest.json`.
+  - [ ] Tests that do not explicitly target startup stale-lock behavior never read lock files from the actual workspace checkout.
+  - [ ] Tests that do target startup stale-lock behavior create their lock files, manifests, issue files, and repository root under `tmp_path`.
+  - [ ] Tests that call `main()` or `run_with_tui()` either run from an isolated temporary cwd/repository root or explicitly monkeypatch startup recovery helpers.
+  - [ ] TUI cancellation/error tests are not affected by real `.jeeves-locks/` state, deleted temp manifests, or user-created worktrees.
+  - [ ] Worktree tests do not depend on or mutate `../jeeves-wt` or any user worktree directory outside `tmp_path`.
+  - [ ] Production startup recovery behavior is unchanged; only test isolation or injectable test seams are added.
+  - [ ] Regression coverage fails before the fix if the suite can observe a real workspace stale lock, and passes after the fix.
+  - [ ] `poetry run pytest tests/test_cli.py tests/test_issue_locks.py tests/test_worktree.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy jeeves_core/cli.py jeeves_core/issue_locks.py tests/test_cli.py tests/test_issue_locks.py tests/test_worktree.py` passes.
+- **Non-goals**: Do not delete or modify the developer's real `.jeeves-locks/` entries. Do not change runtime stale-lock semantics. Do not hide legitimate test failures by broadly disabling startup recovery in tests that are meant to cover it.
