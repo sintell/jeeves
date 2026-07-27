@@ -500,6 +500,7 @@ def run_quality_gate_command(
     )
     stdout_thread.start()
     stderr_thread.start()
+    returncode: int | None = None
 
     try:
         while True:
@@ -507,6 +508,9 @@ def run_quality_gate_command(
                 returncode = process.wait(timeout=poll_interval_seconds)
                 break
             except subprocess.TimeoutExpired:
+                returncode = process.poll()
+                if returncode is not None:
+                    break
                 if _teardown_interrupt_requested(interruption_is_teardown_caused):
                     _stop_quality_gate_process(
                         process, timeout_seconds=termination_timeout_seconds
@@ -522,6 +526,7 @@ def run_quality_gate_command(
         stdout_thread.join()
         stderr_thread.join()
 
+    assert returncode is not None
     elapsed_seconds = time.perf_counter() - started_at
     return returncode, elapsed_seconds
 
