@@ -1090,7 +1090,13 @@ def validate_resume_plan(
     issue_text_file = issue_file
     if resume_state == "selected" and not stages:
         issue_text_file = validation_issue_file
-    issue_text = load_resume_issue_text(issue_text_file, issue_heading)
+    issue_text = load_resume_issue_text(
+        issue_text_file,
+        issue_heading,
+        issue_title=issue_title_value,
+        stored_issue_heading=stored_issue_heading,
+        issue_ref=issue_ref,
+    )
 
     return ResumePlan(
         issue_index=len(manifest.selected_issues) - 1,
@@ -1201,8 +1207,23 @@ def sync_provider_backed_execution_issue_heading(
     )
 
 
-def load_resume_issue_text(issue_file: Path, issue_heading: str) -> str:
+def load_resume_issue_text(
+    issue_file: Path,
+    issue_heading: str,
+    *,
+    issue_title: str,
+    stored_issue_heading: object,
+    issue_ref: IssueProviderRef | None,
+) -> str:
     issue_text = extract_issue_by_title(issue_file, issue_heading)
+    if issue_text is None and issue_ref is not None:
+        execution_issue_heading, _execution_issue_title = resolve_resume_issue_identity(
+            issue_file,
+            issue_heading=stored_issue_heading,
+            issue_title=issue_title,
+            issue_ref=issue_ref,
+        )
+        issue_text = extract_issue_by_title(issue_file, execution_issue_heading)
     if issue_text is None:
         raise ResumeValidationError(
             "resume_issue_title_mismatch",
