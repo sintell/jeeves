@@ -58,9 +58,11 @@ Use `./jeeves.py --help` for full option reference.
 ## Issue Format
 
 Jeeves looks for headings starting with `# Issue ` or `## Issue ` and selects
-first non-terminal issue with unchecked acceptance criterion. Issues already in a
-terminal status are only retried when unchecked criteria are marked
-`[Review note]`.
+first issue with unchecked acceptance criteria when either:
+
+- issue status is not terminal, or
+- issue status is terminal but at least one unchecked criterion is marked
+  `[Review note]`.
 
 Minimal shape:
 
