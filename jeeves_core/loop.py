@@ -1003,11 +1003,12 @@ def validate_resume_plan(
             "resume_manifest_invalid",
             "manifest selected issue is missing issue identity metadata",
         )
+    stored_issue_heading = issue_entry.get("issue_heading")
     issue_ref = issue_provider_ref_from_mapping(issue_entry.get("provider_ref"))
     source_url = issue_entry.get("source_url")
     issue_heading, resolved_issue_title = resolve_resume_issue_identity(
         validation_issue_file,
-        issue_heading=issue_entry.get("issue_heading"),
+        issue_heading=stored_issue_heading,
         issue_title=issue_title_value,
         issue_ref=issue_ref,
     )
@@ -1071,6 +1072,20 @@ def validate_resume_plan(
         and issue_file != validation_issue_file
     ):
         sync_execution_issue_file(validation_issue_file, issue_file)
+
+    if (
+        sync_issue_file
+        and issue_ref is not None
+        and issue_file != validation_issue_file
+        and not (resume_state == "selected" and not stages)
+    ):
+        sync_provider_backed_execution_issue_heading(
+            execution_issue_file=issue_file,
+            issue_heading=issue_heading,
+            issue_title=issue_title_value,
+            stored_issue_heading=stored_issue_heading,
+            issue_ref=issue_ref,
+        )
 
     issue_text_file = issue_file
     if resume_state == "selected" and not stages:
@@ -1153,6 +1168,37 @@ def sync_execution_issue_file(
 ) -> None:
     execution_issue_file.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source_issue_file, execution_issue_file)
+
+
+def sync_provider_backed_execution_issue_heading(
+    *,
+    execution_issue_file: Path,
+    issue_heading: str,
+    issue_title: str,
+    stored_issue_heading: object,
+    issue_ref: IssueProviderRef,
+) -> None:
+    execution_issue_heading, _resolved_issue_title = resolve_resume_issue_identity(
+        execution_issue_file,
+        issue_heading=stored_issue_heading,
+        issue_title=issue_title,
+        issue_ref=issue_ref,
+    )
+    if execution_issue_heading == issue_heading:
+        return
+
+    lines = execution_issue_file.read_text(encoding="utf-8").splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip("\n") != execution_issue_heading:
+            continue
+        lines[index] = issue_heading + ("\n" if line.endswith("\n") else "")
+        execution_issue_file.write_text("".join(lines), encoding="utf-8")
+        return
+
+    raise ResumeValidationError(
+        "resume_issue_title_mismatch",
+        "manifest selected issue title no longer exists in execution issue file",
+    )
 
 
 def load_resume_issue_text(issue_file: Path, issue_heading: str) -> str:
