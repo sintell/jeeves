@@ -60,6 +60,20 @@ def issue_provider_ref_json(value: object) -> dict[str, Any] | None:
     return issue_provider_ref_to_dict(issue_ref)
 
 
+def local_issue_provider_ref(issue_file: Path, issue_heading: str) -> IssueProviderRef:
+    provider_source = normalized_issue_file(issue_file)
+    heading_anchor = (
+        issue_heading.lstrip("# ").split(":", 1)[0].strip().replace(" ", "-")
+    )
+    return IssueProviderRef(
+        provider_name="local",
+        provider_source=provider_source,
+        native_issue_id=issue_heading,
+        stable_key=f"{provider_source}#{issue_heading}",
+        display_ref=f"{issue_file.name}#{heading_anchor}",
+    )
+
+
 def normalized_issue_file(issue_file: Path) -> str:
     return str(issue_file.resolve())
 

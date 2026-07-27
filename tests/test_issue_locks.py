@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
+from jeeves_core.issue_identity import (
+    IssueProviderRef,
+    issue_identity_key,
+    local_issue_provider_ref,
+)
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -398,6 +402,9 @@ def test_find_next_issue_with_lock_skips_locked_issue(tmp_path: Path) -> None:
     assert selection is not None
     assert selection.text.startswith("# Issue 31: Available second\n")
     assert selection.lock is not None
+    assert selection.issue_ref == local_issue_provider_ref(
+        issues_file, "# Issue 31: Available second"
+    )
 
 
 def test_find_next_issue_with_lock_refuses_when_all_actionable_issues_are_locked(

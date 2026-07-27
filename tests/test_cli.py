@@ -7515,6 +7515,103 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
     assert issue_entry["issue_lock"]["issue_id"] == issue_entry["issue_id"]
 
 
+def test_run_loop_records_selection_provider_identity_from_live_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "085-issue.md"
+    issue_text = (
+        "# Issue 85: Provider-backed selection\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Keep provider metadata in live runs\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Provider-backed selection",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Provider-backed selection",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="85",
+        display_ref="github:antki/jeeves#85",
+    )
+    lock_manager = loop_module.issue_lock_manager(tmp_path)
+    lock_owner = loop_module.issue_lock_owner(manifest)
+    lease = lock_manager.acquire(
+        issue_file=issue_file,
+        issue_title="Provider-backed selection",
+        owner=lock_owner,
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+    )
+    selections = [
+        IssueSelection(
+            issue_file=issue_file,
+            text=issue_text,
+            lock=lease,
+            issue_ref=issue_ref,
+            source_url="https://github.example/antki/jeeves/issues/85",
+        ),
+        None,
+    ]
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_with_lock",
+        lambda *_args, **_kwargs: selections.pop(0),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest)
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["provider_ref"] == {
+        "provider_name": "github",
+        "provider_source": "antki/jeeves",
+        "native_issue_id": "85",
+        "stable_key": "antki/jeeves#85",
+        "display_ref": "github:antki/jeeves#85",
+    }
+    assert issue_entry["source_url"] == "https://github.example/antki/jeeves/issues/85"
+
+
 def test_run_loop_resumes_when_implementation_never_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7950,6 +8047,69 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
         loop_module.validate_resume_plan(config, manifest)
 
     assert error.value.classification == "resume_issue_title_mismatch"
+
+
+def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--issues-file",
+            str(issue_file),
+            str(instruction_file),
+            "1",
+        ],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="24",
+        display_ref="github:antki/jeeves#24",
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/24",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    issue_file.write_text(
+        "# Issue 24: Add renamed resumable runs\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.issue_heading == "# Issue 24: Add renamed resumable runs"
+    assert plan.issue_title == "Add renamed resumable runs"
+    assert plan.issue_ref == issue_ref
+    assert plan.source_url == "https://github.example/antki/jeeves/issues/24"
 
 
 def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(

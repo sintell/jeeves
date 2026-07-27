@@ -20,6 +20,7 @@ from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
 from jeeves_core.issue_identity import (
+    IssueProviderRef,
     issue_identity_key,
     issue_provider_ref_from_mapping,
 )
@@ -121,6 +122,8 @@ class ResumePlan:
     issue_heading: str
     issue_title: str
     issue_text: str
+    issue_ref: IssueProviderRef | None
+    source_url: str | None
     start_stage_index: int
     resume_state: StageState
 
@@ -994,17 +997,6 @@ def validate_resume_plan(
         identity_issue_file = original_issue_file
         validation_issue_file = original_issue_file
 
-    issue_heading: str | None = None
-    for section in parse_issue_sections(validation_issue_file):
-        section_heading, section_title = issue_heading_title(section.text)
-        if section_title == issue_title_value:
-            issue_heading = section_heading
-            break
-    if issue_heading is None:
-        raise ResumeValidationError(
-            "resume_issue_title_mismatch",
-            "manifest selected issue title no longer exists in configured issue file",
-        )
     issue_id_value = issue_entry.get("issue_id")
     if not isinstance(issue_id_value, str) or not issue_id_value:
         raise ResumeValidationError(
@@ -1012,9 +1004,16 @@ def validate_resume_plan(
             "manifest selected issue is missing issue identity metadata",
         )
     issue_ref = issue_provider_ref_from_mapping(issue_entry.get("provider_ref"))
+    source_url = issue_entry.get("source_url")
+    issue_heading, resolved_issue_title = resolve_resume_issue_identity(
+        validation_issue_file,
+        issue_heading=issue_entry.get("issue_heading"),
+        issue_title=issue_title_value,
+        issue_ref=issue_ref,
+    )
     if issue_id_value != issue_identity_key(
         identity_issue_file,
-        issue_title_value,
+        resolved_issue_title,
         issue_ref=issue_ref,
     ):
         raise ResumeValidationError(
@@ -1083,10 +1082,50 @@ def validate_resume_plan(
         iteration_number=iteration_number_value,
         issue_file=issue_file,
         issue_heading=issue_heading,
-        issue_title=issue_title_value,
+        issue_title=resolved_issue_title,
         issue_text=issue_text,
+        issue_ref=issue_ref,
+        source_url=source_url if isinstance(source_url, str) else None,
         start_stage_index=start_stage_index,
         resume_state=resume_state,
+    )
+
+
+def resolve_resume_issue_identity(
+    issue_file: Path,
+    *,
+    issue_heading: object,
+    issue_title: str,
+    issue_ref: IssueProviderRef | None,
+) -> tuple[str, str]:
+    sections = parse_issue_sections(issue_file)
+    if isinstance(issue_heading, str) and issue_heading:
+        for section in sections:
+            if section.title == issue_heading:
+                return issue_heading_title(section.text)
+    for section in sections:
+        section_heading, section_title = issue_heading_title(section.text)
+        if section_title == issue_title:
+            return section_heading, section_title
+    if issue_ref is None:
+        raise ResumeValidationError(
+            "resume_issue_title_mismatch",
+            "manifest selected issue title no longer exists in configured issue file",
+        )
+    if isinstance(issue_heading, str) and issue_heading:
+        heading_prefix = issue_heading.split(":", 1)[0].strip()
+        prefix_matches = [
+            section
+            for section in sections
+            if section.title.split(":", 1)[0].strip() == heading_prefix
+        ]
+        if len(prefix_matches) == 1:
+            return issue_heading_title(prefix_matches[0].text)
+    if len(sections) == 1:
+        return issue_heading_title(sections[0].text)
+    raise ResumeValidationError(
+        "resume_issue_title_mismatch",
+        "provider-backed manifest issue could not be resolved after title change",
     )
 
 
@@ -1998,6 +2037,8 @@ def run_iteration(
     issue_text: str,
     manifest: RunManifest | None = None,
     issue_lock: IssueLockLease | None = None,
+    issue_ref: IssueProviderRef | None = None,
+    source_url: str | None = None,
     observer: HarnessObserver | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
 ) -> None:
@@ -2042,6 +2083,8 @@ def run_iteration(
         issue_file=issue_file,
         original_issue_file=recorded_original_issue_file,
         issue_title=selected_issue_title,
+        issue_ref=issue_ref,
+        source_url=source_url,
         issue_heading=issue_heading,
         iteration_number=iteration_number,
         initial_state="selected",
@@ -2399,6 +2442,8 @@ def run_loop(
                 issue_file=resume_plan.issue_file,
                 issue_title=resume_plan.issue_title,
                 owner=lock_owner,
+                issue_ref=resume_plan.issue_ref,
+                source_url=resume_plan.source_url,
             )
         except IssueLockConflict as error:
             die(
@@ -2501,6 +2546,8 @@ def run_loop(
             issue.text,
             manifest,
             issue.lock,
+            issue.issue_ref,
+            issue.source_url,
             observer,
             interruption_is_teardown_caused,
         )
