@@ -14,9 +14,11 @@ from jeeves_core.config import (
 )
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockOwner
+from jeeves_core.issue_work import IssueWorkContext
 from jeeves_core.loop import (
     find_next_issue_for_execution,
     issue_lock_manager,
+    resolve_issue_work_context,
     run_iteration,
 )
 from jeeves_core.reports import UsageTotals
@@ -84,6 +86,37 @@ def test_prepare_worktree_execution_creates_reuses_and_cleans_deterministic_path
 
     cleanup_worktree_execution(reused)
     assert not execution.execution_cwd.exists()
+
+
+def test_resolve_issue_work_context_keeps_external_workfile_outside_worktree(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    worktree_root = tmp_path / "worktrees"
+    external_workfile = tmp_path / "artifacts" / "087.md"
+    external_workfile.parent.mkdir(parents=True)
+    external_workfile.write_text("# Issue 87: External\n", encoding="utf-8")
+    execution = prepare_worktree_execution(
+        worktree_config=WorktreeConfig(root_dir=worktree_root, cleanup=True),
+        original_cwd=repo,
+        repository_root=repo,
+        issue_heading="# Issue 87: External workfile",
+        base_ref=git(repo, "rev-parse", "HEAD"),
+    )
+
+    resolved_context, original_issue_file = resolve_issue_work_context(
+        IssueWorkContext(
+            provider_type="github",
+            source_display_ref="github:org/repo#87",
+            editable_workfile=external_workfile,
+            source_issue_file=None,
+        ),
+        execution,
+    )
+
+    assert resolved_context.editable_workfile == external_workfile.resolve()
+    assert original_issue_file is None
+    cleanup_worktree_execution(execution)
 
 
 def test_run_iteration_uses_isolated_worktree_and_records_context(

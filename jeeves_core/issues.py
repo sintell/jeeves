@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Protocol, cast
 
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issue_identity import (
@@ -20,6 +20,7 @@ from jeeves_core.issue_locks import (
     IssueLockManager,
     IssueLockOwner,
 )
+from jeeves_core.issue_work import IssueWorkContext
 
 TERMINAL_ISSUE_STATUSES = {
     "closed",
@@ -174,20 +175,6 @@ class IssueRef:
         return self.local_file is not None
 
 
-@dataclass(frozen=True)
-class IssueWorkContext:
-    workfile_path: Path
-    provider_ref: str
-    source_display_label: str
-    selected_issue_text: str
-    source_issue_file: Path | None = None
-    editable_file: Path | None = None
-    source_ref: IssueRef | None = None
-    original_source_ref: IssueRef | None = None
-    execution_issue_text: str | None = None
-    mode: Literal["local", "remote"] = "local"
-
-
 class IssueProvider(Protocol):
     def list_issues(self, *, limit: int | None = None) -> tuple[IssueTask, ...]: ...
 
@@ -327,11 +314,14 @@ def local_issue_work_context(
     issue_ref = local_issue_ref(issue_file, section.title)
     provider_ref = local_issue_provider_ref(issue_file, section.title)
     return IssueWorkContext(
+        provider_type="local",
+        source_display_ref=str(issue_file),
+        editable_workfile=issue_file,
+        source_issue_file=issue_file,
         workfile_path=issue_file,
         provider_ref=provider_ref.stable_key,
         source_display_label=str(issue_file),
         selected_issue_text=section.text,
-        source_issue_file=issue_file,
         editable_file=issue_file,
         source_ref=issue_ref,
         original_source_ref=issue_ref,
@@ -390,7 +380,11 @@ def materialize_remote_issue_work_context(
     )
     workfile_path.parent.mkdir(parents=True, exist_ok=True)
     workfile_path.write_text(selected_issue_text, encoding="utf-8")
+    provider_type = provider_ref.split(":", 1)[0] if ":" in provider_ref else "remote"
     return IssueWorkContext(
+        provider_type=provider_type,
+        source_display_ref=source_display_label,
+        editable_workfile=workfile_path,
         workfile_path=workfile_path,
         provider_ref=provider_ref,
         source_display_label=source_display_label,

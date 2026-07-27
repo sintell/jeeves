@@ -2,12 +2,36 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from jeeves_core.issue_work import IssueWorkContext
+
 IMPLEMENTATION_REPORT_PREFIXES = ("Implemented issue",)
 REVIEW_REPORT_PREFIXES = ("Reviewed issue",)
 
 
-def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> str:
+def _issue_work_context_lines(work_context: IssueWorkContext) -> list[str]:
+    lines = [
+        f"Issue source ref: {work_context.source_display_ref}",
+        f"Issue provider type: {work_context.provider_type}",
+        f"Editable workfile path: {work_context.editable_workfile}",
+    ]
+    if work_context.is_local_provider:
+        lines.insert(0, f"Issue file path: {work_context.source_display_ref}")
+    return lines
+
+
+def build_prompt(
+    instruction_file: Path, work_context: IssueWorkContext, issue_text: str
+) -> str:
     instructions = instruction_file.read_text(encoding="utf-8")
+    update_instruction = (
+        "If the task is completed, update the issue file with Results and "
+        "completed acceptance criteria as appropriate."
+        if work_context.is_local_provider
+        else (
+            "If the task is completed, update only the local issue workfile "
+            "with Results and completed acceptance criteria as appropriate."
+        )
+    )
     return "\n".join(
         [
             "You are running one iteration of the jeeves task loop.",
@@ -20,11 +44,19 @@ def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> 
                 "First check uncommitted changes on current branch; if they match "
                 "current issue action plan, continue development from them."
             ),
-            (
-                "If the task is completed, update the issue file with Results and "
-                "completed acceptance criteria as appropriate."
+            update_instruction,
+            *_issue_work_context_lines(work_context),
+            *(
+                [
+                    (
+                        "Do not update the remote issue body, status, comments, "
+                        "or description."
+                    ),
+                    "Do not add labels to the remote issue; the harness owns labels.",
+                ]
+                if not work_context.is_local_provider
+                else []
             ),
-            f"Issue file path: {issues_file}",
             "",
             "Task-handling instructions:",
             "",
@@ -38,16 +70,22 @@ def build_prompt(instruction_file: Path, issues_file: Path, issue_text: str) -> 
     )
 
 
-def build_review_prompt(issues_file: Path, issue_text: str) -> str:
+def build_review_prompt(work_context: IssueWorkContext, issue_text: str) -> str:
+    update_instruction = (
+        "Do not edit code. Do not commit. Only update the provided issue "
+        "section in the issue file when needed."
+        if work_context.is_local_provider
+        else (
+            "Do not edit code. Do not commit. Only update the provided issue "
+            "section in the local workfile when needed."
+        )
+    )
     return "\n".join(
         [
             "/caveman-review",
             "You are running the review stage of one jeeves task loop iteration.",
             "Review only the latest commit on the current branch (HEAD).",
-            (
-                "Do not edit code. Do not commit. Only update the provided issue "
-                "section in the issue file when needed."
-            ),
+            update_instruction,
             (
                 "Use git and repository context to inspect the latest commit diff "
                 "and relevant surrounding code."
@@ -70,7 +108,18 @@ def build_review_prompt(issues_file: Path, issue_text: str) -> str:
                 "If there are no high or medium priority issues, add 'Review notes: "
                 "none' to Results and add no acceptance criteria."
             ),
-            f"Issue file path: {issues_file}",
+            *_issue_work_context_lines(work_context),
+            *(
+                [
+                    (
+                        "Update only the local workfile. Do not update the remote "
+                        "issue body, status, comments, or description."
+                    ),
+                    "Do not add labels to the remote issue; the harness owns labels.",
+                ]
+                if not work_context.is_local_provider
+                else []
+            ),
             "",
             "Issue section to review:",
             "",
