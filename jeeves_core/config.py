@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 DisplayMode = Literal["auto", "plain", "tui"]
+ProviderKind = Literal["local_file", "local_dir", "github", "forgejo", "jira"]
 VALID_DISPLAY_MODES = frozenset(("auto", "plain", "tui"))
 ISSUE_SOURCE_POLL_SECONDS = 1.0
 
@@ -35,11 +36,121 @@ class WorktreeConfig:
 
 
 @dataclass(frozen=True)
+class GitHubIssueSourceConfig:
+    repo: str
+    eligibility_labels: tuple[str, ...] = ()
+    claim_label: str = "jeeves/in-progress"
+    done_label: str = "jeeves/done"
+    token_env: str = "GITHUB_TOKEN"
+
+
+@dataclass(frozen=True)
+class ForgejoIssueSourceConfig:
+    base_url: str
+    repo: str
+    eligibility_labels: tuple[str, ...] = ()
+    claim_label: str = "jeeves/in-progress"
+    done_label: str = "jeeves/done"
+    token_env: str = "FORGEJO_TOKEN"
+
+
+@dataclass(frozen=True)
+class JiraIssueSourceConfig:
+    base_url: str
+    jql: str
+    eligibility_labels: tuple[str, ...] = ()
+    claim_label: str = "jeeves-in-progress"
+    done_label: str = "jeeves-done"
+    username_env: str = "JIRA_EMAIL"
+    token_env: str = "JIRA_TOKEN"
+
+
+@dataclass(frozen=True)
+class IssueProviderDefinition:
+    kind: ProviderKind
+    label: str
+    supports_local_issue_files: bool
+
+
+PROVIDER_REGISTRY: dict[ProviderKind, IssueProviderDefinition] = {
+    "local_file": IssueProviderDefinition(
+        kind="local_file",
+        label="local issue file",
+        supports_local_issue_files=True,
+    ),
+    "local_dir": IssueProviderDefinition(
+        kind="local_dir",
+        label="local issue directory",
+        supports_local_issue_files=True,
+    ),
+    "github": IssueProviderDefinition(
+        kind="github",
+        label="GitHub repository",
+        supports_local_issue_files=False,
+    ),
+    "forgejo": IssueProviderDefinition(
+        kind="forgejo",
+        label="Forgejo repository",
+        supports_local_issue_files=False,
+    ),
+    "jira": IssueProviderDefinition(
+        kind="jira",
+        label="JIRA search",
+        supports_local_issue_files=False,
+    ),
+}
+
+
+def provider_registry() -> dict[ProviderKind, IssueProviderDefinition]:
+    return dict(PROVIDER_REGISTRY)
+
+
+@dataclass(frozen=True)
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
 
+    github: GitHubIssueSourceConfig | None = None
+    forgejo: ForgejoIssueSourceConfig | None = None
+    jira: JiraIssueSourceConfig | None = None
+
+    @property
+    def provider_kind(self) -> ProviderKind:
+        if self.github is not None:
+            return "github"
+        if self.forgejo is not None:
+            return "forgejo"
+        if self.jira is not None:
+            return "jira"
+        if self.issues_dir is not None:
+            return "local_dir"
+        return "local_file"
+
+    @property
+    def provider_definition(self) -> IssueProviderDefinition:
+        return PROVIDER_REGISTRY[self.provider_kind]
+
+    @property
+    def is_local(self) -> bool:
+        return self.provider_definition.supports_local_issue_files
+
+    def configured_provider_names(self) -> tuple[str, ...]:
+        names: list[str] = []
+        if self.issues_file is not None:
+            names.append("local-file")
+        if self.issues_dir is not None:
+            names.append("local-dir")
+        if self.github is not None:
+            names.append("github")
+        if self.forgejo is not None:
+            names.append("forgejo")
+        if self.jira is not None:
+            names.append("jira")
+        return tuple(names)
+
     def issue_files(self) -> list[Path]:
+        if not self.is_local:
+            return []
         if self.issues_file is not None:
             return [self.issues_file]
 
@@ -53,6 +164,12 @@ class IssueSourceConfig:
         )
 
     def description(self) -> str:
+        if self.github is not None:
+            return f"GitHub repo {self.github.repo}"
+        if self.forgejo is not None:
+            return f"Forgejo repo {self.forgejo.repo} at {self.forgejo.base_url}"
+        if self.jira is not None:
+            return f"JIRA query at {self.jira.base_url}"
         if self.issues_file is not None:
             return str(self.issues_file)
         if self.issues_dir is not None:
@@ -197,6 +314,18 @@ class Config:
     @property
     def issues_dir(self) -> Path | None:
         return self.issue_source.issues_dir
+
+    @property
+    def github(self) -> GitHubIssueSourceConfig | None:
+        return self.issue_source.github
+
+    @property
+    def forgejo(self) -> ForgejoIssueSourceConfig | None:
+        return self.issue_source.forgejo
+
+    @property
+    def jira(self) -> JiraIssueSourceConfig | None:
+        return self.issue_source.jira
 
     @property
     def instruction_file(self) -> Path:

@@ -45,9 +45,21 @@ Issue directory:
 ./jeeves.py --issues-dir docs/issues instructions.md
 ```
 
+Remote providers:
+
+```sh
+./jeeves.py --github-repo owner/repo --github-label ready instructions.md
+./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo instructions.md
+./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP AND labels = ready" instructions.md
+```
+
+Remote provider flags configure issue selection and label lifecycle only. They do
+not imply editing remote issue bodies.
+
 Common options:
 
 - `--model MODEL` to choose opencode model.
+- `--github-*`, `--forgejo-*`, and `--jira-*` to configure one remote issue provider.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.
