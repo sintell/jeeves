@@ -11,6 +11,8 @@ from jeeves_core.issues import (
     extract_issue_by_title,
     extract_next_issue,
     find_next_issue,
+    issue_source_description,
+    local_markdown_issue_provider,
     parse_issue_sections,
     planned_issue_snapshot,
 )
@@ -227,6 +229,10 @@ def test_find_next_issue_selects_priority_next_before_earlier_file(
     assert selection is not None
     assert selection.issue_file == priority_issue
     assert selection.text.startswith("# Issue 46: Priority issue\n")
+    assert selection.ref is not None
+    assert selection.ref.issue_file == priority_issue.resolve()
+    assert selection.ref.heading == "# Issue 46: Priority issue"
+    assert selection.ref.title == "Priority issue"
 
 
 def test_find_next_issue_selects_priority_next_before_earlier_section(
@@ -351,6 +357,10 @@ def test_planned_issue_snapshot_returns_metadata_and_acceptance_counts(
     assert planned[0].display_title == "Normal task"
     assert planned[0].source_order == 1
     assert planned[0].status == "Open"
+    assert planned[0].ref is not None
+    assert planned[0].ref.issue_file == issues_file.resolve()
+    assert planned[0].ref.heading == "# Issue 1: Normal task"
+    assert planned[0].ref.title == "Normal task"
     assert planned[0].acceptance_criteria.total_count == 3
     assert planned[0].acceptance_criteria.completed_count == 1
     assert planned[0].acceptance_criteria.open_count == 2
@@ -506,3 +516,98 @@ def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
         "# Issue 2: Closed review fix",
         "# Issue 3: Open task",
     ]
+
+
+def test_local_markdown_issue_provider_supports_single_file_and_directory(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Single file issue
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Single file task
+        """,
+    )
+    issues_dir = tmp_path / "issue-dir"
+    issues_dir.mkdir()
+    first_file = write_issue_file(
+        issues_dir / "001-first.txt",
+        """
+        # Issue 1: Directory issue
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Directory task
+        """,
+    )
+
+    file_provider = local_markdown_issue_provider(IssueSourceConfig(issues_file, None))
+    dir_provider = local_markdown_issue_provider(IssueSourceConfig(None, issues_dir))
+
+    assert file_provider.issue_files() == (issues_file,)
+    assert dir_provider.issue_files() == (first_file,)
+
+
+def test_local_markdown_issue_provider_description_uses_configured_path(
+    tmp_path: Path,
+) -> None:
+    issues_file = write_issues(
+        tmp_path,
+        """
+        # Issue 1: Path description
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Keep description
+        """,
+    )
+
+    assert issue_source_description(IssueSourceConfig(issues_file, None)) == str(
+        issues_file
+    )
+    assert issue_source_description(IssueSourceConfig(None, tmp_path)) == str(tmp_path)
+
+
+def test_provider_refs_keep_duplicate_titles_distinct_across_files(
+    tmp_path: Path,
+) -> None:
+    first_issue = write_issue_file(
+        tmp_path / "029-alpha.md",
+        """
+        # Issue 29: Shared title
+
+        - **Status**: Open
+        - **Priority**: Next
+        - **Acceptance criteria**:
+          - [ ] First task
+        """,
+    )
+    second_issue = write_issue_file(
+        tmp_path / "030-beta.md",
+        """
+        # Issue 30: Shared title
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Second task
+        """,
+    )
+
+    selection = find_next_issue(IssueSourceConfig(None, tmp_path))
+    planned = planned_issue_snapshot(IssueSourceConfig(None, tmp_path), limit=2)
+
+    assert selection is not None
+    assert selection.issue_file == first_issue
+    assert selection.ref is not None
+    assert selection.ref.issue_file == first_issue.resolve()
+    assert selection.ref.title == "Shared title"
+    assert len(planned) == 2
+    assert planned[0].ref is not None
+    assert planned[1].ref is not None
+    assert planned[0].ref != planned[1].ref
+    assert planned[0].ref.issue_file == first_issue.resolve()
+    assert planned[1].ref.issue_file == second_issue.resolve()
+    assert planned[0].ref.title == planned[1].ref.title == "Shared title"

@@ -254,6 +254,10 @@ def test_find_next_issue_with_lock_skips_locked_issue(tmp_path: Path) -> None:
     assert selection is not None
     assert selection.text.startswith("# Issue 31: Available second\n")
     assert selection.lock is not None
+    assert selection.ref is not None
+    assert selection.ref.issue_file == issues_file.resolve()
+    assert selection.ref.heading == "# Issue 31: Available second"
+    assert selection.ref.title == "Available second"
 
 
 def test_find_next_issue_with_lock_refuses_when_all_actionable_issues_are_locked(
@@ -378,3 +382,7 @@ def test_planned_issue_snapshot_keeps_issue_locked_by_same_run(tmp_path: Path) -
         "# Issue 30: Resume locked issue",
         "# Issue 31: Available second",
     ]
+    assert planned[0].ref is not None
+    assert planned[0].ref.issue_file == issues_file.resolve()
+    assert planned[0].ref.heading == "# Issue 30: Resume locked issue"
+    assert planned[0].ref.title == "Resume locked issue"
