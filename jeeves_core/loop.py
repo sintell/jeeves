@@ -19,7 +19,10 @@ from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budg
 from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.git_refs import resolve_git_commit
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import (
+    issue_identity_key,
+    issue_provider_ref_from_mapping,
+)
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -1008,7 +1011,12 @@ def validate_resume_plan(
             "resume_manifest_invalid",
             "manifest selected issue is missing issue identity metadata",
         )
-    if issue_id_value != issue_identity_key(identity_issue_file, issue_title_value):
+    issue_ref = issue_provider_ref_from_mapping(issue_entry.get("provider_ref"))
+    if issue_id_value != issue_identity_key(
+        identity_issue_file,
+        issue_title_value,
+        issue_ref=issue_ref,
+    ):
         raise ResumeValidationError(
             "resume_issue_identity_mismatch",
             "manifest selected issue identity no longer matches configured issue file",

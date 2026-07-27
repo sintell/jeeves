@@ -36,7 +36,7 @@ from jeeves_core.config import (
     RuntimeConfig,
 )
 from jeeves_core.errors import die
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
 from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
 from jeeves_core.issues import AcceptanceCriterionItem, IssueSelection
 from jeeves_core.loop import (
@@ -154,6 +154,22 @@ def write_stale_lock(
         )
         + "\n",
         encoding="utf-8",
+    )
+
+
+def make_provider_ref(
+    *,
+    provider_name: str,
+    provider_source: str,
+    native_issue_id: str,
+    display_ref: str,
+) -> IssueProviderRef:
+    return IssueProviderRef(
+        provider_name=provider_name,
+        provider_source=provider_source,
+        native_issue_id=native_issue_id,
+        stable_key=f"{provider_source}#{native_issue_id}",
+        display_ref=display_ref,
     )
 
 
@@ -3197,6 +3213,159 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             "status": "completed",
         },
     ]
+
+
+def test_record_issue_selection_stores_provider_identity_and_lock_metadata(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "085-issue.md"
+    issue_file.write_text(
+        "# Issue 85: Provider-backed issue\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="antki/jeeves",
+        native_issue_id="85",
+        display_ref="github:antki/jeeves#85",
+    )
+    lease = IssueLockManager(tmp_path / ".jeeves-locks").acquire(
+        issue_file=issue_file,
+        issue_title="Provider-backed issue",
+        owner=IssueLockOwner.for_run(
+            run_id=manifest.run_id,
+            artifact_path=manifest.path,
+        ),
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+    )
+
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Provider-backed issue",
+        issue_ref=issue_ref,
+        source_url="https://github.example/antki/jeeves/issues/85",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-85-provider-identity",
+        selected_commit="abc123",
+        issue_lock=lease,
+    )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][issue_index]
+    assert issue_entry["issue_file"] == "085-issue.md"
+    assert issue_entry["issue_title"] == "Provider-backed issue"
+    assert issue_entry["provider_ref"] == {
+        "provider_name": "github",
+        "provider_source": "antki/jeeves",
+        "native_issue_id": "85",
+        "stable_key": "antki/jeeves#85",
+        "display_ref": "github:antki/jeeves#85",
+    }
+    assert issue_entry["display_ref"] == "github:antki/jeeves#85"
+    assert issue_entry["source_url"] == "https://github.example/antki/jeeves/issues/85"
+    assert issue_entry["issue_lock"] == {
+        "path": ".jeeves-locks/" + lease.lock_path.name,
+        "issue_id": issue_identity_key(
+            issue_file,
+            "Provider-backed issue",
+            issue_ref=issue_ref,
+        ),
+        "provider_ref": issue_entry["provider_ref"],
+        "display_ref": "github:antki/jeeves#85",
+        "source_url": "https://github.example/antki/jeeves/issues/85",
+        "run_id": manifest.run_id,
+    }
+
+
+def test_record_issue_selection_uses_provider_identity_for_duplicate_titles(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "085-issue.md"
+    issue_file.write_text("# Issue 85: Duplicate title\n", encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    first_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        issue_ref=make_provider_ref(
+            provider_name="github",
+            provider_source="antki/jeeves",
+            native_issue_id="85",
+            display_ref="github:antki/jeeves#85",
+        ),
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    second_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        issue_ref=make_provider_ref(
+            provider_name="jira",
+            provider_source="https://jira.example.test",
+            native_issue_id="OPS-85",
+            display_ref="jira:OPS-85",
+        ),
+        iteration_number=2,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    manifest_data = read_manifest(tmp_path)
+    assert (
+        manifest_data["selected_issues"][first_index]["issue_id"]
+        != manifest_data["selected_issues"][second_index]["issue_id"]
+    )
+
+
+def test_tui_hydration_keeps_loading_legacy_manifest_issue_entries(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Legacy manifest\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Legacy manifest",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+
+    store = TuiSessionStateStore()
+    store.hydrate_from_manifest(
+        manifest_data=read_manifest(tmp_path),
+        artifact_dir=tmp_path,
+    )
+
+    assert len(store.state.tasks) == 1
+    assert store.state.tasks[0].issue_title == "Legacy manifest"
 
 
 def test_run_iteration_reloads_issue_section_before_review(

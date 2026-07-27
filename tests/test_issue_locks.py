@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import issue_identity_key
+from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
 from jeeves_core.issue_locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -21,6 +21,22 @@ from jeeves_core.issues import find_next_issue_with_lock, planned_issue_snapshot
 def write_issue(path: Path, content: str) -> Path:
     path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
     return path
+
+
+def make_provider_ref(
+    *,
+    provider_name: str,
+    provider_source: str,
+    native_issue_id: str,
+    display_ref: str,
+) -> IssueProviderRef:
+    return IssueProviderRef(
+        provider_name=provider_name,
+        provider_source=provider_source,
+        native_issue_id=native_issue_id,
+        stable_key=f"{provider_source}#{native_issue_id}",
+        display_ref=display_ref,
+    )
 
 
 def test_issue_lock_acquire_writes_expected_metadata(tmp_path: Path) -> None:
@@ -73,6 +89,134 @@ def test_issue_lock_refuses_second_active_owner(tmp_path: Path) -> None:
     assert error.value.record is not None
     assert error.value.record.run_id == "run-1"
     assert error.value.stale_reason is None
+
+
+def test_issue_lock_writes_provider_identity_metadata_when_available(
+    tmp_path: Path,
+) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "030-issue.md", "# Issue 30: Add locking\n")
+    issue_ref = make_provider_ref(
+        provider_name="local",
+        provider_source=str(issue_file.resolve()),
+        native_issue_id="# Issue 30: Add locking",
+        display_ref="030-issue.md#Issue-30",
+    )
+    owner = IssueLockOwner.for_run(
+        run_id="run-123",
+        artifact_path=tmp_path / "run-manifest.json",
+    )
+
+    lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Add locking",
+        owner=owner,
+        issue_ref=issue_ref,
+        source_url="https://example.test/issues/30",
+    )
+
+    payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    assert payload["issue_id"] == issue_identity_key(
+        issue_file,
+        "Add locking",
+        issue_ref=issue_ref,
+    )
+    assert payload["provider_ref"] == {
+        "provider_name": "local",
+        "provider_source": str(issue_file.resolve()),
+        "native_issue_id": "# Issue 30: Add locking",
+        "stable_key": f"{issue_file.resolve()}## Issue 30: Add locking",
+        "display_ref": "030-issue.md#Issue-30",
+    }
+    assert payload["display_ref"] == "030-issue.md#Issue-30"
+    assert payload["source_url"] == "https://example.test/issues/30"
+
+
+@pytest.mark.parametrize(
+    ("first_ref", "second_ref"),
+    [
+        (
+            make_provider_ref(
+                provider_name="github",
+                provider_source="antki/jeeves",
+                native_issue_id="71",
+                display_ref="github:antki/jeeves#71",
+            ),
+            make_provider_ref(
+                provider_name="github",
+                provider_source="antki/jeeves",
+                native_issue_id="72",
+                display_ref="github:antki/jeeves#72",
+            ),
+        ),
+        (
+            make_provider_ref(
+                provider_name="forgejo",
+                provider_source="forge.example/antki/jeeves",
+                native_issue_id="71",
+                display_ref="forgejo:antki/jeeves#71",
+            ),
+            make_provider_ref(
+                provider_name="forgejo",
+                provider_source="forge.example/antki/jeeves",
+                native_issue_id="72",
+                display_ref="forgejo:antki/jeeves#72",
+            ),
+        ),
+        (
+            make_provider_ref(
+                provider_name="jira",
+                provider_source="https://jira.example.test",
+                native_issue_id="OPS-71",
+                display_ref="jira:OPS-71",
+            ),
+            make_provider_ref(
+                provider_name="jira",
+                provider_source="https://jira.example.test",
+                native_issue_id="OPS-72",
+                display_ref="jira:OPS-72",
+            ),
+        ),
+    ],
+)
+def test_issue_lock_keys_provider_backed_issues_by_provider_identity(
+    tmp_path: Path,
+    first_ref: IssueProviderRef,
+    second_ref: IssueProviderRef,
+) -> None:
+    manager = IssueLockManager(tmp_path / "locks")
+    issue_file = write_issue(tmp_path / "issues.md", "# Issue 30: Duplicate title\n")
+    first_owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    second_owner = IssueLockOwner.for_run(
+        run_id="run-2",
+        artifact_path=tmp_path / "run-2-manifest.json",
+    )
+
+    first_lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        owner=first_owner,
+        issue_ref=first_ref,
+    )
+    second_lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        owner=second_owner,
+        issue_ref=second_ref,
+    )
+
+    assert first_lease.lock_path != second_lease.lock_path
+    assert manager.inspect_conflict(
+        issue_file=issue_file,
+        issue_title="Duplicate title",
+        owner=second_owner,
+        issue_ref=first_ref,
+    ) is not None
+    assert manager.release(first_lease) is True
+    assert manager.release(second_lease) is True
 
 
 def test_issue_lock_release_removes_owned_lock(tmp_path: Path) -> None:

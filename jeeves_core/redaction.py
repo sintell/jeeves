@@ -43,6 +43,12 @@ _SECRET_VARIABLE_NAME_PATTERN = (
 _SECRET_ASSIGNMENT_RE = re.compile(
     rf"(?i)(?P<name>\b(?:export\s+)?{_SECRET_VARIABLE_NAME_PATTERN}\b)(?P<spacing>\s*[:=]\s*)(?P<quote>['\"]?)(?P<value>[^\s'\",;]+)(?P=quote)"
 )
+_URL_CREDENTIALS_RE = re.compile(
+    r"(?P<scheme>https?://)(?P<userinfo>[^\s/@]+(?::[^\s/@]+)?@)"
+)
+_URL_TOKEN_QUERY_RE = re.compile(
+    r"(?i)(?P<prefix>[?&](?:access_token|auth_token|token|key|api_key)=)(?P<value>[^&\s]+)"
+)
 
 
 def _replace_assignment(match: re.Match[str]) -> str:
@@ -51,6 +57,10 @@ def _replace_assignment(match: re.Match[str]) -> str:
         f"{match.group('name')}{match.group('spacing')}"
         f"{quote}{REDACTED_TEXT}{quote}"
     )
+
+
+def _replace_url_credentials(match: re.Match[str]) -> str:
+    return f"{match.group('scheme')}{REDACTED_TEXT}@"
 
 
 @dataclass(frozen=True)
@@ -71,6 +81,10 @@ class Redactor:
             redacted,
         )
         redacted = _SECRET_ASSIGNMENT_RE.sub(_replace_assignment, redacted)
+        redacted = _URL_CREDENTIALS_RE.sub(_replace_url_credentials, redacted)
+        redacted = _URL_TOKEN_QUERY_RE.sub(
+            lambda match: f"{match.group('prefix')}{REDACTED_TEXT}", redacted
+        )
         for pattern in _PROVIDER_TOKEN_PATTERNS:
             redacted = pattern.sub(REDACTED_TEXT, redacted)
         for pattern in self.custom_patterns:
