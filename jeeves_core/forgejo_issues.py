@@ -189,6 +189,9 @@ class ForgejoIssueProvider:
             return
         self._remove_label(issue.number, self._config.claim_label)
 
+    def get_issue(self, issue_ref: IssueProviderRef) -> ForgejoIssue:
+        return self._fetch_issue(issue_ref)
+
     def _fetch_issue(self, issue_ref: IssueProviderRef) -> ForgejoIssue:
         if (
             issue_ref.provider_name != "forgejo"

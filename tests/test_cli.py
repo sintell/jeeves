@@ -52,6 +52,7 @@ from jeeves_core.issues import (
     IssueLifecycleError,
     IssueSelection,
     IssueWorkContext,
+    parse_issue_text,
 )
 from jeeves_core.loop import (
     InterruptedRunError,
@@ -250,6 +251,81 @@ def create_resume_manifest(
         issue_lock=cast(Any, issue_lock),
     )
     return manifest, issue_index
+
+
+def make_github_resume_config(
+    *,
+    instruction_file: Path,
+    resume_manifest: Path,
+    token_env: str = "JEEVES_TEST_GITHUB_TOKEN",
+) -> Config:
+    return Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(
+                repo="acme/widgets",
+                eligibility_labels=("ready",),
+                claim_label="jeeves/in-progress",
+                done_label="jeeves/done",
+                token_env=token_env,
+            ),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            keep_temp=True,
+            resume_manifest=resume_manifest,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+
+def create_remote_resume_manifest(
+    *,
+    tmp_path: Path,
+    artifact_dir: Path,
+    instruction_file: Path,
+    issue_ref: IssueProviderRef,
+    issue_text: str,
+) -> tuple[RunManifest, int, Path]:
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    workfile = artifact_dir / "materialized-issue.md"
+    workfile.write_text(issue_text, encoding="utf-8")
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[
+            "--github-repo",
+            "acme/widgets",
+            "--github-label",
+            "ready",
+            str(instruction_file),
+        ],
+        repository_root=tmp_path,
+    )
+    issue_heading, issue_title = loop_module.issue_heading_title(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=workfile,
+        issue_provider_type="github",
+        issue_source_ref=issue_ref.display_ref,
+        issue_title=issue_title,
+        issue_ref=issue_ref,
+        source_url=f"https://github.example/{issue_ref.display_ref}",
+        issue_heading=issue_heading,
+        provider_name=issue_ref.provider_name,
+        provider_issue_id=issue_ref.stable_key,
+        provider_issue_ref=issue_ref.display_ref,
+        source_label=f"GitHub {issue_ref.display_ref}",
+        workfile_path=workfile,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
+    )
+    return manifest, issue_index, workfile
 
 
 def test_run_manifest_keeps_previous_json_when_atomic_replace_is_interrupted(
@@ -2329,6 +2405,53 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
     assert "resume_manifest_not_found" not in output
 
 
+def test_provider_backed_startup_lock_audit_prints_provider_ref_and_workfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "95.md"
+    issue_file.parent.mkdir(parents=True, exist_ok=True)
+    issue_file.write_text(
+        "# Issue acme/widgets#95: Provider stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="95",
+        display_ref="acme/widgets#95",
+    )
+    owner = IssueLockOwner.for_run(
+        run_id="run-provider-stale",
+        artifact_path=tmp_path / "missing-provider" / "run-manifest.json",
+    )
+    lease = manager.acquire(
+        issue_file=issue_file,
+        issue_title="Provider stale lock",
+        owner=owner,
+        issue_ref=issue_ref,
+    )
+    payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    payload["process_id"] = 999999
+    lease.lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+
+    with pytest.raises(SystemExit):
+        main(["--issues-file", str(issue_file), str(instruction_file)])
+
+    output = capsys.readouterr().err
+    assert 'issue "acme/widgets#95"' in output
+    assert "workfile .jeeves/github-issues/acme/widgets/95.md" in output
+
+
 def test_auto_resume_startup_runs_forgejo_provider_manifest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3089,6 +3212,129 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     assert [event.event_type for event in observer.events].count(
         "session_finished"
     ) == 2
+
+
+def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="99",
+        display_ref="acme/widgets#99",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#99: Provider startup recovery",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Hydrate provider-backed recovery",
+            "",
+        ]
+    )
+    manifest, issue_index, workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "provider-tui-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text=issue_text,
+    )
+    selected_issue = cast(
+        list[dict[str, Any]], manifest.data["selected_issues"]
+    )[issue_index]
+    selected_issue["acceptance_criteria_items"] = [
+        {"text": "Hydrate provider-backed recovery", "checked": False}
+    ]
+    manifest.path.write_text(
+        json.dumps(manifest.data, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    owner = IssueLockOwner.for_run(run_id=manifest.run_id, artifact_path=manifest.path)
+    lease = manager.acquire(
+        issue_file=workfile,
+        issue_title="Provider startup recovery",
+        owner=owner,
+        issue_ref=issue_ref,
+    )
+    payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    payload["process_id"] = 999999
+    lease.lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    config = make_config(
+        issues_file=workfile,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    finished = threading.Event()
+    snapshot: dict[str, object] = {}
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        assert state_store is not None
+        snapshot["issue_file"] = state_store.state.tasks[0].issue_file
+        snapshot["provider_issue_ref"] = state_store.state.tasks[0].provider_issue_ref
+        snapshot["workfile_path"] = state_store.state.tasks[0].workfile_path
+
+        def run_until_finished(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert finished.wait(timeout=5)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_until_finished,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del _config, command_line_inputs, cancellation_handle
+        cast(Any, observer).on_event(
+            HarnessEvent(
+                event_type="session_finished",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                status="completed",
+            )
+        )
+        finished.set()
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    assert (
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+        == 0
+    )
+    assert snapshot["issue_file"] == workfile
+    assert snapshot["provider_issue_ref"] == "acme/widgets#99"
+    assert snapshot["workfile_path"] == workfile
 
 
 def test_validate_runtime_issue_source_support_allows_forgejo_provider(
@@ -5606,6 +5852,7 @@ def test_run_loop_resume_reuses_provider_backed_lock_identity(
                 source_url=None,
                 start_stage_index=0,
                 resume_state="selected",
+                issue_lifecycle=IssueLifecycle(),
             ),
         )
 
@@ -9504,6 +9751,304 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
     assert plan.issue_title == "Add renamed resumable runs"
     assert plan.issue_ref == issue_ref
     assert plan.source_url == "https://github.example/antki/jeeves/issues/24"
+
+
+def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="95",
+        display_ref="acme/widgets#95",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#95: Resume remote issue",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Resume selected remote issue",
+            "",
+        ]
+    )
+    manifest, _issue_index, workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-selected-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text=issue_text,
+    )
+    config = make_github_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+    )
+    claim_calls: list[IssueProviderRef] = []
+    requests: list[AgentRequest] = []
+
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        lambda _self, _issue_ref: cast(
+            Any,
+            type("RemoteIssue", (), {"labels": ("ready", "jeeves/in-progress")})(),
+        ),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.claim",
+        lambda _self, claim_issue_ref: claim_calls.append(claim_issue_ref),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.complete",
+        lambda _self, _issue_ref: None,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot",
+        lambda **_kwargs: (),
+    )
+    interrupt_idle_wait(monkeypatch)
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Resume remote issue",
+                    "Branch: main",
+                    "Commit: abc123",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Resume remote issue",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(workfile),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert claim_calls == []
+    assert manifest.completed_iterations == 1
+    assert "Resume remote issue" in requests[0].prompt
+
+
+def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-95-remote-review"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "def456")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="96",
+        display_ref="acme/widgets#96",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#96: Review remote issue",
+            "",
+            "- **Status**: Open",
+            "- **Results**: materialized remote workfile",
+            "- **Acceptance criteria**:",
+            "  - [ ] Review resumed remote issue",
+            "",
+        ]
+    )
+    manifest, issue_index, workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-review-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text=issue_text,
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Review remote issue",
+                    "Branch: issue-95-remote-review",
+                    "Commit: def456",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    config = make_github_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+    )
+    requests: list[AgentRequest] = []
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        lambda _self, _issue_ref: cast(
+            Any,
+            type("RemoteIssue", (), {"labels": ("ready", "jeeves/in-progress")})(),
+        ),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.complete",
+        lambda _self, _issue_ref: None,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot",
+        lambda **_kwargs: (),
+    )
+    interrupt_idle_wait(monkeypatch)
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Reviewed issue: Review remote issue",
+                    "Commit: def456",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            )
+        ],
+        on_run=lambda: mark_first_acceptance_completed(workfile),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert manifest.completed_iterations == 1
+    assert requests[0].output_file.name == "iteration-001-review.output"
+    assert "materialized remote workfile" in requests[0].prompt
+
+
+def test_validate_resume_plan_refuses_remote_resume_without_provider_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="97",
+        display_ref="acme/widgets#97",
+    )
+    manifest, _issue_index, _workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-missing-creds-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text="# Issue acme/widgets#97: Missing creds\n\n- **Status**: Open\n",
+    )
+    config = make_github_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+        token_env="JEEVES_TEST_GITHUB_TOKEN_MISSING",
+    )
+    monkeypatch.delenv("JEEVES_TEST_GITHUB_TOKEN_MISSING", raising=False)
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "missing_credentials"
+    assert "provider credentials are missing" in error.value.detail
+
+
+def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="98",
+        display_ref="acme/widgets#98",
+    )
+    manifest, _issue_index, _workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-done-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text="# Issue acme/widgets#98: Done remotely\n\n- **Status**: Open\n",
+    )
+    config = make_github_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        lambda _self, _issue_ref: cast(
+            Any,
+            type("RemoteIssue", (), {"labels": ("ready", "jeeves/done")})(),
+        ),
+    )
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "resume_issue_done"
+    assert issue_ref.display_ref in error.value.detail
 
 
 def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(

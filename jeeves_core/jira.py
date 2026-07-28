@@ -281,6 +281,9 @@ class JiraIssueProvider:
     def materialize_issue(self, issue: JiraIssue) -> str:
         return self.materialized_issue_text(issue)
 
+    def fetch_issue(self, issue_ref: IssueProviderRef) -> JiraIssue:
+        return self._fetch_issue(issue_ref)
+
     def get_issue(self, key: str) -> JiraIssue:
         payload = self._request_data(
             self._client.get_json(

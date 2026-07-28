@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, Literal, cast
+from typing import IO, Any, Literal, cast
 
 from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
@@ -68,6 +68,7 @@ from jeeves_core.prompts import (
     build_prompt,
     build_review_prompt,
 )
+from jeeves_core.provider_http import ProviderHttpError
 from jeeves_core.reports import (
     ImplementationReport,
     ReportParseError,
@@ -131,6 +132,7 @@ class ResumePlan:
     source_url: str | None
     start_stage_index: int
     resume_state: StageState
+    issue_lifecycle: IssueLifecycle
 
 
 @dataclass(frozen=True)
@@ -1200,6 +1202,7 @@ def validate_resume_plan(
         )
 
     resume_state, start_stage_index = infer_resume_target(issue_entry)
+    issue_lifecycle = IssueLifecycle()
     current_branch, current_commit = read_current_git_context(manifest.execution_cwd)
 
     if resume_state == "selected":
@@ -1266,6 +1269,12 @@ def validate_resume_plan(
         stored_issue_heading=stored_issue_heading,
         issue_ref=issue_ref,
     )
+    if remote_provider_backed and issue_ref is not None:
+        issue_lifecycle = resume_provider_issue_lifecycle(
+            config,
+            issue_ref=issue_ref,
+            resume_state=resume_state,
+        )
 
     return ResumePlan(
         issue_index=len(manifest.selected_issues) - 1,
@@ -1279,7 +1288,154 @@ def validate_resume_plan(
         source_url=source_url if isinstance(source_url, str) else None,
         start_stage_index=start_stage_index,
         resume_state=resume_state,
+        issue_lifecycle=issue_lifecycle,
     )
+
+
+def resume_provider_issue_lifecycle(
+    config: Config,
+    *,
+    issue_ref: IssueProviderRef,
+    resume_state: StageState,
+) -> IssueLifecycle:
+    if config.issue_source.github is not None:
+        from jeeves_core.github_issues import (
+            GitHubIssueProvider,
+            github_provider_error_message,
+        )
+        from jeeves_core.github_issues import (
+            IssueUnavailableError as GitHubIssueUnavailableError,
+        )
+
+        provider = GitHubIssueProvider(config.issue_source)
+        try:
+            github_issue = provider.get_issue(issue_ref)
+        except ProviderHttpError as error:
+            raise ResumeValidationError(
+                error.classification,
+                github_provider_error_message(error),
+            ) from error
+        except IssueLifecycleError as error:
+            raise ResumeValidationError(error.classification, error.message) from error
+        return _validated_resume_provider_lifecycle(
+            issue_ref=issue_ref,
+            resume_state=resume_state,
+            labels=github_issue.labels,
+            claim_label=config.issue_source.github.claim_label,
+            done_label=config.issue_source.github.done_label,
+            claim=lambda: _resume_provider_claim(
+                provider.claim,
+                issue_ref,
+                unavailable_error=GitHubIssueUnavailableError,
+            ),
+            complete=lambda: provider.complete(issue_ref),
+        )
+
+    if config.issue_source.forgejo is not None:
+        from jeeves_core.forgejo_issues import (
+            ForgejoIssueProvider,
+            forgejo_provider_error_message,
+        )
+        from jeeves_core.forgejo_issues import (
+            IssueUnavailableError as ForgejoIssueUnavailableError,
+        )
+
+        forgejo_provider = ForgejoIssueProvider(config.issue_source)
+        try:
+            forgejo_issue = forgejo_provider.get_issue(issue_ref)
+        except ProviderHttpError as error:
+            raise ResumeValidationError(
+                error.classification,
+                forgejo_provider_error_message(error),
+            ) from error
+        except IssueLifecycleError as error:
+            raise ResumeValidationError(error.classification, error.message) from error
+        return _validated_resume_provider_lifecycle(
+            issue_ref=issue_ref,
+            resume_state=resume_state,
+            labels=forgejo_issue.labels,
+            claim_label=config.issue_source.forgejo.claim_label,
+            done_label=config.issue_source.forgejo.done_label,
+            claim=lambda: _resume_provider_claim(
+                forgejo_provider.claim,
+                issue_ref,
+                unavailable_error=ForgejoIssueUnavailableError,
+            ),
+            complete=lambda: forgejo_provider.complete(issue_ref),
+        )
+
+    if config.issue_source.jira is not None:
+        from jeeves_core.jira import JiraIssueProvider
+
+        try:
+            jira_provider = JiraIssueProvider(config.issue_source)
+            jira_issue = jira_provider.fetch_issue(issue_ref)
+        except ValueError as error:
+            raise ResumeValidationError("missing_credentials", str(error)) from error
+        except IssueLifecycleError as error:
+            raise ResumeValidationError(error.classification, error.message) from error
+        return _validated_resume_provider_lifecycle(
+            issue_ref=issue_ref,
+            resume_state=resume_state,
+            labels=jira_issue.labels,
+            claim_label=config.issue_source.jira.claim_label,
+            done_label=config.issue_source.jira.done_label,
+            claim=lambda: _resume_jira_provider_claim(jira_provider, issue_ref),
+            complete=lambda: jira_provider.complete(issue_ref),
+        )
+
+    raise ResumeValidationError(
+        "resume_manifest_invalid",
+        "provider-backed manifest issue does not match configured issue source",
+    )
+
+
+def _resume_provider_claim(
+    claim: Callable[[IssueProviderRef], None],
+    issue_ref: IssueProviderRef,
+    *,
+    unavailable_error: type[IssueLifecycleError],
+) -> IssueClaimResult:
+    try:
+        claim(issue_ref)
+    except unavailable_error as error:
+        return IssueClaimResult(status="unavailable", reason=error.message)
+    return IssueClaimResult(status="claimed")
+
+
+def _resume_jira_provider_claim(
+    provider: object,
+    issue_ref: IssueProviderRef,
+) -> IssueClaimResult:
+    try:
+        cast(Any, provider).claim(issue_ref)
+    except IssueLifecycleError as error:
+        return IssueClaimResult(status="unavailable", reason=error.message)
+    return IssueClaimResult(status="claimed")
+
+
+def _validated_resume_provider_lifecycle(
+    *,
+    issue_ref: IssueProviderRef,
+    resume_state: StageState,
+    labels: tuple[str, ...],
+    claim_label: str,
+    done_label: str,
+    claim: Callable[[], IssueClaimResult],
+    complete: Callable[[], None],
+) -> IssueLifecycle:
+    if done_label in labels:
+        raise ResumeValidationError(
+            "resume_issue_done",
+            "provider issue "
+            f"{issue_ref.display_ref} is already marked done and cannot be resumed",
+        )
+    if resume_state == "selected" and claim_label in labels:
+        return IssueLifecycle(
+            claim=lambda: IssueClaimResult(status="claimed"),
+            complete=complete,
+        )
+    return IssueLifecycle(claim=claim, complete=complete)
 
 
 def resolve_resume_issue_identity(
@@ -2807,7 +2963,9 @@ def resume_iteration(
         start_stage_index=plan.start_stage_index,
         state_before_resume=plan.resume_state,
         observer=observer,
-        issue_lifecycle=issue_lifecycle,
+        issue_lifecycle=(
+            plan.issue_lifecycle if issue_lifecycle is None else issue_lifecycle
+        ),
     )
 
 
@@ -2884,7 +3042,11 @@ def run_loop(
                     state_before_resume=resume_plan.resume_state,
                     observer=observer,
                     interruption_is_teardown_caused=interruption_is_teardown_caused,
-                    issue_lifecycle=issue_lifecycle,
+                    issue_lifecycle=(
+                        resume_plan.issue_lifecycle
+                        if issue_lifecycle is None
+                        else issue_lifecycle
+                    ),
                 )
             resumed_completed = True
         finally:

@@ -206,6 +206,9 @@ class GitHubIssueProvider:
             )
         )
 
+    def get_issue(self, issue_ref: IssueProviderRef) -> GitHubIssue:
+        return self._fetch_issue(issue_ref)
+
     def _fetch_issue(self, issue_ref: IssueProviderRef) -> GitHubIssue:
         if (
             issue_ref.provider_name != "github"

@@ -187,11 +187,13 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
         format_path(lock.artifact_path) if lock.artifact_path is not None else "unknown"
     )
     stale_reason = _startup_lock_cleanup_reason(lock)
+    issue_label = lock.record.display_label
+    workfile_label = format_path(Path(lock.record.issue_file))
     return (
-        f"- {lock_label}: issue \"{lock.record.issue_title}\" run "
+        f"- {lock_label}: issue \"{issue_label}\" run "
         f"{lock.record.run_id} pid {lock.record.process_id} host "
         f"{lock.record.hostname} started {lock.record.started_at} "
-        f"artifact {artifact_label}; {stale_reason}"
+        f"artifact {artifact_label} workfile {workfile_label}; {stale_reason}"
     )
 
 
@@ -244,7 +246,12 @@ def _startup_recovery_issue_file(
     issue_entry: object,
 ) -> Path:
     if isinstance(issue_entry, dict):
-        for field_name in ("original_issue_file", "issue_file", "execution_issue_file"):
+        for field_name in (
+            "workfile_path",
+            "execution_issue_file",
+            "original_issue_file",
+            "issue_file",
+        ):
             raw_value = issue_entry.get(field_name)
             if not isinstance(raw_value, str) or not raw_value:
                 continue
