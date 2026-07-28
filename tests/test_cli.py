@@ -4398,6 +4398,62 @@ def test_tui_planned_task_refresher_emits_waiting_state_for_remote_poll_errors(
     )
 
 
+def test_tui_planned_task_refresher_emits_recovery_snapshot_after_remote_poll_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            display_mode="tui",
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    observer = CollectingObserver()
+    error = ProviderHttpError(
+        classification="rate_limited",
+        message="provider rate limit exceeded",
+        method="GET",
+        url="https://api.github.com/repos/acme/widgets/issues",
+        status_code=429,
+    )
+    responses = [(), error, ()]
+
+    def fake_snapshot(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+        value = responses.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return cast(Any, value)
+
+    monkeypatch.setattr("jeeves_core.cli.planned_issue_snapshot", fake_snapshot)
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=tmp_path,
+        poll_seconds=0.01,
+    )
+
+    assert refresher.poll_once() is True
+    assert observer.events[-1].event_type == "session_waiting"
+
+    assert refresher.poll_once() is True
+    recovery_event = observer.events[-1]
+    assert recovery_event.event_type == "planned_task_snapshot_available"
+    assert recovery_event.status == "available"
+    assert recovery_event.planned_tasks == ()
+
+
 def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
     tmp_path: Path,
 ) -> None:

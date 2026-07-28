@@ -1269,10 +1269,14 @@ class TuiPlannedTaskRefresher:
             )
             return True
 
+        had_waiting_error = self._last_waiting_error is not None
         self._last_waiting_error = None
         planned_tasks = planned_task_observer_entries(snapshot)
         snapshot_signature = _planned_task_entries_signature(planned_tasks)
-        if snapshot_signature == self._last_snapshot_signature:
+        if (
+            snapshot_signature == self._last_snapshot_signature
+            and not had_waiting_error
+        ):
             return False
         self._last_snapshot_signature = snapshot_signature
         self._observer.on_event(

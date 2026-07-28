@@ -101,6 +101,7 @@ def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
     store.on_event(
         make_event(
             "planned_task_snapshot_available",
+            status="available",
             planned_tasks=(
                 PlannedTaskObserverEntry(
                     issue_file=issue_file,
@@ -114,6 +115,11 @@ def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
             ),
         )
     )
+
+    assert store.state.status == "available"
+    assert store.state.status_category is None
+    assert store.state.status_message is None
+
     store.on_event(
         make_event(
             "issue_selected",
@@ -127,6 +133,54 @@ def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
     assert store.state.tasks[0].status == "in_progress"
     assert store.state.current_task_index == 0
     assert store.state.status == "running"
+
+
+def test_planned_task_snapshot_does_not_clear_waiting_while_task_running() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/073.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Wait for new issues after empty source",
+            issue_heading="# Issue 73: Wait for new issues after empty source",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "session_waiting",
+            status="waiting",
+            failure_category="network_unavailable",
+            message="jeeves: waiting for actionable issues in GitHub repo acme/widgets",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            status="available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=issue_file,
+                    issue_title="Wait for new issues after empty source",
+                    issue_heading="# Issue 73: Wait for new issues after empty source",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                ),
+            ),
+        )
+    )
+
+    assert store.state.current_task_index == 0
+    assert store.state.status == "waiting"
+    assert store.state.status_category == "network_unavailable"
+    assert store.state.status_message == (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+    )
 
 
 def test_selection_auto_follows_current_until_user_selects_another_task() -> None:

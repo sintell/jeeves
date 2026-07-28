@@ -429,6 +429,13 @@ class TuiSessionStateStore:
                 return
             if event.event_type == "planned_task_snapshot_available":
                 self._apply_planned_tasks(event.planned_tasks)
+                if (
+                    self.state.status == "waiting"
+                    and self.state.current_task_index is None
+                ):
+                    self.state.status = event.status or "available"
+                    self.state.status_message = None
+                    self.state.status_category = None
                 state_changed = True
                 return
             if event.event_type == "issue_selected":
