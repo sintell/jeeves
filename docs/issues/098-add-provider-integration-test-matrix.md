@@ -1,14 +1,14 @@
 # Issue 98: Add provider integration test matrix
 
 - **Type**: Test coverage
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 91, Issue 92, Issue 93, Issue 94, Issue 95, Issue 96, Issue 97
 - **Related issues**: Final hardening issue for the provider feature. Consolidates coverage across parser tests, CLI tests, issue locks, prompts, postconditions, TUI state, TUI commit report, and provider HTTP transport.
 - **Problem**: Provider support touches almost every runtime seam. Individual provider tests can pass while end-to-end behavior still regresses around labels, locks, resume, materialized workfiles, TUI identity, dry-run, or postconditions.
 - **What to build**: Add an integration-oriented test matrix using fake providers/transports that exercises the complete lifecycle for local Markdown, GitHub, Forgejo, and JIRA without live network access.
 - **Nuances**: Tests should avoid real credentials and remote services. Use fake provider implementations or fake HTTP transports with deterministic label state. Cover duplicate titles across providers, missing acceptance criteria, provider API failures, label race conditions, resume states, and dry-run no-mutation behavior. Keep tests focused enough that failures identify the broken seam.
-- **Action plan**: Add focused provider lifecycle matrix tests around existing loop/CLI helpers for local markdown, local directory, GitHub, Forgejo, and JIRA; reuse fake backend plus fake transports to verify eligibility, claim/done mutations, dry-run, failure/interruption, synthetic acceptance, duplicate-title identity, resume, and redacted provider failures; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Added `tests/test_provider_matrix.py` with focused matrix coverage for local file and directory sources plus GitHub, Forgejo, and JIRA fake-provider lifecycles. New tests verify synthetic acceptance materialization, all-label eligibility, claim-before-backend ordering, successful done/claim transitions, failed and interrupted claim retention, dry-run no-mutation behavior, remote selected and implementation-complete resume flows, and classified/redacted provider error messaging. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+- **Action plan**: Fix remaining provider-matrix review notes in `tests/test_provider_matrix.py`: make selected-state resume assert against resumed transport and prove resume does not re-add claim label, add explicit GitHub/Forgejo/JIRA claimed and done exclusion coverage, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `tests/test_provider_matrix.py` with focused matrix coverage for local file and directory sources plus GitHub, Forgejo, and JIRA fake-provider lifecycles. New tests verify synthetic acceptance materialization, all-label eligibility, claim-before-backend ordering, successful done/claim transitions, failed and interrupted claim retention, dry-run no-mutation behavior, remote selected and implementation-complete resume flows, and classified/redacted provider error messaging. Review fix: selected-state resume now asserts against `resumed_case.transport` and proves resume does not re-add the claim label, and the matrix now explicitly covers pre-claimed and done-labeled GitHub, Forgejo, and JIRA issues. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
   - [x] Test matrix covers local Markdown file provider and directory provider.
   - [x] Test matrix covers GitHub provider lifecycle with fake HTTP responses.
@@ -26,4 +26,6 @@
   - [x] Full `poetry run pytest` passes.
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
+  - [x] [Review note] Fix `test_remote_provider_matrix_resume_states` so selected-state resume asserts against `resumed_case.transport` and proves resume does not re-add the claim label.
+  - [x] [Review note] Add explicit GitHub, Forgejo, and JIRA matrix coverage for issues that already carry the claim or done label so the exclusion path is actually tested.
 - **Non-goals**: Do not require live GitHub, Forgejo, or JIRA services in CI. Do not add slow end-to-end tests that spawn real opencode.

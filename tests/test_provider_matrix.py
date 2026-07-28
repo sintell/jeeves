@@ -688,6 +688,22 @@ def test_remote_provider_matrix_dry_run_avoids_label_mutations(
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+@pytest.mark.parametrize("blocked_label", ["claimed", "done"])
+def test_remote_provider_matrix_excludes_already_claimed_or_completed_issues(
+    provider_name: str,
+    blocked_label: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(provider_name, tmp_path, monkeypatch)
+
+    case.transport.labels.add(blocked_label)
+    selection = find_next_issue(case.config.issue_source)
+
+    assert selection is None
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
 @pytest.mark.parametrize("resume_state", ["selected", "implementation_done"])
 def test_remote_provider_matrix_resume_states(
     provider_name: str,
@@ -741,14 +757,19 @@ def test_remote_provider_matrix_resume_states(
             )
 
     assert manifest.completed_iterations == 1
-    assert (
-        "claimed" in initial_case.transport.labels
-        or "done" in initial_case.transport.labels
-    )
     if resume_state == "selected":
-        assert initial_case.transport.mutations == []
+        assert "add:claimed" not in resumed_case.transport.mutations
+        assert "done" in resumed_case.transport.labels
+        assert "claimed" not in resumed_case.transport.labels
         assert len(requests) == 2
     else:
+        assert "add:claimed" not in resumed_case.transport.mutations
+        if provider_name == "jira":
+            assert resumed_case.transport.mutations == ["remove:claimed", "add:done"]
+        else:
+            assert resumed_case.transport.mutations == ["add:done", "remove:claimed"]
+        assert "done" in resumed_case.transport.labels
+        assert "claimed" not in resumed_case.transport.labels
         assert len(requests) == 1
         assert requests[0].output_file.name == "iteration-001-review.output"
 
