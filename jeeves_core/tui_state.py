@@ -432,6 +432,10 @@ class TuiSessionStateStore:
                 if (
                     self.state.status == "waiting"
                     and self.state.current_task_index is None
+                    and (
+                        event.planned_tasks
+                        or not event.artifact_paths
+                    )
                 ):
                     self.state.status = event.status or "available"
                     self.state.status_message = None

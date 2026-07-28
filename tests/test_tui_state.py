@@ -183,6 +183,65 @@ def test_planned_task_snapshot_does_not_clear_waiting_while_task_running() -> No
     )
 
 
+def test_startup_empty_planned_snapshot_keeps_provider_poll_failure_visible() -> None:
+    store = TuiSessionStateStore()
+
+    store.on_event(make_event("session_started", status="running"))
+    store.on_event(
+        make_event(
+            "session_waiting",
+            status="waiting",
+            failure_category="network_unavailable",
+            message=(
+                "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            status="available",
+            artifact_paths=(Path("/tmp/run/manifest.json"),),
+            planned_tasks=(),
+        )
+    )
+
+    assert store.state.status == "waiting"
+    assert store.state.status_category == "network_unavailable"
+    assert store.state.status_message == (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+    )
+
+
+def test_remote_poll_recovery_empty_snapshot_clears_provider_poll_failure() -> None:
+    store = TuiSessionStateStore()
+
+    store.on_event(make_event("session_started", status="running"))
+    store.on_event(
+        make_event(
+            "session_waiting",
+            status="waiting",
+            failure_category="network_unavailable",
+            message=(
+                "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+            ),
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            status="available",
+            planned_tasks=(),
+        )
+    )
+
+    assert store.state.status == "available"
+    assert store.state.status_category is None
+    assert store.state.status_message is None
+
+
 def test_selection_auto_follows_current_until_user_selects_another_task() -> None:
     store = TuiSessionStateStore()
     first_issue = Path("/tmp/issues/040.md")
