@@ -93,6 +93,18 @@ def bypass_postconditions(
     yield
 
 
+@pytest.fixture(autouse=True)
+def isolate_cli_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Path]:
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+    )
+    yield tmp_path
+
+
 def make_config(
     *,
     issues_file: Path | None,
@@ -724,6 +736,45 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
         "jeeves: Textual is not installed; falling back to plain output"
         in capsys.readouterr().err
     )
+
+
+def test_main_uses_isolated_repository_root_for_startup_recovery_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    instruction_file = tmp_path / "instructions.md"
+    issue_file.write_text("# Issue 30: Isolated root\n", encoding="utf-8")
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+    )
+    observed_roots: list[Path] = []
+
+    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+
+    def fake_stale_startup_issue_locks(repository_root: Path) -> tuple[object, ...]:
+        observed_roots.append(repository_root)
+        if repository_root == REPO_ROOT:
+            raise AssertionError("startup recovery touched real workspace root")
+        return ()
+
+    monkeypatch.setattr(
+        "jeeves_core.cli._stale_startup_issue_locks",
+        fake_stale_startup_issue_locks,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        lambda *_args, **_kwargs: 0,
+    )
+
+    assert main(["ignored"]) == 0
+    assert observed_roots == [tmp_path]
 
 
 def test_forced_tui_reports_missing_textual_dependency(
