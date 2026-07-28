@@ -3547,6 +3547,7 @@ def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        repository_root=tmp_path,
         poll_seconds=0.01,
     )
 
@@ -3620,6 +3621,7 @@ def test_tui_planned_task_refresher_emits_all_actionable_tasks(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        repository_root=tmp_path,
         poll_seconds=0.01,
     )
 
@@ -3671,6 +3673,7 @@ def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        repository_root=tmp_path,
         poll_seconds=0.01,
     )
 
@@ -3725,6 +3728,7 @@ def test_tui_planned_task_refresher_keeps_full_preview_after_completed_tasks(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        repository_root=tmp_path,
         poll_seconds=0.01,
     )
 
@@ -3791,6 +3795,7 @@ def test_tui_planned_task_refresher_keeps_full_preview_with_in_progress_tasks(
         observer=observer,
         stop_event=threading.Event(),
         completed_iterations=0,
+        repository_root=tmp_path,
         poll_seconds=0.01,
     )
 
