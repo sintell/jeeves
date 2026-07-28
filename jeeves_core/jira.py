@@ -439,6 +439,11 @@ class JiraIssueProvider:
         )
 
 
+def jira_provider_error_message(error: ProviderHttpError) -> str:
+    status = "" if error.status_code is None else f" HTTP {error.status_code}"
+    return f"JIRA provider request failed{status}: {error.message}"
+
+
 def _require_string(mapping: Mapping[str, object], key: str) -> str:
     value = mapping.get(key)
     if not isinstance(value, str) or not value.strip():

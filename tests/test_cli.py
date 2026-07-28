@@ -67,6 +67,7 @@ from jeeves_core.observer import (
     emit_observer_event,
     utc_timestamp,
 )
+from jeeves_core.provider_http import ProviderHttpError
 from jeeves_core.reports import UsageTotals
 from jeeves_core.run_manifest import RunManifest
 from jeeves_core.runlog import LogWriter
@@ -268,6 +269,35 @@ def make_github_resume_config(
                 eligibility_labels=("ready",),
                 claim_label="jeeves/in-progress",
                 done_label="jeeves/done",
+                token_env=token_env,
+            ),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            keep_temp=True,
+            resume_manifest=resume_manifest,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+
+def make_jira_resume_config(
+    *,
+    instruction_file: Path,
+    resume_manifest: Path,
+    token_env: str = "JEEVES_TEST_JIRA_TOKEN",
+) -> Config:
+    return Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            jira=JiraIssueSourceConfig(
+                base_url="https://jira.example.com",
+                jql="project = APP",
+                eligibility_labels=("ready",),
+                claim_label="jeeves-in-progress",
+                done_label="jeeves-done",
                 token_env=token_env,
             ),
         ),
@@ -9853,6 +9883,51 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
     assert "Resume remote issue" in requests[0].prompt
 
 
+def test_validate_resume_plan_refuses_remote_selected_resume_when_claim_label_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="95",
+        display_ref="acme/widgets#95",
+    )
+    manifest, _issue_index, _workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-selected-unclaimed-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text=(
+            "# Issue acme/widgets#95: Resume remote issue\n\n"
+            "- **Status**: Open\n"
+        ),
+    )
+    config = make_github_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        lambda _self, _issue_ref: cast(
+            Any,
+            type("RemoteIssue", (), {"labels": ("ready",)})(),
+        ),
+    )
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "resume_issue_unclaimed"
+    assert issue_ref.display_ref in error.value.detail
+
+
 def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -10049,6 +10124,68 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
 
     assert error.value.classification == "resume_issue_done"
     assert issue_ref.display_ref in error.value.detail
+
+
+def test_validate_resume_plan_wraps_jira_provider_http_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_ref = make_provider_ref(
+        provider_name="jira",
+        provider_source="https://jira.example.com",
+        native_issue_id="APP-98",
+        display_ref="APP-98",
+    )
+    manifest, _issue_index, _workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "remote-jira-http-error-run",
+        instruction_file=instruction_file,
+        issue_ref=issue_ref,
+        issue_text="# Issue APP-98: Jira resume issue\n\n- **Status**: Open\n",
+    )
+    issue_entry = manifest.selected_issues[0]
+    issue_entry["issue_provider_type"] = "jira"
+    issue_entry["provider_name"] = "jira"
+    issue_entry["provider_issue_id"] = issue_ref.stable_key
+    issue_entry["provider_issue_ref"] = issue_ref.display_ref
+    issue_entry["source_label"] = f"JIRA {issue_ref.display_ref}"
+    issue_entry["source_url"] = "https://jira.example.com/browse/APP-98"
+    manifest._write()
+    config = make_jira_resume_config(
+        instruction_file=instruction_file,
+        resume_manifest=manifest.path,
+    )
+    monkeypatch.setenv("JIRA_EMAIL", "jira@example.com")
+    monkeypatch.setenv("JEEVES_TEST_JIRA_TOKEN", "test-token")
+
+    def raise_provider_http_error(_self: Any, _issue_ref: Any) -> Any:
+        raise ProviderHttpError(
+            classification="request_failed",
+            message="JIRA request failed with HTTP 503",
+            method="GET",
+            url="https://jira.example.com/rest/api/2/issue/APP-98",
+            status_code=503,
+        )
+
+    monkeypatch.setattr(
+        "jeeves_core.jira.JiraIssueProvider.fetch_issue",
+        raise_provider_http_error,
+    )
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "request_failed"
+    assert error.value.detail == (
+        "JIRA provider request failed HTTP 503: "
+        "JIRA request failed with HTTP 503"
+    )
 
 
 def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(

@@ -1365,13 +1365,18 @@ def resume_provider_issue_lifecycle(
         )
 
     if config.issue_source.jira is not None:
-        from jeeves_core.jira import JiraIssueProvider
+        from jeeves_core.jira import JiraIssueProvider, jira_provider_error_message
 
         try:
             jira_provider = JiraIssueProvider(config.issue_source)
             jira_issue = jira_provider.fetch_issue(issue_ref)
         except ValueError as error:
             raise ResumeValidationError("missing_credentials", str(error)) from error
+        except ProviderHttpError as error:
+            raise ResumeValidationError(
+                error.classification,
+                jira_provider_error_message(error),
+            ) from error
         except IssueLifecycleError as error:
             raise ResumeValidationError(error.classification, error.message) from error
         return _validated_resume_provider_lifecycle(
@@ -1430,7 +1435,14 @@ def _validated_resume_provider_lifecycle(
             "provider issue "
             f"{issue_ref.display_ref} is already marked done and cannot be resumed",
         )
-    if resume_state == "selected" and claim_label in labels:
+    if resume_state == "selected":
+        if claim_label not in labels:
+            raise ResumeValidationError(
+                "resume_issue_unclaimed",
+                "provider issue "
+                f"{issue_ref.display_ref} no longer has claim label {claim_label!r} "
+                "owned by resumed run",
+            )
         return IssueLifecycle(
             claim=lambda: IssueClaimResult(status="claimed"),
             complete=complete,
