@@ -365,6 +365,11 @@ class RunManifest:
         issue_ref: IssueProviderRef | None = None,
         source_url: str | None = None,
         issue_heading: str | None = None,
+        provider_name: str | None = None,
+        provider_issue_id: str | None = None,
+        provider_issue_ref: str | None = None,
+        source_label: str | None = None,
+        workfile_path: Path | None = None,
         iteration_number: int,
         initial_state: str,
         selected_branch: str,
@@ -452,6 +457,16 @@ class RunManifest:
                     issue_lock_entry["source_url"] = issue_lock.record.source_url
         if issue_heading is not None:
             issue_entry["issue_heading"] = issue_heading
+        if provider_name is not None:
+            issue_entry["provider_name"] = provider_name
+        if provider_issue_id is not None:
+            issue_entry["provider_issue_id"] = provider_issue_id
+        if provider_issue_ref is not None:
+            issue_entry["provider_issue_ref"] = provider_issue_ref
+        if source_label is not None:
+            issue_entry["source_label"] = source_label
+        if workfile_path is not None:
+            issue_entry["workfile_path"] = self._relative_path(workfile_path)
         issues.append(issue_entry)
         event_payload: dict[str, object] = {
             "issue_id": issue_id,
@@ -481,6 +496,16 @@ class RunManifest:
             event_payload["display_ref"] = issue_ref.display_ref
         if source_url is not None:
             event_payload["source_url"] = source_url
+        if provider_name is not None:
+            event_payload["provider_name"] = provider_name
+        if provider_issue_id is not None:
+            event_payload["provider_issue_id"] = provider_issue_id
+        if provider_issue_ref is not None:
+            event_payload["provider_issue_ref"] = provider_issue_ref
+        if source_label is not None:
+            event_payload["source_label"] = source_label
+        if workfile_path is not None:
+            event_payload["workfile_path"] = self._relative_path(workfile_path)
         self.emit_timeline_event(
             event_type="issue_selected",
             payload=event_payload,

@@ -34,6 +34,7 @@ def load_commit_report_for_task(
     manifest_path: Path,
     *,
     issue_file: Path,
+    provider_issue_id: str | None = None,
     iteration_number: int | None,
     fallback_limit: int = RECENT_COMMIT_FALLBACK_LIMIT,
 ) -> CommitReport:
@@ -43,6 +44,7 @@ def load_commit_report_for_task(
         manifest_data=manifest_data,
         artifact_dir=manifest_path.parent,
         issue_file=issue_file,
+        provider_issue_id=provider_issue_id,
         iteration_number=iteration_number,
     )
     if issue_entry is not None:
@@ -90,6 +92,7 @@ def _match_issue_entry(
     manifest_data: dict[str, Any],
     artifact_dir: Path,
     issue_file: Path,
+    provider_issue_id: str | None,
     iteration_number: int | None,
 ) -> dict[str, Any] | None:
     selected_issues = manifest_data.get("selected_issues")
@@ -97,7 +100,29 @@ def _match_issue_entry(
         return None
 
     normalized_issue_file = issue_file.resolve()
+    matched_by_provider_without_iteration: dict[str, Any] | None = None
+    has_provider_identity_entries = False
     matched_without_iteration: dict[str, Any] | None = None
+
+    if provider_issue_id is not None:
+        for issue_entry in reversed(selected_issues):
+            if not isinstance(issue_entry, dict):
+                continue
+            entry_provider_issue_id = issue_entry.get("provider_issue_id")
+            if isinstance(entry_provider_issue_id, str) and entry_provider_issue_id:
+                has_provider_identity_entries = True
+            if entry_provider_issue_id != provider_issue_id:
+                continue
+            entry_iteration = issue_entry.get("iteration_number")
+            if iteration_number is None or entry_iteration == iteration_number:
+                return issue_entry
+            if matched_by_provider_without_iteration is None:
+                matched_by_provider_without_iteration = issue_entry
+        if matched_by_provider_without_iteration is not None:
+            return matched_by_provider_without_iteration
+        if has_provider_identity_entries:
+            return None
+
     for issue_entry in reversed(selected_issues):
         if not isinstance(issue_entry, dict):
             continue

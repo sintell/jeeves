@@ -37,6 +37,15 @@ DETAIL_VIEW = "detail"
 PROGRESS_VIEW = "progress"
 REPORT_VIEW = "report"
 HELP_VIEW_TITLE = "Keyboard Help"
+CommitReportCacheKey = tuple[
+    Path,
+    str | None,
+    int | None,
+    Path | None,
+    int | None,
+    Path | None,
+    str | None,
+]
 
 
 def _status_label(status: str) -> str:
@@ -76,6 +85,17 @@ def _format_acceptance_criteria(task: TuiTaskState) -> str:
         marker = "[x]" if item.checked else "[ ]"
         lines.append(f"{marker} {item.text}")
     return "\n".join(lines)
+
+
+def _source_summary_lines(task: TuiTaskState) -> list[str]:
+    if task.provider_issue_id is None:
+        return [f"File: {task.issue_file}"]
+
+    source = task.source_label or task.provider_issue_ref or task.issue_title
+    lines = [f"Source: {source}"]
+    if task.workfile_path is not None:
+        lines.append(f"Workfile: {task.workfile_path}")
+    return lines
 
 
 def _format_failure_summary(
@@ -613,10 +633,7 @@ class JeevesHarnessApp(App[None]):
         self._report_return_views: dict[str, str] = {}
         self._detail_scroll_context: tuple[str, str] | None = None
         self._detail_scroll_restore_token = 0
-        self._commit_report_cache: dict[
-            tuple[Path, int | None, Path | None, int | None, Path | None, str | None],
-            str,
-        ] = {}
+        self._commit_report_cache: dict[CommitReportCacheKey, str] = {}
         self._footer_timer: Timer | None = None
         self._below_fold_count_refresh_pending = False
 
@@ -1112,7 +1129,7 @@ class JeevesHarnessApp(App[None]):
     def _detail_view_widgets(self, task: TuiTaskState) -> list[Widget]:
 
         summary_lines = [
-            f"File: {task.issue_file}",
+            *_source_summary_lines(task),
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
             f"Current stage: {task.current_stage_name or 'none'}",
@@ -1174,7 +1191,7 @@ class JeevesHarnessApp(App[None]):
 
     def _progress_widgets(self, task: TuiTaskState) -> list[Widget]:
         summary_lines = [
-            f"File: {task.issue_file}",
+            *_source_summary_lines(task),
             (
                 f"Status: {_status_label(task.status)} | "
                 f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}"
@@ -1233,7 +1250,7 @@ class JeevesHarnessApp(App[None]):
 
     def _report_widgets(self, task: TuiTaskState) -> list[Widget]:
         summary_lines = [
-            f"File: {task.issue_file}",
+            *_source_summary_lines(task),
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
             f"Current stage: {task.current_stage_name or 'none'}",
@@ -1295,6 +1312,9 @@ class JeevesHarnessApp(App[None]):
         return (
             "task",
             task.issue_file,
+            task.provider_issue_id,
+            task.source_label,
+            task.workfile_path,
             effective_view,
             task.issue_title,
             task.status,
@@ -1418,6 +1438,7 @@ class JeevesHarnessApp(App[None]):
                 report = load_commit_report_for_task(
                     manifest_path,
                     issue_file=task.issue_file,
+                    provider_issue_id=task.provider_issue_id,
                     iteration_number=task.iteration_number,
                 )
             except (OSError, ValueError, json.JSONDecodeError):
@@ -1430,7 +1451,7 @@ class JeevesHarnessApp(App[None]):
 
     def _commit_report_cache_key(
         self, task: TuiTaskState, manifest_path: Path | None
-    ) -> tuple[Path, int | None, Path | None, int | None, Path | None, str | None]:
+    ) -> CommitReportCacheKey:
         manifest_mtime_ns: int | None = None
         execution_cwd: Path | None = None
         execution_head: str | None = None
@@ -1448,6 +1469,7 @@ class JeevesHarnessApp(App[None]):
                 execution_head = None
         return (
             task.issue_file,
+            task.provider_issue_id,
             task.iteration_number,
             manifest_path,
             manifest_mtime_ns,

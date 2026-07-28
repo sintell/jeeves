@@ -83,9 +83,12 @@ def _resolve_manifest_path(artifact_dir: Path, value: object) -> Path | None:
 def _task_identity_key(
     issue_file: Path,
     *,
+    provider_issue_id: str | None = None,
     issue_heading: str | None = None,
     issue_title: str | None = None,
 ) -> str:
+    if provider_issue_id:
+        return f"provider\0{provider_issue_id}"
     if issue_heading:
         suffix = f"heading\0{issue_heading}"
     elif issue_title:
@@ -98,23 +101,46 @@ def _task_identity_key(
 def _task_identity_candidates(
     issue_files: tuple[Path, ...],
     *,
+    provider_issue_id: str | None = None,
     issue_heading: str | None = None,
     issue_title: str | None = None,
 ) -> tuple[str, ...]:
-    return tuple(
+    keys: list[str] = []
+    if provider_issue_id:
+        identity_issue_file = issue_files[0] if issue_files else Path(".")
+        keys.append(
+            _task_identity_key(
+                identity_issue_file,
+                provider_issue_id=provider_issue_id,
+            )
+        )
+    keys.extend(
         _task_identity_key(
-            issue_file, issue_heading=issue_heading, issue_title=issue_title
+            issue_file,
+            issue_heading=issue_heading,
+            issue_title=issue_title,
         )
         for issue_file in issue_files
     )
+    return tuple(dict.fromkeys(keys))
 
 
 def _task_identity_keys_for_task(task: TuiTaskState) -> tuple[str, ...]:
     keys: list[str] = []
+    if task.provider_issue_id:
+        keys.append(
+            _task_identity_key(
+                task.issue_file,
+                provider_issue_id=task.provider_issue_id,
+            )
+        )
     for issue_file in _merge_paths((task.issue_file,), task.issue_file_aliases):
         if task.issue_heading is not None:
             keys.append(
-                _task_identity_key(issue_file, issue_heading=task.issue_heading)
+                _task_identity_key(
+                    issue_file,
+                    issue_heading=task.issue_heading,
+                )
             )
         if task.issue_heading is None and task.issue_title:
             keys.append(_task_identity_key(issue_file, issue_title=task.issue_title))
@@ -130,6 +156,7 @@ def _manifest_issue_file_candidates(
 ) -> tuple[Path, ...]:
     issue_files: tuple[Path, ...] = ()
     for field_name in (
+        "workfile_path",
         "execution_issue_file",
         "original_issue_file",
         "issue_file",
@@ -245,6 +272,11 @@ class TuiTaskState:
     issue_title: str
     source_order: int
     issue_heading: str | None = None
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
     issue_file_aliases: tuple[Path, ...] = ()
     issue_title_aliases: tuple[str, ...] = ()
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
@@ -270,6 +302,7 @@ class TuiTaskState:
     def stable_key(self) -> str:
         return _task_identity_key(
             self.issue_file,
+            provider_issue_id=self.provider_issue_id,
             issue_heading=self.issue_heading,
             issue_title=self.issue_title,
         )
@@ -615,6 +648,9 @@ class TuiSessionStateStore:
                     path
                     for path in (
                         _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("workfile_path")
+                        ),
+                        _resolve_manifest_path(
                             artifact_dir, issue_entry.get("issue_file")
                         ),
                         _resolve_manifest_path(
@@ -656,6 +692,35 @@ class TuiSessionStateStore:
                         issue_entry.get("issue_heading")
                         if isinstance(issue_entry.get("issue_heading"), str)
                         else None
+                    ),
+                    provider_name=(
+                        issue_entry.get("provider_name")
+                        if isinstance(issue_entry.get("provider_name"), str)
+                        else None
+                    ),
+                    provider_issue_id=(
+                        issue_entry.get("provider_issue_id")
+                        if isinstance(issue_entry.get("provider_issue_id"), str)
+                        else None
+                    ),
+                    provider_issue_ref=(
+                        issue_entry.get("provider_issue_ref")
+                        if isinstance(issue_entry.get("provider_issue_ref"), str)
+                        else None
+                    ),
+                    source_label=(
+                        issue_entry.get("source_label")
+                        if isinstance(issue_entry.get("source_label"), str)
+                        else None
+                    ),
+                    workfile_path=(
+                        _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("workfile_path")
+                        )
+                        or _resolve_manifest_path(
+                            artifact_dir, issue_entry.get("execution_issue_file")
+                        )
+                        or issue_file
                     ),
                     source_order=source_order,
                     issue_file_aliases=issue_file_aliases,
@@ -795,17 +860,32 @@ class TuiSessionStateStore:
                     issue_file=entry.issue_file,
                     issue_title=entry.issue_title,
                     issue_heading=entry.issue_heading,
+                    provider_name=entry.provider_name,
+                    provider_issue_id=entry.provider_issue_id,
+                    provider_issue_ref=entry.provider_issue_ref,
+                    source_label=entry.source_label,
+                    workfile_path=entry.workfile_path or entry.issue_file,
                     source_order=entry.source_order,
-                    issue_file_aliases=(entry.issue_file,),
+                    issue_file_aliases=self._entry_issue_files(entry),
                 )
             else:
                 self._set_task_issue_file(task, entry.issue_file)
-                self._register_task_aliases(task, (entry.issue_file,))
+                self._register_task_aliases(task, self._entry_issue_files(entry))
             if task.issue_heading is None and entry.issue_heading is not None:
                 self._register_task_title_alias(task, task.issue_title)
             task.issue_title = entry.issue_title
             if entry.issue_heading is not None:
                 task.issue_heading = entry.issue_heading
+            if entry.provider_name is not None:
+                task.provider_name = entry.provider_name
+            if entry.provider_issue_id is not None:
+                task.provider_issue_id = entry.provider_issue_id
+            if entry.provider_issue_ref is not None:
+                task.provider_issue_ref = entry.provider_issue_ref
+            if entry.source_label is not None:
+                task.source_label = entry.source_label
+            if entry.workfile_path is not None:
+                task.workfile_path = entry.workfile_path
             task.source_order = entry.source_order
             task.acceptance_criteria_items = entry.acceptance_criteria_items
             task.acceptance_completed = entry.acceptance_completed
@@ -930,7 +1010,7 @@ class TuiSessionStateStore:
         return None
 
     def _task_for_stage_event(self, event: HarnessEvent) -> TuiTaskState | None:
-        if self._event_issue_files(event):
+        if self._event_issue_files(event) or event.provider_issue_id is not None:
             return self._ensure_task(event)
         return self._current_task()
 
@@ -956,6 +1036,16 @@ class TuiSessionStateStore:
                 task.issue_title = event.issue_title
             if event.issue_heading is not None:
                 task.issue_heading = event.issue_heading
+            if event.provider_name is not None:
+                task.provider_name = event.provider_name
+            if event.provider_issue_id is not None:
+                task.provider_issue_id = event.provider_issue_id
+            if event.provider_issue_ref is not None:
+                task.provider_issue_ref = event.provider_issue_ref
+            if event.source_label is not None:
+                task.source_label = event.source_label
+            if event.workfile_path is not None:
+                task.workfile_path = event.workfile_path
             self._reindex_tasks()
             return task
 
@@ -965,6 +1055,11 @@ class TuiSessionStateStore:
             issue_file=issue_file,
             issue_title=event.issue_title or issue_file.name,
             issue_heading=event.issue_heading,
+            provider_name=event.provider_name,
+            provider_issue_id=event.provider_issue_id,
+            provider_issue_ref=event.provider_issue_ref,
+            source_label=event.source_label,
+            workfile_path=event.workfile_path or issue_file,
             source_order=source_order,
             issue_file_aliases=issue_files,
         )
@@ -975,6 +1070,7 @@ class TuiSessionStateStore:
     def _event_issue_files(self, event: HarnessEvent) -> tuple[Path, ...]:
         issue_files: tuple[Path, ...] = ()
         for issue_file in (
+            event.workfile_path,
             event.original_issue_file,
             event.issue_file,
             event.execution_issue_file,
@@ -1002,6 +1098,7 @@ class TuiSessionStateStore:
     ) -> tuple[Path, ...]:
         issue_files: tuple[Path, ...] = ()
         for issue_file in (
+            event.workfile_path,
             event.execution_issue_file,
             event.original_issue_file,
             event.issue_file,
@@ -1020,8 +1117,10 @@ class TuiSessionStateStore:
     def _task_for_planned_entry(
         self, entry: PlannedTaskObserverEntry
     ) -> TuiTaskState | None:
+        issue_files = self._entry_issue_files(entry)
         task = self._task_for_identity_candidates(
-            (entry.issue_file,),
+            issue_files,
+            provider_issue_id=entry.provider_issue_id,
             issue_heading=entry.issue_heading,
             issue_title=entry.issue_title,
         )
@@ -1029,13 +1128,13 @@ class TuiSessionStateStore:
             return task
         if entry.issue_title and entry.issue_heading is not None:
             task = self._task_for_heading_upgrade(
-                (entry.issue_file,), issue_title=entry.issue_title
+                issue_files, issue_title=entry.issue_title
             )
             if task is not None:
                 return task
         if entry.issue_heading is None:
             return self._task_for_unique_issue_title(
-                (entry.issue_file,), issue_title=entry.issue_title
+                issue_files, issue_title=entry.issue_title
             )
         return None
 
@@ -1044,6 +1143,7 @@ class TuiSessionStateStore:
     ) -> TuiTaskState | None:
         task = self._task_for_identity_candidates(
             issue_files,
+            provider_issue_id=event.provider_issue_id,
             issue_heading=event.issue_heading,
             issue_title=event.issue_title,
         )
@@ -1073,11 +1173,13 @@ class TuiSessionStateStore:
         self,
         issue_files: tuple[Path, ...],
         *,
+        provider_issue_id: str | None = None,
         issue_heading: str | None = None,
         issue_title: str | None = None,
     ) -> TuiTaskState | None:
         for identity_key in _task_identity_candidates(
             issue_files,
+            provider_issue_id=provider_issue_id,
             issue_heading=issue_heading,
             issue_title=issue_title,
         ):
@@ -1140,7 +1242,18 @@ class TuiSessionStateStore:
         task.issue_file = issue_file
 
     def _task_issue_files(self, task: TuiTaskState) -> tuple[Path, ...]:
-        return _merge_paths((task.issue_file,), task.issue_file_aliases)
+        issue_files = _merge_paths((task.issue_file,), task.issue_file_aliases)
+        if task.workfile_path is not None:
+            issue_files = _merge_paths(issue_files, (task.workfile_path,))
+        return issue_files
+
+    def _entry_issue_files(
+        self, entry: PlannedTaskObserverEntry
+    ) -> tuple[Path, ...]:
+        issue_files: tuple[Path, ...] = (entry.issue_file,)
+        if entry.workfile_path is not None:
+            issue_files = _merge_paths(issue_files, (entry.workfile_path,))
+        return issue_files
 
     def _capture_manifest_path(self, artifact_paths: tuple[Path, ...]) -> None:
         for path in artifact_paths:
@@ -1168,7 +1281,12 @@ class TuiSessionStateStore:
             return
 
         section = None
-        for issue_file in issue_files or self._task_issue_files(task):
+        candidate_issue_files = issue_files or self._task_issue_files(task)
+        if task.provider_issue_id is not None and task.workfile_path is not None:
+            candidate_issue_files = _merge_paths(
+                (task.workfile_path,), candidate_issue_files
+            )
+        for issue_file in candidate_issue_files:
             try:
                 if task.issue_heading is not None:
                     section = find_issue_section_by_heading(

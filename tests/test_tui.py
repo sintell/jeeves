@@ -70,6 +70,10 @@ def make_task(
     acceptance_completed: int = 0,
     acceptance_total: int = 0,
     iteration_number: int | None = None,
+    provider_issue_id: str | None = None,
+    provider_issue_ref: str | None = None,
+    source_label: str | None = None,
+    workfile_path: Path | None = None,
     current_stage_name: str | None = None,
     implementation_report_text: str | None = None,
     review_report_text: str | None = None,
@@ -82,6 +86,10 @@ def make_task(
         issue_title=title,
         issue_heading=issue_heading,
         source_order=source_order,
+        provider_issue_id=provider_issue_id,
+        provider_issue_ref=provider_issue_ref,
+        source_label=source_label,
+        workfile_path=workfile_path,
         acceptance_completed=acceptance_completed,
         acceptance_total=acceptance_total,
         iteration_number=iteration_number,
@@ -908,6 +916,39 @@ def test_detail_view_renders_hydrated_acceptance_criteria_from_issue_file(
                 "Acceptance criteria\n"
                 "[x] Reload checked acceptance item\n"
                 "[ ] Reload unchecked acceptance item"
+            )
+
+    asyncio.run(run())
+
+
+def test_detail_view_renders_source_and_workfile_for_provider_task() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                94,
+                "Remote provider issue",
+                status="completed",
+                provider_issue_id="github:acme/widgets#94",
+                provider_issue_ref="acme/widgets#94",
+                source_label="GitHub acme/widgets#94",
+                workfile_path=Path("/tmp/artifacts/workfiles/github-94.md"),
+            )
+        ]
+        store.state.selected_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            detail_summary = app.query_one("#detail-summary", Static)
+
+            assert render_text(detail_summary) == (
+                "Source: GitHub acme/widgets#94\n"
+                "Workfile: /tmp/artifacts/workfiles/github-94.md\n"
+                "Status: COMPLETED\n"
+                "Acceptance: 0/0\n"
+                "Current stage: none\n"
+                "View: details (press Tab for progress, r for commit report)"
             )
 
     asyncio.run(run())

@@ -239,6 +239,11 @@ class IssueSelection:
     issue_ref: IssueProviderRef | None = None
     source_url: str | None = None
     lifecycle: IssueLifecycle = IssueLifecycle()
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
 
 
 def remote_issue_matches_labels(
@@ -295,6 +300,11 @@ class PlannedIssueEntry:
     acceptance_criteria: AcceptanceCriteriaSummary
     task: IssueTask | None = None
     ref: "LocalMarkdownIssueRef | None" = None
+    provider_name: str | None = None
+    provider_issue_id: str | None = None
+    provider_issue_ref: str | None = None
+    source_label: str | None = None
+    workfile_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -1144,6 +1154,7 @@ def _github_issue_selection(
         execution_issue_text=text,
         mode="remote",
     )
+    source_label = f"GitHub {github_issue.display_ref}"
     return IssueSelection(
         issue_file=issue_file,
         text=text,
@@ -1159,6 +1170,11 @@ def _github_issue_selection(
         issue_ref=issue_ref,
         source_url=github_issue.url,
         lifecycle=_github_issue_lifecycle(config, issue_ref),
+        provider_name=issue_ref.provider_name,
+        provider_issue_id=issue_ref.stable_key,
+        provider_issue_ref=issue_ref.display_ref,
+        source_label=source_label,
+        workfile_path=issue_file,
     )
 
 
@@ -1218,6 +1234,11 @@ def _planned_github_issue_entries(
                 status=section.status,
                 acceptance_criteria=section.acceptance_summary,
                 task=selection.task,
+                provider_name=selection.provider_name,
+                provider_issue_id=selection.provider_issue_id,
+                provider_issue_ref=selection.provider_issue_ref,
+                source_label=selection.source_label,
+                workfile_path=selection.workfile_path,
             )
         )
         if limit is not None and len(planned) >= limit:
@@ -1265,6 +1286,11 @@ def _next_github_issue_selection_with_lock(
             issue_ref=selection.issue_ref,
             source_url=selection.source_url,
             lifecycle=selection.lifecycle,
+            provider_name=selection.provider_name,
+            provider_issue_id=selection.provider_issue_id,
+            provider_issue_ref=selection.provider_issue_ref,
+            source_label=selection.source_label,
+            workfile_path=selection.workfile_path,
         )
     if conflicts:
         raise ActionableIssueLocksError(tuple(conflicts))
@@ -1385,6 +1411,7 @@ def _jira_issue_selection(
         execution_issue_text=text,
         mode="remote",
     )
+    source_label = f"JIRA {jira_issue.display_ref}"
     return IssueSelection(
         issue_file=issue_file,
         text=text,
@@ -1400,6 +1427,11 @@ def _jira_issue_selection(
         issue_ref=issue_ref,
         source_url=jira_issue.url,
         lifecycle=_jira_issue_lifecycle(config, issue_ref),
+        provider_name=issue_ref.provider_name,
+        provider_issue_id=issue_ref.stable_key,
+        provider_issue_ref=issue_ref.display_ref,
+        source_label=source_label,
+        workfile_path=issue_file,
     )
 
 
@@ -1459,6 +1491,11 @@ def _planned_jira_issue_entries(
                 status=section.status,
                 acceptance_criteria=section.acceptance_summary,
                 task=selection.task,
+                provider_name=selection.provider_name,
+                provider_issue_id=selection.provider_issue_id,
+                provider_issue_ref=selection.provider_issue_ref,
+                source_label=selection.source_label,
+                workfile_path=selection.workfile_path,
             )
         )
         if limit is not None and len(planned) >= limit:
@@ -1506,6 +1543,11 @@ def _next_jira_issue_selection_with_lock(
             issue_ref=selection.issue_ref,
             source_url=selection.source_url,
             lifecycle=selection.lifecycle,
+            provider_name=selection.provider_name,
+            provider_issue_id=selection.provider_issue_id,
+            provider_issue_ref=selection.provider_issue_ref,
+            source_label=selection.source_label,
+            workfile_path=selection.workfile_path,
         )
     if conflicts:
         raise ActionableIssueLocksError(tuple(conflicts))
