@@ -32,6 +32,8 @@ both normal and TUI runs.
 
 Run from inside git repo you want Jeeves to operate on.
 
+Local Markdown issues are default and simplest path.
+
 Single issue file:
 
 ```sh
@@ -49,12 +51,24 @@ Remote providers:
 
 ```sh
 ./jeeves.py --github-repo owner/repo --github-label ready instructions.md
-./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo instructions.md
-./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP AND labels = ready" instructions.md
+./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo --forgejo-label ready instructions.md
+./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP" --jira-label ready instructions.md
 ```
 
 Remote provider flags configure issue selection and label lifecycle only. They do
 not imply editing remote issue bodies.
+
+Provider notes:
+
+- Local Markdown provider uses real issue file as source of truth and editable workfile.
+- GitHub requires `--github-repo`, uses repeatable `--github-label` with all-label semantics, claims with `--github-claim-label` (default `jeeves/in-progress`), marks done with `--github-done-label` (default `jeeves/done`), and reads token from `GITHUB_TOKEN` by default.
+- Forgejo requires `--forgejo-base-url` plus `--forgejo-repo`, uses repeatable `--forgejo-label` with all-label semantics, claims with `--forgejo-claim-label` (default `jeeves/in-progress`), marks done with `--forgejo-done-label` (default `jeeves/done`), and reads token from `FORGEJO_TOKEN` by default.
+- JIRA requires `--jira-base-url` plus `--jira-jql`, uses repeatable `--jira-label` with all-label semantics, claims with `--jira-claim-label` (default `jeeves-in-progress`), marks done with `--jira-done-label` (default `jeeves-done`), and reads auth from `JIRA_BEARER_TOKEN` or from `JIRA_EMAIL` plus `JIRA_TOKEN` by default.
+- Remote providers are read-only except label updates. Jeeves never edits remote body, comments, description, status, assignees, transitions, or similar fields.
+- GitHub and Forgejo skip pull requests. All remote providers skip issues already carrying claim or done label.
+- If selected issue has no parseable acceptance criteria, Jeeves synthesizes local `Acceptance criteria` in workfile so loop still has checklist. Remote source ticket stays unchanged.
+- Remote issues are materialized into run artifacts under `issue-workfiles/`. `--dry-run` prints planned `Workfile:` and artifact location, and TUI task details show same workfile path.
+- Label lifecycle: success removes claim label and adds done label; failure or interruption leaves claim label in place; `--dry-run` never mutates labels; `--resume` continues from materialized workfile and existing claim only when remote state still matches safe resume checks.
 Common options:
 
 - `--model MODEL` to choose opencode model.
@@ -63,14 +77,6 @@ Common options:
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.
 - `--worktree-dir PATH` to run each issue in isolated git worktree.
-
-GitHub provider rules:
-
-- Jeeves requires every configured `--github-label`.
-- Jeeves skips pull requests and issues already carrying claim or done label.
-- Jeeves materializes remote issues into local `.jeeves/github-issues/` workfiles.
-- Jeeves mutates GitHub labels only: claim label before work, done label after successful review.
-- Jeeves never edits remote issue body, comments, state, assignees, milestones, or projects.
 
 Use `./jeeves.py --help` for full option reference.
 
@@ -97,6 +103,8 @@ Minimal shape:
 ```
 
 Contributor workflow in this repo uses one issue per file under `docs/issues/`.
+If local issue lacks parseable acceptance criteria, Jeeves adds synthetic local
+criteria to issue file before work starts.
 
 ## Instruction File
 

@@ -138,6 +138,8 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     assert timeline[0]["payload"] == {
         "issue_id": issue_entry["issue_id"],
         "issue_file": "docs/issues/033.md",
+        "issue_provider_type": "local",
+        "issue_source_ref": None,
         "original_issue_file": None,
         "execution_issue_file": "docs/issues/033.md",
         "provider_ref": issue_entry["provider_ref"],
