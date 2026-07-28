@@ -67,8 +67,8 @@ Provider notes:
 - Remote providers are read-only except label updates. Jeeves never edits remote body, comments, description, status, assignees, transitions, or similar fields.
 - GitHub and Forgejo skip pull requests. All remote providers skip issues already carrying claim or done label.
 - If selected issue has no parseable acceptance criteria, Jeeves synthesizes local `Acceptance criteria` in workfile so loop still has checklist. Remote source ticket stays unchanged.
-- Remote issues are materialized into run artifacts under `issue-workfiles/`. `--dry-run` prints planned `Workfile:` and artifact location, and TUI task details show same workfile path.
-- Label lifecycle: success removes claim label and adds done label; failure or interruption leaves claim label in place; `--dry-run` never mutates labels; `--resume` continues from materialized workfile and existing claim only when remote state still matches safe resume checks.
+- GitHub, Forgejo, and JIRA use provider-backed workfiles under `.jeeves/github-issues/...`, `.jeeves/forgejo-issues/...`, and `.jeeves/jira-issues/...`. `--dry-run` prints planned `Workfile:` path, and TUI task details show same path.
+- Label lifecycle: success removes claim label and adds done label; failure or interruption leaves claim label in place; `--dry-run` never mutates labels; `--resume` continues from recorded provider-backed workfile and existing claim only when remote state still matches safe resume checks.
 Common options:
 
 - `--model MODEL` to choose opencode model.
