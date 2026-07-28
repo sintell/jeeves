@@ -186,10 +186,11 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
     artifact_label = (
         format_path(lock.artifact_path) if lock.artifact_path is not None else "unknown"
     )
-    stale_reason = lock.stale_reason or "manual inspection required"
+    stale_reason = _startup_lock_cleanup_reason(lock)
     return (
-        f"- {lock_label}: run {lock.record.run_id} pid {lock.record.process_id} "
-        f"host {lock.record.hostname} started {lock.record.started_at} "
+        f"- {lock_label}: issue \"{lock.record.issue_title}\" run "
+        f"{lock.record.run_id} pid {lock.record.process_id} host "
+        f"{lock.record.hostname} started {lock.record.started_at} "
         f"artifact {artifact_label}; {stale_reason}"
     )
 
@@ -199,6 +200,23 @@ class StartupRecoveryEntry:
     lock: InspectedIssueLock
     manifest: RunManifest
     config: Config
+
+
+@dataclass(frozen=True)
+class StartupRecoveryQueue:
+    recoveries: tuple[StartupRecoveryEntry, ...]
+    actionable_locks: tuple[InspectedIssueLock, ...]
+
+
+def _startup_lock_cleanup_reason(lock: InspectedIssueLock) -> str:
+    if lock.record is None:
+        return "lock file is unreadable or invalid"
+    if lock.artifact_path is None or not lock.artifact_path.exists():
+        return (
+            "recorded artifact path is missing; inspect the lock and remove it "
+            "manually before retrying"
+        )
+    return lock.stale_reason or "manual inspection required"
 
 
 def _acceptance_items_from_manifest_entry(
@@ -536,12 +554,17 @@ def _stale_startup_issue_locks(repository_root: Path) -> tuple[InspectedIssueLoc
 
 def _load_startup_recovery_queue(
     stale_locks: tuple[InspectedIssueLock, ...],
-) -> tuple[StartupRecoveryEntry, ...]:
+) -> StartupRecoveryQueue:
     queue: list[StartupRecoveryEntry] = []
+    actionable_locks: list[InspectedIssueLock] = []
     for lock in stale_locks:
         if lock.record is None:
-            return ()
-        manifest = load_resume_manifest(Path(lock.record.artifact_path))
+            actionable_locks.append(lock)
+            continue
+        if lock.artifact_path is None or not lock.artifact_path.exists():
+            actionable_locks.append(lock)
+            continue
+        manifest = load_resume_manifest(lock.artifact_path)
         config = _config_from_resume_manifest(
             manifest,
             resume_manifest=manifest.path,
@@ -553,7 +576,10 @@ def _load_startup_recovery_queue(
             ),
         )
         queue.append(StartupRecoveryEntry(lock=lock, manifest=manifest, config=config))
-    return tuple(queue)
+    return StartupRecoveryQueue(
+        recoveries=tuple(queue),
+        actionable_locks=tuple(actionable_locks),
+    )
 
 
 def auto_resume_startup_issue_locks(
@@ -564,9 +590,10 @@ def auto_resume_startup_issue_locks(
     stale_locks = _stale_startup_issue_locks(repository_root)
     if not stale_locks:
         return
-    if any(lock.record is None for lock in stale_locks):
+    recovery_queue = _load_startup_recovery_queue(stale_locks)
+    if recovery_queue.actionable_locks:
         audit_startup_issue_locks(repository_root, observer=observer)
-    for recovery in _load_startup_recovery_queue(stale_locks):
+    for recovery in recovery_queue.recoveries:
         _run_configured_main(
             recovery.config,
             observer=observer,
@@ -1215,9 +1242,10 @@ def run_with_tui(
     if config.runtime.resume_manifest is None:
         repository_root = git_repository_root(Path.cwd())
         stale_locks = _stale_startup_issue_locks(repository_root)
-        if any(lock.record is None for lock in stale_locks):
+        recovery_queue = _load_startup_recovery_queue(stale_locks)
+        if recovery_queue.actionable_locks:
             audit_startup_issue_locks(repository_root, observer=observer)
-        startup_recoveries = _load_startup_recovery_queue(stale_locks)
+        startup_recoveries = recovery_queue.recoveries
         if startup_recoveries:
             resume_manifest = startup_recoveries[0].manifest
             hydrate_tui_state_from_manifest(

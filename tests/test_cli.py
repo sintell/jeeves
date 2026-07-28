@@ -23,6 +23,7 @@ from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.cli import (
     BackendCancellationHandle,
     MissingTuiDependencyError,
+    StartupRecoveryQueue,
     TuiPlannedTaskRefresher,
     main,
     parse_args,
@@ -1927,10 +1928,12 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
     )
     assert ".jeeves-locks/" in output
     assert "run run-stale" in output
+    assert 'issue "Audit stale locks"' in output
     assert "pid 999999" in output
     assert f"host {socket.gethostname()}" in output
     assert "started 2026-07-26T00:00:00+00:00" in output
     assert artifact_path.name in output
+    assert "recorded artifact path is missing" in output
     assert observer.events and [event.event_type for event in observer.events] == [
         "failure",
         "session_finished",
@@ -2221,6 +2224,72 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     assert plain_config.runtime.resume_manifest is None
 
 
+def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    issue_file = tmp_path / "070-missing-manifest.md"
+    instruction_file = tmp_path / "instructions.md"
+    missing_manifest = tmp_path / "missing-run" / "run-manifest.json"
+    issue_file.write_text(
+        "# Issue 70: Missing manifest cleanup\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    lock_path = manager.lock_path_for_issue(issue_file, "Missing manifest cleanup")
+    write_stale_lock(
+        lock_path=lock_path,
+        issue_file=issue_file,
+        issue_title="Missing manifest cleanup",
+        run_id="run-missing",
+        artifact_path=missing_manifest,
+    )
+    load_calls: list[Path] = []
+
+    def fake_load_resume_manifest(path: Path) -> RunManifest:
+        load_calls.append(path)
+        raise AssertionError(
+            "missing-manifest startup lock must not call load_resume_manifest"
+        )
+
+    def fail_run_configured_main(*_args: object, **_kwargs: object) -> int:
+        raise AssertionError("backend should not start before missing-manifest audit")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.load_resume_manifest", fake_load_resume_manifest
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main", fail_run_configured_main
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--issues-file", str(issue_file), str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert load_calls == []
+    output = capsys.readouterr().err
+    assert "jeeves: issue_locked:" in output
+    assert ".jeeves-locks/" in output
+    assert lock_path.name in output
+    assert 'issue "Missing manifest cleanup"' in output
+    assert "run run-missing" in output
+    assert "pid 999999" in output
+    assert f"host {socket.gethostname()}" in output
+    assert "started 2026-07-26T00:00:00+00:00" in output
+    assert missing_manifest.parent.name in output
+    assert missing_manifest.name in output
+    assert "recorded artifact path is missing" in output
+    assert "resume_manifest_not_found" not in output
+
+
 def test_auto_resume_startup_rejects_remote_provider_manifest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2344,6 +2413,85 @@ def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order
     if str(beta_lock) < str(alpha_lock):
         expected = [beta_manifest.path, alpha_manifest.path]
     assert resumed_paths == expected
+
+
+def test_main_plain_startup_mixed_queue_stops_before_any_resume_when_manifest_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    recoverable_issue = tmp_path / "070-recoverable.md"
+    missing_issue = tmp_path / "070-missing.md"
+    recoverable_issue.write_text(
+        "# Issue 70: Recoverable stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    missing_issue.write_text(
+        "# Issue 70: Missing stale lock\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    recoverable_manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "recoverable-run",
+        issue_file=recoverable_issue,
+        issue_title="Recoverable stale lock",
+        instruction_file=instruction_file,
+    )
+    missing_manifest = tmp_path / "missing-run" / "run-manifest.json"
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(
+            recoverable_issue, "Recoverable stale lock"
+        ),
+        issue_file=recoverable_issue,
+        issue_title="Recoverable stale lock",
+        run_id=recoverable_manifest.run_id,
+        artifact_path=recoverable_manifest.path,
+    )
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(missing_issue, "Missing stale lock"),
+        issue_file=missing_issue,
+        issue_title="Missing stale lock",
+        run_id="run-missing",
+        artifact_path=missing_manifest,
+    )
+    resumed_inputs: list[list[str]] = []
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del observer, cancellation_handle
+        if command_line_inputs is not None:
+            resumed_inputs.append(command_line_inputs)
+        return 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--issues-file", str(recoverable_issue), str(instruction_file)])
+
+    assert excinfo.value.code == 1
+    assert resumed_inputs == []
+    output = capsys.readouterr().err
+    assert "jeeves: issue_locked:" in output
+    assert 'issue "Missing stale lock"' in output
+    assert missing_manifest.parent.name in output
+    assert missing_manifest.name in output
 
 
 def test_main_plain_startup_skips_active_lock_recovery(
@@ -2966,6 +3114,69 @@ def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
         "repository; use --issues-file or --issues-dir for execution and dry-run"
         in capsys.readouterr().err
     )
+
+
+def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file = tmp_path / "071-missing-manifest.md"
+    issue_file.write_text(
+        "# Issue 71: TUI missing manifest cleanup\n\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    missing_manifest = tmp_path / "missing-tui-run" / "run-manifest.json"
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(
+            issue_file, "TUI missing manifest cleanup"
+        ),
+        issue_file=issue_file,
+        issue_title="TUI missing manifest cleanup",
+        run_id="run-missing-tui",
+        artifact_path=missing_manifest,
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    load_calls: list[Path] = []
+
+    def fake_load_resume_manifest(path: Path) -> RunManifest:
+        load_calls.append(path)
+        raise AssertionError("TUI startup must not load a missing recovery manifest")
+
+    def fail_build_harness_app(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("TUI app should not start before missing-manifest audit")
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.load_resume_manifest", fake_load_resume_manifest
+    )
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fail_build_harness_app)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+
+    assert excinfo.value.code == 1
+    assert load_calls == []
+    output = capsys.readouterr().err
+    assert "jeeves: issue_locked:" in output
+    assert 'issue "TUI missing manifest cleanup"' in output
+    assert missing_manifest.parent.name in output
+    assert missing_manifest.name in output
+    assert "resume_manifest_not_found" not in output
 
 
 def test_run_with_tui_quit_cancels_only_active_startup_recovery(
@@ -7849,7 +8060,8 @@ def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
     monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
     monkeypatch.setattr(
-        "jeeves_core.cli._load_startup_recovery_queue", lambda _locks: ()
+        "jeeves_core.cli._load_startup_recovery_queue",
+        lambda _locks: StartupRecoveryQueue(recoveries=(), actionable_locks=()),
     )
     monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
@@ -7863,6 +8075,20 @@ def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     assert "main thread output should remain visible" in output.out
     assert "worker stdout should stay off the TUI screen" not in output.out
     assert "worker stderr should stay off the TUI screen" not in output.err
+
+
+def test_main_explicit_resume_missing_manifest_still_reports_resume_manifest_not_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing_manifest = tmp_path / "missing-explicit" / "run-manifest.json"
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--resume", str(missing_manifest)])
+
+    assert excinfo.value.code == 1
+    output = capsys.readouterr().err
+    assert "jeeves: resume_manifest_not_found:" in output
+    assert str(missing_manifest) in output
 
 
 def test_run_iteration_emits_failure_event_when_quality_gate_fails(
