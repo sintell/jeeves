@@ -1291,7 +1291,7 @@ def test_forgejo_provider_lists_eligible_issues_and_materializes_workfile(
         {
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready%2Cops&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready%2Cops&type=issues",
             ): [
                 forgejo_issue_payload(
                     101,
@@ -1353,7 +1353,7 @@ def test_forgejo_provider_synthesizes_acceptance_when_body_missing(
         {
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
             ): [forgejo_issue_payload(201)]
         }
     )
@@ -1391,7 +1391,7 @@ def test_forgejo_provider_handles_pagination_via_headers(
         {
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
             ): JsonResponse(
                 status_code=200,
                 url="",
@@ -1400,7 +1400,7 @@ def test_forgejo_provider_handles_pagination_via_headers(
             ),
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
             ): JsonResponse(
                 status_code=200,
                 url="",
@@ -1423,8 +1423,8 @@ def test_forgejo_provider_handles_pagination_via_headers(
 
     assert len(issues) == 101
     assert [call[1] for call in transport.calls] == [
-        "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
-        "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
+        "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+        "/repos/acme/widgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
     ]
 
 
@@ -1433,27 +1433,27 @@ def test_forgejo_provider_claim_and_complete_only_mutate_claim_done_labels() -> 
         {
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
             ): [forgejo_issue_payload(301, labels=("ready",))],
-            ("GET", "/repos/acme%2Fwidgets/issues/301"): forgejo_issue_payload(
+            ("GET", "/repos/acme/widgets/issues/301"): forgejo_issue_payload(
                 301,
                 labels=("ready",),
             ),
             (
                 "GET",
-                "/repos/acme%2Fwidgets/labels?limit=100&page=1",
+                "/repos/acme/widgets/labels?limit=100&page=1",
             ): [
                 {"id": 7, "name": "claimed"},
                 {"id": 9, "name": "done"},
                 {"id": 11, "name": "ready"},
             ],
-            ("POST", "/repos/acme%2Fwidgets/issues/301/labels"): {"ok": True},
-            ("GET", "/repos/acme%2Fwidgets/issues/302"): forgejo_issue_payload(
+            ("POST", "/repos/acme/widgets/issues/301/labels"): {"ok": True},
+            ("GET", "/repos/acme/widgets/issues/302"): forgejo_issue_payload(
                 302,
                 labels=("ready", "claimed"),
             ),
-            ("POST", "/repos/acme%2Fwidgets/issues/302/labels"): {"ok": True},
-            ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/7"): None,
+            ("POST", "/repos/acme/widgets/issues/302/labels"): {"ok": True},
+            ("DELETE", "/repos/acme/widgets/issues/302/labels/7"): None,
         }
     )
     config = IssueSourceConfig(
@@ -1484,7 +1484,7 @@ def test_forgejo_provider_claim_and_complete_only_mutate_claim_done_labels() -> 
     assert transport.calls == [
         (
             "GET",
-            "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
             {
                 "state": "open",
                 "limit": 100,
@@ -1493,16 +1493,16 @@ def test_forgejo_provider_claim_and_complete_only_mutate_claim_done_labels() -> 
                 "type": "issues",
             },
         ),
-        ("GET", "/repos/acme%2Fwidgets/issues/301", None),
+        ("GET", "/repos/acme/widgets/issues/301", None),
         (
             "GET",
-            "/repos/acme%2Fwidgets/labels?limit=100&page=1",
+            "/repos/acme/widgets/labels?limit=100&page=1",
             {"limit": 100, "page": 1},
         ),
-        ("POST", "/repos/acme%2Fwidgets/issues/301/labels", {"labels": [7]}),
-        ("GET", "/repos/acme%2Fwidgets/issues/302", None),
-        ("POST", "/repos/acme%2Fwidgets/issues/302/labels", {"labels": [9]}),
-        ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/7", None),
+        ("POST", "/repos/acme/widgets/issues/301/labels", {"labels": [7]}),
+        ("GET", "/repos/acme/widgets/issues/302", None),
+        ("POST", "/repos/acme/widgets/issues/302/labels", {"labels": [9]}),
+        ("DELETE", "/repos/acme/widgets/issues/302/labels/7", None),
     ]
 
 
@@ -1514,7 +1514,7 @@ def test_forgejo_issue_source_selection_uses_provider_identity(
         {
             (
                 "GET",
-                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+                "/repos/acme/widgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
             ): [
                 JsonResponse(
                     status_code=200,

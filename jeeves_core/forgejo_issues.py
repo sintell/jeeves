@@ -73,6 +73,7 @@ class ForgejoIssueProvider:
             raise ValueError("Forgejo provider config is required")
         self._config = config.forgejo
         self._repo = config.forgejo.repo
+        self._repo_owner, self._repo_name = self._repo.split("/", 1)
         self._token = os.environ.get(config.forgejo.token_env)
         self._instance_url = _normalize_instance_url(config.forgejo.base_url)
         self._provider_source = _provider_source(self._instance_url, self._repo)
@@ -97,7 +98,8 @@ class ForgejoIssueProvider:
         while True:
             response = self._client.get_json(
                 "repos",
-                self._repo,
+                self._repo_owner,
+                self._repo_name,
                 "issues",
                 query={
                     "state": "open",
@@ -129,12 +131,11 @@ class ForgejoIssueProvider:
         return tuple(issues)
 
     def issue_file(self, issue: ForgejoIssue) -> Path:
-        owner, repo = self._repo.split("/", 1)
         return (
             self._workfile_root
             / Path(*_workfile_source_segments(self._instance_url))
-            / owner
-            / repo
+            / self._repo_owner
+            / self._repo_name
             / f"{issue.number}.md"
         )
 
@@ -200,7 +201,8 @@ class ForgejoIssueProvider:
         payload = self._request_data(
             self._client.get_json(
                 "repos",
-                self._repo,
+                self._repo_owner,
+                self._repo_name,
                 "issues",
                 issue_ref.native_issue_id,
                 bearer_token=self._token,
@@ -286,7 +288,8 @@ class ForgejoIssueProvider:
         self._request_data(
             self._client.post_json(
                 "repos",
-                self._repo,
+                self._repo_owner,
+                self._repo_name,
                 "issues",
                 str(issue_number),
                 "labels",
@@ -301,7 +304,8 @@ class ForgejoIssueProvider:
         self._request_data(
             self._client.delete_json(
                 "repos",
-                self._repo,
+                self._repo_owner,
+                self._repo_name,
                 "issues",
                 str(issue_number),
                 "labels",
@@ -328,7 +332,8 @@ class ForgejoIssueProvider:
         while True:
             response = self._client.get_json(
                 "repos",
-                self._repo,
+                self._repo_owner,
+                self._repo_name,
                 "labels",
                 query={"limit": 100, "page": page},
                 bearer_token=self._token,
