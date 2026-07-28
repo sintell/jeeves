@@ -82,9 +82,20 @@ def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
     issue_file = Path("/tmp/issues/073.md")
 
     store.on_event(make_event("session_started", status="running"))
-    store.on_event(make_event("session_waiting", status="waiting"))
+    store.on_event(
+        make_event(
+            "session_waiting",
+            status="waiting",
+            failure_category="network_unavailable",
+            message="jeeves: waiting for actionable issues in GitHub repo acme/widgets",
+        )
+    )
 
     assert store.state.status == "waiting"
+    assert store.state.status_category == "network_unavailable"
+    assert store.state.status_message == (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+    )
     assert store.state.current_stage_name is None
 
     store.on_event(

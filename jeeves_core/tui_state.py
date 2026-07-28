@@ -313,6 +313,8 @@ class TuiSessionState:
     run_id: str | None = None
     manifest_path: Path | None = None
     status: str = "idle"
+    status_message: str | None = None
+    status_category: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
     tasks: list[TuiTaskState] = field(default_factory=list)
@@ -405,17 +407,23 @@ class TuiSessionStateStore:
 
             if event.event_type == "session_started":
                 self.state.status = event.status or "running"
+                self.state.status_message = None
+                self.state.status_category = None
                 self.state.started_at = event.timestamp
                 state_changed = True
                 return
             if event.event_type == "session_waiting":
                 self.state.status = event.status or "waiting"
+                self.state.status_message = event.message
+                self.state.status_category = event.failure_category
                 self.state.finished_at = None
                 self.state.current_stage_name = None
                 state_changed = True
                 return
             if event.event_type == "session_finished":
                 self.state.status = event.status or "completed"
+                self.state.status_message = event.message
+                self.state.status_category = event.failure_category
                 self.state.finished_at = event.timestamp
                 state_changed = True
                 return
@@ -426,6 +434,8 @@ class TuiSessionStateStore:
             if event.event_type == "issue_selected":
                 task = self._ensure_task(event)
                 self.state.status = "running"
+                self.state.status_message = None
+                self.state.status_category = None
                 self.state.finished_at = None
                 if event.iteration_number is not None:
                     task.iteration_number = event.iteration_number

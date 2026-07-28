@@ -68,6 +68,7 @@ from jeeves_core.observer import (
     emit_observer_event,
     utc_timestamp,
 )
+from jeeves_core.provider_http import ProviderHttpError
 from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest, deserialize_issue_source_config
 from jeeves_core.runlog import LogWriter
@@ -1026,6 +1027,9 @@ class DryRunStagePlan:
 class DryRunPlan:
     issue_file: Path
     issue_title: str
+    issue_source_ref: str
+    provider_description: str
+    workfile_path: Path
     stages: tuple[DryRunStagePlan, ...]
     server_command: list[str]
     iteration_number: int
@@ -1111,14 +1115,15 @@ class TuiObserverBridge:
         self._downstream.on_event(event)
 
 
-def _issues_dir_signature(
+def _local_issue_source_signature(
     config: IssueSourceConfig,
 ) -> tuple[tuple[str, int, int], ...] | None:
-    if config.issues_dir is None:
+    issue_paths = config.issue_files()
+    if not issue_paths:
         return None
 
     signature: list[tuple[str, int, int]] = []
-    for path in config.issue_files():
+    for path in issue_paths:
         try:
             stat_result = path.stat()
         except OSError:
@@ -1166,11 +1171,18 @@ class TuiPlannedTaskRefresher:
         lock_root = (repository_root or Path.cwd()).resolve()
         self._repository_root = lock_root
         self._lock_manager = issue_lock_manager(lock_root)
-        self._last_issue_signature = _issues_dir_signature(config.issue_source)
-        if config.issue_source.issues_dir is not None:
+        self._last_issue_signature = _local_issue_source_signature(config.issue_source)
+        self._last_waiting_error: tuple[str, str] | None = None
+        try:
             self._last_snapshot_signature = self._snapshot_signature()
-        else:
+        except ProviderHttpError as error:
+            waiting_message = self._provider_waiting_message(error)
             self._last_snapshot_signature = ()
+            self._last_waiting_error = (error.classification, waiting_message)
+            self._emit_waiting_event(
+                classification=error.classification,
+                message=waiting_message,
+            )
 
     def _remaining_planned_slots(self) -> int | None:
         return PLANNED_TASK_PREVIEW_LIMIT
@@ -1188,28 +1200,76 @@ class TuiPlannedTaskRefresher:
         )
         return _planned_task_entries_signature(planned_task_observer_entries(snapshot))
 
+    def _provider_waiting_message(self, error: ProviderHttpError) -> str:
+        provider_description = issue_source_description(self._config.issue_source)
+        if self._config.issue_source.github is not None:
+            from jeeves_core.github_issues import github_provider_error_message
+
+            detail = github_provider_error_message(error)
+        elif self._config.issue_source.forgejo is not None:
+            from jeeves_core.forgejo_issues import forgejo_provider_error_message
+
+            detail = forgejo_provider_error_message(error)
+        elif self._config.issue_source.jira is not None:
+            from jeeves_core.jira import jira_provider_error_message
+
+            detail = jira_provider_error_message(error)
+        else:
+            detail = error.message
+        return (
+            "jeeves: waiting for actionable issues in "
+            f"{provider_description} ({detail})"
+        )
+
+    def _emit_waiting_event(self, *, classification: str, message: str) -> None:
+        self._observer.on_event(
+            HarnessEvent(
+                event_type="session_waiting",
+                timestamp=utc_timestamp(),
+                run_id=self._state_store.state.run_id,
+                status="waiting",
+                failure_category=classification,
+                message=message,
+            )
+        )
+
     def run(self) -> None:
-        if self._config.issue_source.issues_dir is None:
-            return
         while not self._stop_event.wait(self._poll_seconds):
             self.poll_once()
 
     def poll_once(self) -> bool:
-        current_issue_signature = _issues_dir_signature(self._config.issue_source)
-        if current_issue_signature == self._last_issue_signature:
-            return False
-        self._last_issue_signature = current_issue_signature
-
-        snapshot = planned_issue_snapshot(
-            self._config.issue_source,
-            limit=self._remaining_planned_slots(),
-            lock_manager=self._lock_manager,
-            owner=None,
-            include_issue=worktree_issue_actionable_filter(
-                config=self._config,
-                repository_root=self._repository_root,
-            ),
+        current_issue_signature = _local_issue_source_signature(
+            self._config.issue_source
         )
+        if current_issue_signature is not None:
+            if current_issue_signature == self._last_issue_signature:
+                return False
+            self._last_issue_signature = current_issue_signature
+
+        try:
+            snapshot = planned_issue_snapshot(
+                self._config.issue_source,
+                limit=self._remaining_planned_slots(),
+                lock_manager=self._lock_manager,
+                owner=None,
+                include_issue=worktree_issue_actionable_filter(
+                    config=self._config,
+                    repository_root=self._repository_root,
+                ),
+            )
+        except ProviderHttpError as error:
+            waiting_message = self._provider_waiting_message(error)
+            waiting_error = (error.classification, waiting_message)
+            if waiting_error == self._last_waiting_error:
+                return False
+            self._last_waiting_error = waiting_error
+            self._emit_waiting_event(
+                classification=error.classification,
+                message=waiting_message,
+            )
+            return True
+
+        self._last_waiting_error = None
         planned_tasks = planned_task_observer_entries(snapshot)
         snapshot_signature = _planned_task_entries_signature(planned_tasks)
         if snapshot_signature == self._last_snapshot_signature:
@@ -1344,7 +1404,15 @@ def run_with_tui(
             finally:
                 worker_done.set()
 
-        if config.issue_source.issues_dir is not None:
+        local_issue_file_exists = (
+            config.issue_source.issues_file is not None
+            and config.issue_source.issues_file.exists()
+        )
+        if (
+            local_issue_file_exists
+            or config.issue_source.issues_dir is not None
+            or not config.issue_source.is_local
+        ):
             repository_root = git_repository_root(Path.cwd())
             refresher = TuiPlannedTaskRefresher(
                 config=config,
@@ -1445,6 +1513,8 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
     iteration_number = 1
     planned_stage_specs = stage_specs()
     resume_stage = None
+    issue_source_ref: str
+    workfile_path: Path
     if config.runtime.resume_manifest is not None:
         manifest = load_resume_manifest(config.runtime.resume_manifest)
         try:
@@ -1457,6 +1527,8 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
             die(error.detail, classification=error.classification)
         issue_file = resume_plan.issue_file
         issue_title = resume_plan.issue_title
+        issue_source_ref = resume_plan.issue_work_context.source_display_ref
+        workfile_path = resume_plan.issue_work_context.workfile_path
         iteration_number = resume_plan.iteration_number
         planned_stage_specs = planned_stage_specs[resume_plan.start_stage_index :]
         resume_stage = stage_specs()[resume_plan.start_stage_index].name
@@ -1488,6 +1560,8 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
             issue.issue_file, issue.text
         )
         issue_file = issue_work_context.workfile_path
+        issue_source_ref = issue_work_context.source_display_ref
+        workfile_path = issue_work_context.workfile_path
         selected_issue_text = issue_work_context.selected_issue_text or issue.text
         _issue_heading, issue_title = issue_heading_title(
             selected_issue_text
@@ -1528,6 +1602,9 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
     return DryRunPlan(
         issue_file=issue_file,
         issue_title=issue_title,
+        issue_source_ref=issue_source_ref,
+        provider_description=issue_source_description(config.issue_source),
+        workfile_path=workfile_path,
         stages=tuple(stages),
         server_command=build_opencode_server_command(),
         iteration_number=iteration_number,
@@ -1549,8 +1626,10 @@ def print_dry_run_plan(config: Config) -> None:
         return
 
     print("Dry run: valid plan")
-    print(f"Issue file: {format_path(plan.issue_file)}")
+    print(f"Issue source: {plan.provider_description}")
+    print(f"Issue source ref: {plan.issue_source_ref}")
     print(f"Issue title: {plan.issue_title}")
+    print(f"Workfile: {format_path(plan.workfile_path)}")
     if plan.resume_stage is not None:
         print(f"Resume iteration: {plan.iteration_number}")
         print(f"Resume stage: {plan.resume_stage}")

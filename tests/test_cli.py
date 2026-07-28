@@ -1765,8 +1765,10 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     assert result == 0
     output = capsys.readouterr().out
     assert "Dry run: valid plan" in output
-    assert f"Issue file: {issue_file}" in output
+    assert f"Issue source: {issue_file}" in output
+    assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Add dry-run planning mode" in output
+    assert f"Workfile: {issue_file}" in output
     assert "Stages: implementation, review" in output
     assert "Iteration" not in output
     assert f"Artifact dir: {preview_dir}" in output
@@ -1855,6 +1857,106 @@ def test_build_dry_run_plan_uses_issue_work_context_workfile(
     assert plan is not None
     assert plan.issue_file == workfile_path
     assert plan.issue_title == "Remote task"
+    assert plan.issue_source_ref == "GitHub octo/repo#91"
+    assert plan.workfile_path == workfile_path
+
+
+@pytest.mark.parametrize(
+    ("issue_source", "source_ref", "provider_description"),
+    [
+        (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                github=GitHubIssueSourceConfig(repo="acme/widgets"),
+            ),
+            "acme/widgets#91",
+            "GitHub repo acme/widgets",
+        ),
+        (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                forgejo=ForgejoIssueSourceConfig(
+                    base_url="https://forgejo.example.com",
+                    repo="acme/widgets",
+                ),
+            ),
+            "forgejo.example.com/acme/widgets#91",
+            "Forgejo repo acme/widgets at https://forgejo.example.com",
+        ),
+        (
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                jira=JiraIssueSourceConfig(
+                    base_url="https://jira.example.com",
+                    jql="project = APP",
+                ),
+            ),
+            "APP-91",
+            "JIRA query at https://jira.example.com",
+        ),
+    ],
+)
+def test_build_dry_run_plan_for_remote_provider_surfaces_metadata_without_claiming(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    issue_source: IssueSourceConfig,
+    source_ref: str,
+    provider_description: str,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    artifact_dir = tmp_path / "artifacts"
+    workfile_path = artifact_dir / "issue-workfiles" / "remote-91.md"
+    claim_calls = 0
+    config = Config(
+        issue_source=issue_source,
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            dry_run=True,
+            dry_run_artifact_dir=artifact_dir,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    def forbidden_claim() -> IssueClaimResult:
+        nonlocal claim_calls
+        claim_calls += 1
+        return IssueClaimResult(status="claimed")
+
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.find_next_issue_for_planning",
+        lambda *_args, **_kwargs: IssueSelection(
+            issue_file=tmp_path / "remote-source.md",
+            text="# Issue 91: Remote provider task\n- **Status**: Open\n",
+            work_context=IssueWorkContext(
+                source_display_ref=source_ref,
+                editable_workfile=workfile_path,
+                workfile_path=workfile_path,
+                provider_ref="remote:91",
+                source_display_label=f"Source {source_ref}",
+                selected_issue_text=(
+                    "# Issue 91: Remote provider task\n"
+                    "- **Status**: Open\n"
+                    "- **Acceptance criteria**:\n"
+                    f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
+                ),
+            ),
+            lifecycle=IssueLifecycle(claim=forbidden_claim),
+        ),
+    )
+
+    plan = cli_module.build_dry_run_plan(config)
+
+    assert plan is not None
+    assert plan.issue_title == "Remote provider task"
+    assert plan.issue_source_ref == source_ref
+    assert plan.provider_description == provider_description
+    assert plan.workfile_path == workfile_path
+    assert claim_calls == 0
 
 
 def test_main_dry_run_reports_no_actionable_issue_without_waiting(
@@ -1944,8 +2046,10 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
     assert result == 0
     captured = capsys.readouterr()
     output = captured.out
-    assert f"Issue file: {issue_file}" in output
+    assert f"Issue source: {issue_file}" in output
+    assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Available second" in output
+    assert f"Workfile: {issue_file}" in output
     assert captured.err == ""
 
 
@@ -2179,7 +2283,7 @@ def test_main_resume_dry_run_skips_broad_startup_lock_audit(
 
     assert result == 0
     output = capsys.readouterr().out
-    assert f"Issue file: {issue_file}" in output
+    assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Resume past stale locks" in output
 
 
@@ -2270,7 +2374,7 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
 
     assert result == 0
     output = capsys.readouterr().out
-    assert f"Issue file: {issue_file}" in output
+    assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Add resumable runs" in output
     assert "Resume iteration: 1" in output
     assert "Resume stage: review" in output
@@ -3621,7 +3725,8 @@ def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
 
     assert result == 0
     output = capsys.readouterr().out
-    assert f"Issue file: {worktree_issue_file}" in output
+    assert f"Issue source ref: {issue_file}" in output
+    assert f"Workfile: {worktree_issue_file}" in output
     assert "Resume stage: implementation" in output
     assert "Stages: implementation, review" in output
     assert not worktree_issue_file.exists()
@@ -4110,6 +4215,187 @@ def test_tui_planned_task_refresher_reads_locks_from_repository_root(
 
     assert refresher.poll_once() is False
     assert observer.events == []
+
+
+def test_tui_planned_task_refresher_updates_for_local_issue_file_changes(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "053-first.md"
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        instruction_file=instruction_file,
+        iterations=1,
+        display_mode="tui",
+    )
+    observer = CollectingObserver()
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=tmp_path,
+        poll_seconds=0.01,
+    )
+
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] First task\n"
+        "  - [ ] Follow-up\n",
+        encoding="utf-8",
+    )
+
+    assert refresher.poll_once() is True
+    assert observer.events[-1].planned_tasks[0].acceptance_completed == 1
+    assert observer.events[-1].planned_tasks[0].acceptance_total == 2
+
+
+def test_tui_planned_task_refresher_polls_remote_sources_and_emits_snapshot_updates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            display_mode="tui",
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    observer = CollectingObserver()
+    section = parse_issue_text(
+        "# Issue acme/widgets#91: Remote one\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First remote task\n"
+    )
+    snapshots: list[tuple[object, ...]] = [
+        (),
+        (
+            loop_module.PlannedIssueEntry(
+                issue_file=(
+                    tmp_path
+                    / ".jeeves"
+                    / "github-issues"
+                    / "acme"
+                    / "widgets"
+                    / "91.md"
+                ),
+                heading=section.title,
+                display_title=section.display_title,
+                source_order=1,
+                status=section.status,
+                acceptance_criteria=section.acceptance_summary,
+                provider_name="github",
+                provider_issue_id="acme/widgets#91",
+                provider_issue_ref="acme/widgets#91",
+                source_label="GitHub acme/widgets#91",
+                workfile_path=(
+                    tmp_path
+                    / ".jeeves"
+                    / "github-issues"
+                    / "acme"
+                    / "widgets"
+                    / "91.md"
+                ),
+            ),
+        ),
+    ]
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.planned_issue_snapshot",
+        lambda *_args, **_kwargs: cast(Any, snapshots.pop(0)),
+    )
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=tmp_path,
+        poll_seconds=0.01,
+    )
+
+    assert refresher.poll_once() is True
+    assert observer.events[-1].event_type == "planned_task_snapshot_available"
+    assert observer.events[-1].planned_tasks[0].provider_name == "github"
+    assert observer.events[-1].planned_tasks[0].issue_title == "Remote one"
+
+
+def test_tui_planned_task_refresher_emits_waiting_state_for_remote_poll_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(
+            instruction_file=instruction_file,
+            iterations=1,
+            display_mode="tui",
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    observer = CollectingObserver()
+    error = ProviderHttpError(
+        classification="rate_limited",
+        message="provider rate limit exceeded",
+        method="GET",
+        url="https://api.github.com/repos/acme/widgets/issues",
+        status_code=429,
+    )
+    responses = [(), error, error]
+
+    def fake_snapshot(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+        value = responses.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return cast(Any, value)
+
+    monkeypatch.setattr("jeeves_core.cli.planned_issue_snapshot", fake_snapshot)
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=TuiSessionStateStore(),
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=tmp_path,
+        poll_seconds=0.01,
+    )
+
+    assert refresher.poll_once() is True
+    assert refresher.poll_once() is False
+    waiting_event = observer.events[-1]
+    assert waiting_event.event_type == "session_waiting"
+    assert waiting_event.failure_category == "rate_limited"
+    assert waiting_event.message == (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets "
+        "(GitHub provider request failed HTTP 429: provider rate limit exceeded)"
+    )
 
 
 def test_build_stage_artifact_path_uses_iteration_and_stage_specific_names(
@@ -6850,6 +7136,117 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
     assert waiting_events
     assert waiting_events[0].failure_category == "issue_locked"
     assert manifest.completed_iterations == 1
+
+
+def test_run_loop_waits_with_provider_description_for_remote_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend([], reports=[])
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot",
+        lambda **_kwargs: (),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.find_next_issue_for_execution", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    waiting_events = [
+        event for event in observer.events if event.event_type == "session_waiting"
+    ]
+    assert waiting_events
+    assert waiting_events[0].failure_category == "no_actionable_issue"
+    assert waiting_events[0].message == (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+    )
+    assert (
+        "jeeves: waiting for actionable issues in GitHub repo acme/widgets"
+        in capsys.readouterr().err
+    )
+
+
+def test_run_loop_waits_after_remote_poll_error_without_leaking_tokens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    instruction_file = tmp_path / "instructions.md"
+    instruction_file.write_text("/caveman\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(repo="acme/widgets"),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    observer = CollectingObserver()
+    backend = FakeBackend([], reports=[])
+    redacted_error = ProviderHttpError(
+        classification="network_unavailable",
+        message="provider network unavailable: [REDACTED]",
+        method="GET",
+        url="https://api.github.com/repos/acme/widgets/issues?token=[REDACTED]",
+    )
+
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_planned_snapshot",
+        lambda **_kwargs: (_ for _ in ()).throw(redacted_error),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.wait_for_issue_source_poll",
+        lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(config, log, tmp_path, backend, manifest, observer=observer)
+
+    waiting_events = [
+        event for event in observer.events if event.event_type == "session_waiting"
+    ]
+    assert waiting_events
+    assert waiting_events[0].failure_category == "network_unavailable"
+    assert "GitHub provider request failed" in cast(str, waiting_events[0].message)
+    stderr = capsys.readouterr().err
+    assert "GitHub repo acme/widgets" in stderr
+    assert "GitHub provider request failed" in stderr
+    assert "token=" not in stderr
 
 
 def test_main_marks_idle_wait_interrupt_as_interrupted(

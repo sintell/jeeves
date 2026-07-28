@@ -782,6 +782,25 @@ def emit_session_waiting_event(
     )
 
 
+def issue_source_poll_error_message(config: Config, error: ProviderHttpError) -> str:
+    provider_description = issue_source_description(config.issue_source)
+    if config.issue_source.github is not None:
+        from jeeves_core.github_issues import github_provider_error_message
+
+        detail = github_provider_error_message(error)
+    elif config.issue_source.forgejo is not None:
+        from jeeves_core.forgejo_issues import forgejo_provider_error_message
+
+        detail = forgejo_provider_error_message(error)
+    elif config.issue_source.jira is not None:
+        from jeeves_core.jira import jira_provider_error_message
+
+        detail = jira_provider_error_message(error)
+    else:
+        detail = error.message
+    return f"jeeves: waiting for actionable issues in {provider_description} ({detail})"
+
+
 def wait_for_issue_source_poll(
     *,
     poll_seconds: float = ISSUE_SOURCE_POLL_SECONDS,
@@ -3006,12 +3025,23 @@ def run_loop(
     completed = manifest.completed_iterations
     lock_manager = issue_lock_manager(manifest.repository_root)
     lock_owner = issue_lock_owner(manifest)
-    planned_snapshot = current_planned_snapshot(
-        config=config,
-        lock_manager=lock_manager,
-        lock_owner=lock_owner,
-        repository_root=manifest.repository_root,
-    )
+    try:
+        planned_snapshot = current_planned_snapshot(
+            config=config,
+            lock_manager=lock_manager,
+            lock_owner=lock_owner,
+            repository_root=manifest.repository_root,
+        )
+    except ProviderHttpError as error:
+        planned_snapshot = ()
+        waiting_message = issue_source_poll_error_message(config, error)
+        print(waiting_message, file=sys.stderr)
+        emit_session_waiting_event(
+            observer=observer,
+            manifest=manifest,
+            message=waiting_message,
+            waiting_reason=error.classification,
+        )
     emit_planned_snapshot_event(
         observer=observer,
         manifest=manifest,
@@ -3086,32 +3116,44 @@ def run_loop(
             )
             continue
 
-        latest_snapshot = current_planned_snapshot(
-            config=config,
-            lock_manager=lock_manager,
-            lock_owner=lock_owner,
-            repository_root=manifest.repository_root,
-        )
-        if latest_snapshot != planned_snapshot:
-            planned_snapshot = latest_snapshot
-            emit_planned_snapshot_event(
-                observer=observer,
-                manifest=manifest,
-                snapshot=planned_snapshot,
-            )
-
+        snapshot_failed = False
         try:
-            issue = find_next_issue_for_execution(
-                config,
+            latest_snapshot = current_planned_snapshot(
+                config=config,
                 lock_manager=lock_manager,
                 lock_owner=lock_owner,
                 repository_root=manifest.repository_root,
             )
-            waiting_reason = "no_actionable_issue"
-            waiting_message = (
-                "jeeves: waiting for actionable issues in "
-                f"{issue_source_description(config.issue_source)}"
-            )
+        except ProviderHttpError as error:
+            snapshot_failed = True
+            waiting_reason = error.classification
+            waiting_message = issue_source_poll_error_message(config, error)
+        else:
+            if latest_snapshot != planned_snapshot:
+                planned_snapshot = latest_snapshot
+                emit_planned_snapshot_event(
+                    observer=observer,
+                    manifest=manifest,
+                    snapshot=planned_snapshot,
+                )
+
+        try:
+            issue = None
+            if not snapshot_failed:
+                issue = find_next_issue_for_execution(
+                    config,
+                    lock_manager=lock_manager,
+                    lock_owner=lock_owner,
+                    repository_root=manifest.repository_root,
+                )
+            if snapshot_failed:
+                pass
+            else:
+                waiting_reason = "no_actionable_issue"
+                waiting_message = (
+                    "jeeves: waiting for actionable issues in "
+                    f"{issue_source_description(config.issue_source)}"
+                )
         except ActionableIssueLocksError:
             issue = None
             waiting_reason = "issue_locked"
@@ -3120,6 +3162,10 @@ def run_loop(
                 f"{issue_source_description(config.issue_source)} "
                 "(all actionable issues currently locked)"
             )
+        except ProviderHttpError as error:
+            issue = None
+            waiting_reason = error.classification
+            waiting_message = issue_source_poll_error_message(config, error)
         if issue is None:
             if waiting_message != idle_message:
                 print(waiting_message, file=sys.stderr)

@@ -1346,6 +1346,8 @@ class JeevesHarnessApp(App[None]):
     def _detail_placeholder_text(self) -> str:
         state = self.state_store.state
         if state.status == "waiting" and state.current_task_index is None:
+            if state.status_message:
+                return f"Harness waiting.\n{state.status_message}"
             return "Harness waiting.\nNo actionable task available yet."
         if state.status == "running" and state.current_task_index is None:
             return "Harness running.\nWaiting for first task to start."
