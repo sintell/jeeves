@@ -730,7 +730,11 @@ def issue_files(config: IssueSourceConfig) -> list[Path]:
 
 
 def issue_source_description(config: IssueSourceConfig) -> str:
-    if config.github is not None or config.jira is not None:
+    if (
+        config.github is not None
+        or config.forgejo is not None
+        or config.jira is not None
+    ):
         return config.description()
     return local_markdown_issue_provider(config).description()
 
@@ -745,6 +749,14 @@ def planned_issue_snapshot(
 ) -> tuple[PlannedIssueEntry, ...]:
     if config.github is not None:
         return _planned_github_issue_entries(
+            config,
+            limit=limit,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
+    if config.forgejo is not None:
+        return _planned_forgejo_issue_entries(
             config,
             limit=limit,
             lock_manager=lock_manager,
@@ -770,6 +782,8 @@ def planned_issue_snapshot(
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
     if config.github is not None:
         return _next_github_issue_selection(config)
+    if config.forgejo is not None:
+        return _next_forgejo_issue_selection(config)
     if config.jira is not None:
         return _next_jira_issue_selection(config)
     return local_markdown_issue_provider(config).find_next_issue()
@@ -784,6 +798,13 @@ def find_next_issue_with_lock(
 ) -> IssueSelection | None:
     if config.github is not None:
         return _next_github_issue_selection_with_lock(
+            config,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
+    if config.forgejo is not None:
+        return _next_forgejo_issue_selection_with_lock(
             config,
             lock_manager=lock_manager,
             owner=owner,
@@ -812,6 +833,13 @@ def find_next_issue_for_planning(
 ) -> IssueSelection | None:
     if config.github is not None:
         return _next_github_issue_selection_for_planning(
+            config,
+            lock_manager=lock_manager,
+            owner=owner,
+            include_issue=include_issue,
+        )
+    if config.forgejo is not None:
+        return _next_forgejo_issue_selection_for_planning(
             config,
             lock_manager=lock_manager,
             owner=owner,
@@ -1346,6 +1374,268 @@ def _jira_issue_lifecycle(
         JiraIssueProvider(config).complete(issue_ref)
 
     return IssueLifecycle(claim=claim, complete=complete)
+
+
+def _forgejo_issue_lifecycle(
+    config: IssueSourceConfig, issue_ref: IssueProviderRef
+) -> IssueLifecycle:
+    def claim() -> IssueClaimResult:
+        from jeeves_core.forgejo_issues import (
+            ForgejoIssueProvider,
+            IssueUnavailableError,
+        )
+
+        try:
+            ForgejoIssueProvider(config).claim(issue_ref)
+        except IssueUnavailableError as error:
+            return IssueClaimResult(status="unavailable", reason=error.message)
+        return IssueClaimResult(status="claimed")
+
+    def complete() -> None:
+        from jeeves_core.forgejo_issues import ForgejoIssueProvider
+
+        ForgejoIssueProvider(config).complete(issue_ref)
+
+    return IssueLifecycle(claim=claim, complete=complete)
+
+
+def _forgejo_issue_task(
+    *,
+    issue_ref: IssueProviderRef,
+    section: IssueSection,
+    labels: tuple[str, ...],
+    source_order: int,
+    issue_text: str,
+    source_url: str,
+) -> IssueTask:
+    return IssueTask(
+        issue_ref=IssueRef.create(
+            provider_name=issue_ref.provider_name,
+            provider_source=issue_ref.provider_source,
+            native_issue_id=issue_ref.native_issue_id,
+            display_ref=issue_ref.display_ref,
+        ),
+        heading=section.title,
+        title=section.display_title,
+        body_text=section.body,
+        status=section.status,
+        priority=section.priority,
+        labels=labels,
+        source_order=source_order,
+        issue_text=issue_text,
+        acceptance_summary=section.acceptance_summary,
+        source_url=source_url,
+    )
+
+
+def _forgejo_issue_selection(
+    issue: object,
+    config: IssueSourceConfig,
+    *,
+    provider: object | None = None,
+    source_order: int = 1,
+) -> IssueSelection:
+    from jeeves_core.forgejo_issues import ForgejoIssue, ForgejoIssueProvider
+
+    forgejo_provider = (
+        provider if provider is not None else ForgejoIssueProvider(config)
+    )
+    forgejo_issue = issue
+    if not isinstance(forgejo_issue, ForgejoIssue):
+        raise TypeError("expected ForgejoIssue")
+    if not isinstance(forgejo_provider, ForgejoIssueProvider):
+        raise TypeError("expected ForgejoIssueProvider")
+    issue_file = forgejo_provider.issue_file(forgejo_issue)
+    text = forgejo_provider.materialized_issue_text(forgejo_issue)
+    section = parse_issue_text(text)
+    issue_ref = forgejo_issue.issue_ref
+    work_context = IssueWorkContext(
+        provider_type="forgejo",
+        source_display_ref=forgejo_issue.display_ref,
+        editable_workfile=issue_file,
+        source_issue_file=None,
+        workfile_path=issue_file,
+        provider_ref=issue_ref.stable_key,
+        source_display_label=f"Forgejo {forgejo_issue.display_ref}",
+        selected_issue_text=text,
+        editable_file=issue_file,
+        source_ref=issue_ref,
+        original_source_ref=issue_ref,
+        execution_issue_text=text,
+        mode="remote",
+    )
+    source_label = f"Forgejo {forgejo_issue.display_ref}"
+    return IssueSelection(
+        issue_file=issue_file,
+        text=text,
+        task=_forgejo_issue_task(
+            issue_ref=issue_ref,
+            section=section,
+            labels=forgejo_issue.labels,
+            source_order=source_order,
+            issue_text=text,
+            source_url=forgejo_issue.url,
+        ),
+        work_context=work_context,
+        issue_ref=issue_ref,
+        source_url=forgejo_issue.url,
+        lifecycle=_forgejo_issue_lifecycle(config, issue_ref),
+        provider_name=issue_ref.provider_name,
+        provider_issue_id=issue_ref.stable_key,
+        provider_issue_ref=issue_ref.display_ref,
+        source_label=source_label,
+        workfile_path=issue_file,
+    )
+
+
+def _iter_forgejo_issue_selections(
+    config: IssueSourceConfig,
+) -> tuple[IssueSelection, ...]:
+    from jeeves_core.forgejo_issues import ForgejoIssueProvider
+
+    provider = ForgejoIssueProvider(config)
+    return tuple(
+        _forgejo_issue_selection(
+            issue,
+            config,
+            provider=provider,
+            source_order=source_order,
+        )
+        for source_order, issue in enumerate(provider.list_open_issues(), start=1)
+    )
+
+
+def _planned_forgejo_issue_entries(
+    config: IssueSourceConfig,
+    *,
+    limit: int | None,
+    lock_manager: IssueLockManager | None,
+    owner: IssueLockOwner | None,
+    include_issue: IssueSectionFilter | None,
+) -> tuple[PlannedIssueEntry, ...]:
+    if limit is not None and limit <= 0:
+        return ()
+    planned: list[PlannedIssueEntry] = []
+    for source_order, selection in enumerate(
+        _iter_forgejo_issue_selections(config), start=1
+    ):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        if lock_manager is not None:
+            assert selection.issue_ref is not None
+            conflict = _inspect_issue_conflict(
+                lock_manager,
+                issue_file=selection.issue_file,
+                issue_title=section.display_title,
+                owner=owner,
+                issue_ref=selection.issue_ref,
+            )
+            if conflict is not None:
+                continue
+        planned.append(
+            PlannedIssueEntry(
+                issue_file=selection.issue_file,
+                heading=section.title,
+                display_title=section.display_title,
+                source_order=source_order,
+                status=section.status,
+                acceptance_criteria=section.acceptance_summary,
+                task=selection.task,
+                provider_name=selection.provider_name,
+                provider_issue_id=selection.provider_issue_id,
+                provider_issue_ref=selection.provider_issue_ref,
+                source_label=selection.source_label,
+                workfile_path=selection.workfile_path,
+            )
+        )
+        if limit is not None and len(planned) >= limit:
+            break
+    return tuple(planned)
+
+
+def _next_forgejo_issue_selection(config: IssueSourceConfig) -> IssueSelection | None:
+    selections = _iter_forgejo_issue_selections(config)
+    return selections[0] if selections else None
+
+
+def _next_forgejo_issue_selection_with_lock(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner,
+    include_issue: IssueSectionFilter | None,
+) -> IssueSelection | None:
+    conflicts: list[IssueLockConflict] = []
+    for selection in _iter_forgejo_issue_selections(config):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        try:
+            assert selection.issue_ref is not None
+            lease = lock_manager.acquire(
+                issue_file=selection.issue_file,
+                issue_title=section.display_title,
+                owner=owner,
+                issue_ref=selection.issue_ref,
+                source_url=selection.source_url,
+            )
+        except IssueLockConflict as error:
+            conflicts.append(error)
+            continue
+        return IssueSelection(
+            issue_file=selection.issue_file,
+            text=selection.text,
+            task=selection.task,
+            work_context=selection.work_context,
+            lock=lease,
+            issue_ref=selection.issue_ref,
+            source_url=selection.source_url,
+            lifecycle=selection.lifecycle,
+            provider_name=selection.provider_name,
+            provider_issue_id=selection.provider_issue_id,
+            provider_issue_ref=selection.provider_issue_ref,
+            source_label=selection.source_label,
+            workfile_path=selection.workfile_path,
+        )
+    if conflicts:
+        raise ActionableIssueLocksError(tuple(conflicts))
+    return None
+
+
+def _next_forgejo_issue_selection_for_planning(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner | None,
+    include_issue: IssueSectionFilter | None,
+) -> IssueSelection | None:
+    conflicts: list[IssueLockConflict] = []
+    for selection in _iter_forgejo_issue_selections(config):
+        section = parse_issue_text(selection.text)
+        if include_issue is not None and not include_issue(
+            selection.issue_file, section
+        ):
+            continue
+        assert selection.issue_ref is not None
+        conflict = _inspect_issue_conflict(
+            lock_manager,
+            issue_file=selection.issue_file,
+            issue_title=section.display_title,
+            owner=owner,
+            issue_ref=selection.issue_ref,
+        )
+        if conflict is not None:
+            conflicts.append(conflict)
+            continue
+        return selection
+    if conflicts:
+        raise ActionableIssueLocksError(tuple(conflicts))
+    return None
 
 
 def _jira_issue_task(

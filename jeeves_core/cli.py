@@ -1567,6 +1567,7 @@ def validate_runtime_issue_source_support(config: Config) -> None:
     if (
         config.issue_source.is_local
         or config.issue_source.github is not None
+        or config.issue_source.forgejo is not None
         or config.issue_source.jira is not None
     ):
         return

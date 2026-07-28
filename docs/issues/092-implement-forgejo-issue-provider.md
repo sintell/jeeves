@@ -1,28 +1,28 @@
 # Issue 92: Implement Forgejo issue provider
 
 - **Type**: Provider
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 83, Issue 86, Issue 88, Issue 89, Issue 90
 - **Related issues**: Mirrors the GitHub provider from Issue 91 but uses Forgejo/Gitea-style API semantics and configurable instance URL.
 - **Problem**: Users running Forgejo need the same remote issue workflow as GitHub: fetch eligible issues, claim by label, work locally, and mark done by label without changing issue bodies, comments, or state.
 - **What to build**: Implement `ForgejoIssueProvider` for one configured Forgejo repository and base URL. It should list open issues with all configured eligibility labels, skip claim/done labels, materialize issue metadata/body into a local Markdown workfile, claim with a label, and replace claim with done on successful review.
 - **Nuances**: Forgejo API behavior may differ from GitHub around issue indexes, label ids versus names, pull request filtering, pagination headers, and label mutation endpoints. Confirm exact endpoint semantics during implementation and cover them with fake transport tests. Always post-filter labels locally to enforce all-label semantics. Use instance URL plus owner/repo plus issue number/index for stable identity. Do not assume GitHub response shapes beyond fields validated in tests.
 - **Configuration**: Required base URL, repo `owner/repo`, repeatable `--forgejo-label`, optional claim and done labels, token env such as `FORGEJO_TOKEN`.
-- **Action plan**:
-- **Results**:
+- **Action plan**: Mirror GitHub remote-issue flow with Forgejo-specific HTTP semantics: add `ForgejoIssueProvider`, materialization, identity, and claim/complete label mutation; wire Forgejo selection/lifecycle into `issues.py` and exports; cover pagination, all-label post-filtering, pull-request exclusion, and label replacement behavior with fake transport tests; run `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `ForgejoIssueProvider` with Forgejo API base URL/repo identity, local all-label post-filtering, Markdown materialization, claim/done label mutation via repository label ids, and remote issue selection/lifecycle wiring. Added fake-transport tests for pagination headers, pull request filtering, synthesized acceptance criteria, claim/complete label behavior, Forgejo runtime support, and resume handling. Passed `poetry run pytest tests/test_issues.py tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Forgejo provider lists open repository issues from the configured instance and repo.
-  - [ ] Forgejo provider requires every configured eligibility label after local post-filtering.
-  - [ ] Forgejo provider excludes claim and done labels.
-  - [ ] Forgejo provider uses stable identity including base host/source, owner/repo, and issue number or index.
-  - [ ] Forgejo provider materializes title, URL, labels, state, and body into a local Markdown workfile.
-  - [ ] Missing acceptance criteria are synthesized locally without editing the Forgejo issue body.
-  - [ ] Claim adds only the configured claim label before work starts.
-  - [ ] Successful completion removes claim label and adds done label.
-  - [ ] Failure/interruption leaves claim label in place.
-  - [ ] Pagination and provider-specific label mutation behavior are covered by fake transport tests.
-  - [ ] Tests require no live Forgejo access.
-  - [ ] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with Forgejo provider tests.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Forgejo provider lists open repository issues from the configured instance and repo.
+  - [x] Forgejo provider requires every configured eligibility label after local post-filtering.
+  - [x] Forgejo provider excludes claim and done labels.
+  - [x] Forgejo provider uses stable identity including base host/source, owner/repo, and issue number or index.
+  - [x] Forgejo provider materializes title, URL, labels, state, and body into a local Markdown workfile.
+  - [x] Missing acceptance criteria are synthesized locally without editing the Forgejo issue body.
+  - [x] Claim adds only the configured claim label before work starts.
+  - [x] Successful completion removes claim label and adds done label.
+  - [x] Failure/interruption leaves claim label in place.
+  - [x] Pagination and provider-specific label mutation behavior are covered by fake transport tests.
+  - [x] Tests require no live Forgejo access.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py` passes with Forgejo provider tests.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not mutate issue bodies, comments, state, assignees, milestones, projects, or pull request state. Do not support multiple Forgejo repositories in one run.

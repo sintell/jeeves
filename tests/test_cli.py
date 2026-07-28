@@ -29,6 +29,7 @@ from jeeves_core.cli import (
     parse_args,
     run_with_tui,
     validate_config,
+    validate_runtime_issue_source_support,
 )
 from jeeves_core.config import (
     BudgetConfig,
@@ -1109,7 +1110,7 @@ def test_validate_config_accepts_github_provider_with_credentials(
 
 
 @pytest.mark.parametrize(
-    ("argv", "env_vars", "provider_label"),
+    ("argv", "env_vars"),
     [
         (
             [
@@ -1119,17 +1120,14 @@ def test_validate_config_accepts_github_provider_with_credentials(
                 "acme/widgets",
             ],
             {"FORGEJO_TOKEN": "secret"},
-            "Forgejo repository",
         ),
     ],
 )
-def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exists(
+def test_main_dry_run_allows_forgejo_provider(
     argv: list[str],
     env_vars: dict[str, str],
-    provider_label: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
@@ -1139,22 +1137,17 @@ def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exist
     monkeypatch.setattr(
         "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
     )
+    monkeypatch.setattr("jeeves_core.cli.print_dry_run_plan", lambda _config: None)
     for name, value in env_vars.items():
         monkeypatch.setenv(name, value)
 
-    with pytest.raises(SystemExit) as excinfo:
-        main([*argv, "--dry-run", str(instruction_file)])
+    result = main([*argv, "--dry-run", str(instruction_file)])
 
-    assert excinfo.value.code == 1
-    assert (
-        "remote issue provider execution is not implemented yet for "
-        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
-        in capsys.readouterr().err
-    )
+    assert result == 0
 
 
 @pytest.mark.parametrize(
-    ("argv", "env_vars", "provider_label"),
+    ("argv", "env_vars"),
     [
         (
             [
@@ -1164,17 +1157,14 @@ def test_main_dry_run_rejects_remote_issue_providers_until_runtime_support_exist
                 "acme/widgets",
             ],
             {"FORGEJO_TOKEN": "secret"},
-            "Forgejo repository",
         ),
     ],
 )
-def test_main_rejects_remote_issue_providers_until_runtime_support_exists(
+def test_main_allows_forgejo_provider(
     argv: list[str],
     env_vars: dict[str, str],
-    provider_label: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
@@ -1188,18 +1178,16 @@ def test_main_rejects_remote_issue_providers_until_runtime_support_exists(
         "jeeves_core.cli._run_plain_startup_recovery_if_needed",
         lambda *_args, **_kwargs: None,
     )
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        lambda *_args, **_kwargs: 0,
+    )
     for name, value in env_vars.items():
         monkeypatch.setenv(name, value)
 
-    with pytest.raises(SystemExit) as excinfo:
-        main([*argv, str(instruction_file)])
+    result = main([*argv, str(instruction_file)])
 
-    assert excinfo.value.code == 1
-    assert (
-        "remote issue provider execution is not implemented yet for "
-        f"{provider_label}; use --issues-file or --issues-dir for execution and dry-run"
-        in capsys.readouterr().err
-    )
+    assert result == 0
 
 
 def test_validate_config_rejects_missing_github_credentials(
@@ -2341,10 +2329,9 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
     assert "resume_manifest_not_found" not in output
 
 
-def test_auto_resume_startup_rejects_remote_provider_manifest(
+def test_auto_resume_startup_runs_forgejo_provider_manifest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "070-issue.md"
     instruction_file = tmp_path / "instructions.md"
@@ -2378,19 +2365,36 @@ def test_auto_resume_startup_rejects_remote_provider_manifest(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    runs: list[tuple[Config, list[str]]] = []
 
-    with pytest.raises(SystemExit) as excinfo:
-        cli_module.auto_resume_startup_issue_locks(
-            tmp_path,
-            observer=CollectingObserver(),
-        )
+    def fake_run_configured_main(
+        config: Config,
+        *,
+        observer: HarnessObserver,
+        command_line_inputs: list[str],
+        cancellation_handle: BackendCancellationHandle | None = None,
+    ) -> int:
+        del observer, cancellation_handle
+        runs.append((config, command_line_inputs))
+        return 0
 
-    assert excinfo.value.code == 1
-    assert (
-        "remote issue provider execution is not implemented yet for Forgejo "
-        "repository; use --issues-file or --issues-dir for execution and dry-run"
-        in capsys.readouterr().err
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
     )
+
+    cli_module.auto_resume_startup_issue_locks(
+        tmp_path,
+        observer=CollectingObserver(),
+    )
+
+    assert len(runs) == 1
+    resumed_config, resumed_inputs = runs[0]
+    assert resumed_config.issue_source.forgejo == ForgejoIssueSourceConfig(
+        base_url="https://forgejo.example.com",
+        repo="acme/widgets",
+    )
+    assert resumed_inputs == ["--resume", str(manifest.path)]
 
 
 def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order(
@@ -3087,84 +3091,25 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     ) == 2
 
 
-def test_run_with_tui_rejects_remote_provider_startup_recovery_manifest(
+def test_validate_runtime_issue_source_support_allows_forgejo_provider(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     instruction_file = tmp_path / "instructions.md"
     instruction_file.write_text("/caveman\n", encoding="utf-8")
-    issue_file = tmp_path / "071-issue.md"
-    issue_file.write_text(
-        "# Issue 71: TUI remote recover\n\n- **Status**: Open\n",
-        encoding="utf-8",
-    )
-    manifest, _ = create_resume_manifest(
-        tmp_path=tmp_path,
-        artifact_dir=tmp_path / "tui-remote-recovery",
-        issue_file=issue_file,
-        issue_title="TUI remote recover",
-        instruction_file=instruction_file,
-        command_line_inputs=[
-            "--forgejo-base-url",
-            "https://forgejo.example.com",
-            "--forgejo-repo",
-            "acme/widgets",
-            str(instruction_file),
-        ],
-    )
-    manager = IssueLockManager(tmp_path / ".jeeves-locks")
-    write_stale_lock(
-        lock_path=manager.lock_path_for_issue(issue_file, "TUI remote recover"),
-        issue_file=issue_file,
-        issue_title="TUI remote recover",
-        run_id=manifest.run_id,
-        artifact_path=manifest.path,
-    )
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        instruction_file=instruction_file,
-        iterations=1,
-        display_mode="tui",
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            forgejo=ForgejoIssueSourceConfig(
+                base_url="https://forgejo.example.com",
+                repo="acme/widgets",
+            ),
+        ),
+        runtime=RuntimeConfig(instruction_file=instruction_file, display_mode="tui"),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
-    def fake_build_harness_app(
-        state_store: TuiSessionStateStore | None = None,
-        *,
-        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
-        on_quit_requested: Callable[[], None] | None = None,
-    ) -> FakeTuiApp:
-        del state_store
-
-        def run_callback(app: FakeTuiApp) -> None:
-            if app._on_mount_callback is not None:
-                app._on_mount_callback(app)
-            app.request_quit()
-
-        return FakeTuiApp(
-            on_mount_callback=on_mount_callback,
-            on_quit_requested=on_quit_requested,
-            run_callback=run_callback,
-        )
-
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
-
-    with pytest.raises(SystemExit) as excinfo:
-        run_with_tui(
-            config,
-            observer=CollectingObserver(),
-            command_line_inputs=["ignored"],
-        )
-
-    assert excinfo.value.code == 1
-    assert (
-        "remote issue provider execution is not implemented yet for Forgejo "
-        "repository; use --issues-file or --issues-dir for execution and dry-run"
-        in capsys.readouterr().err
-    )
+    validate_runtime_issue_source_support(config)
 
 
 def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(

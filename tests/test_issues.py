@@ -7,10 +7,12 @@ from pathlib import Path
 import pytest
 
 from jeeves_core.config import (
+    ForgejoIssueSourceConfig,
     GitHubIssueSourceConfig,
     IssueSourceConfig,
     JiraIssueSourceConfig,
 )
+from jeeves_core.forgejo_issues import ForgejoIssueProvider
 from jeeves_core.github_issues import (
     SYNTHETIC_ACCEPTANCE_CRITERION,
     GitHubIssueProvider,
@@ -931,6 +933,88 @@ class FakeGitHubTransport:
         )
 
 
+class FakeForgejoTransport:
+    def __init__(
+        self,
+        responses: dict[
+            tuple[str, str],
+            JsonResponse | list[JsonResponse] | object | list[object],
+        ],
+    ) -> None:
+        self._responses: dict[tuple[str, str], list[JsonResponse]] = {}
+        for key, value in responses.items():
+            if isinstance(value, list) and value and all(
+                isinstance(item, JsonResponse) for item in value
+            ):
+                self._responses[key] = [
+                    item for item in value if isinstance(item, JsonResponse)
+                ]
+                continue
+            item = value if not isinstance(value, JsonResponse) else value
+            response = (
+                item
+                if isinstance(item, JsonResponse)
+                else JsonResponse(status_code=200, url="", headers={}, data=item)
+            )
+            self._responses[key] = [response]
+        self.calls: list[tuple[str, str, object | None]] = []
+
+    def get_json(
+        self,
+        *path_segments: str,
+        query: Mapping[str, object] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del bearer_token, require_auth
+        return self._json_response("GET", path_segments, query=query)
+
+    def post_json(
+        self,
+        *path_segments: str,
+        body: object | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del bearer_token, require_auth
+        return self._json_response("POST", path_segments, body=body)
+
+    def delete_json(
+        self,
+        *path_segments: str,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del bearer_token, require_auth
+        return self._json_response("DELETE", path_segments)
+
+    def _json_response(
+        self,
+        method: str,
+        path_segments: tuple[str, ...],
+        *,
+        query: Mapping[str, object] | None = None,
+        body: object | None = None,
+    ) -> JsonResponse:
+        url = build_provider_url(
+            "https://forgejo.example.com/api/v1",
+            *path_segments,
+            query=query,
+        )
+        path = url.removeprefix("https://forgejo.example.com/api/v1")
+        key = (method, path)
+        self.calls.append((method, path, query if query is not None else body))
+        if key not in self._responses or not self._responses[key]:
+            raise AssertionError(f"unexpected Forgejo call: {method} {path}")
+        response = self._responses[key].pop(0)
+        return JsonResponse(
+            status_code=response.status_code,
+            url=url,
+            headers=response.headers,
+            data=response.data,
+        )
+
+
 def github_issue_payload(
     number: int,
     *,
@@ -1170,6 +1254,311 @@ def test_github_issue_source_selection_uses_provider_identity(
     assert selection.issue_ref.provider_source == "acme/widgets"
     assert selection.issue_ref.native_issue_id == "401"
     assert planned[0].heading == "# Issue acme/widgets#401: Ship fix"
+
+
+def forgejo_issue_payload(
+    number: int,
+    *,
+    title: str = "Ship fix",
+    body: str = "",
+    labels: tuple[str, ...] = ("ready",),
+    include_pull_request: bool = False,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "number": number,
+        "index": number,
+        "title": title,
+        "html_url": f"https://forgejo.example.com/acme/widgets/issues/{number}",
+        "state": "open",
+        "body": body,
+        "labels": [
+            {"id": index + 1, "name": label}
+            for index, label in enumerate(labels)
+        ],
+    }
+    if include_pull_request:
+        payload["pull_request"] = {
+            "html_url": f"https://forgejo.example.com/acme/widgets/pulls/{number}"
+        }
+    return payload
+
+
+def test_forgejo_provider_lists_eligible_issues_and_materializes_workfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeForgejoTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready%2Cops&type=issues",
+            ): [
+                forgejo_issue_payload(
+                    101,
+                    body=(
+                        "- **Acceptance criteria**:\n"
+                        "  - [ ] Keep original acceptance criteria\n"
+                    ),
+                    labels=("bug", "ops", "ready"),
+                ),
+                forgejo_issue_payload(102, labels=("ready", "ops", "claimed")),
+                forgejo_issue_payload(103, labels=("ready", "ops", "done")),
+                forgejo_issue_payload(104, labels=("ready",), title="Missing label"),
+                forgejo_issue_payload(105, include_pull_request=True),
+            ]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready", "ops"),
+            claim_label="claimed",
+            done_label="done",
+        ),
+    )
+
+    provider = ForgejoIssueProvider(config, transport=transport)
+    issues = provider.list_open_issues()
+
+    assert [issue.number for issue in issues] == [101]
+    assert issues[0].issue_ref.provider_source == "https://forgejo.example.com/acme/widgets"
+    assert issues[0].issue_ref.native_issue_id == "101"
+    assert issues[0].display_ref == "forgejo.example.com/acme/widgets#101"
+    assert provider.issue_file(issues[0]) == (
+        tmp_path
+        / ".jeeves"
+        / "forgejo-issues"
+        / "forgejo.example.com"
+        / "acme"
+        / "widgets"
+        / "101.md"
+    )
+    text = provider.materialized_issue_text(issues[0])
+    assert "# Issue forgejo.example.com/acme/widgets#101: Ship fix" in text
+    assert "- **Source**: Forgejo" in text
+    assert "- **URL**: https://forgejo.example.com/acme/widgets/issues/101" in text
+    assert "- **Labels**: bug, ops, ready" in text
+    assert "## Source issue body" in text
+    assert "Keep original acceptance criteria" in text
+
+
+def test_forgejo_provider_synthesizes_acceptance_when_body_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeForgejoTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            ): [forgejo_issue_payload(201)]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready",),
+        ),
+    )
+
+    issue = ForgejoIssueProvider(config, transport=transport).list_open_issues()[0]
+    text = ForgejoIssueProvider(config, transport=transport).materialized_issue_text(
+        issue
+    )
+    section = parse_issue_sections_text(text)[0]
+
+    assert section.acceptance_criteria_items == (
+        AcceptanceCriterionItem(
+            text=SYNTHETIC_ACCEPTANCE_CRITERION,
+            checked=False,
+        ),
+    )
+
+
+def test_forgejo_provider_handles_pagination_via_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    first_page = [forgejo_issue_payload(number) for number in range(1, 101)]
+    second_page = [forgejo_issue_payload(101)]
+    transport = FakeForgejoTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            ): JsonResponse(
+                status_code=200,
+                url="",
+                headers={"x-next-page": "2"},
+                data=first_page,
+            ),
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
+            ): JsonResponse(
+                status_code=200,
+                url="",
+                headers={"x-next-page": ""},
+                data=second_page,
+            ),
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready",),
+        ),
+    )
+
+    issues = ForgejoIssueProvider(config, transport=transport).list_open_issues()
+
+    assert len(issues) == 101
+    assert [call[1] for call in transport.calls] == [
+        "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+        "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=2&labels=ready&type=issues",
+    ]
+
+
+def test_forgejo_provider_claim_and_complete_only_mutate_claim_done_labels() -> None:
+    transport = FakeForgejoTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            ): [forgejo_issue_payload(301, labels=("ready",))],
+            ("GET", "/repos/acme%2Fwidgets/issues/301"): forgejo_issue_payload(
+                301,
+                labels=("ready",),
+            ),
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/labels?limit=100&page=1",
+            ): [
+                {"id": 7, "name": "claimed"},
+                {"id": 9, "name": "done"},
+                {"id": 11, "name": "ready"},
+            ],
+            ("POST", "/repos/acme%2Fwidgets/issues/301/labels"): {"ok": True},
+            ("GET", "/repos/acme%2Fwidgets/issues/302"): forgejo_issue_payload(
+                302,
+                labels=("ready", "claimed"),
+            ),
+            ("POST", "/repos/acme%2Fwidgets/issues/302/labels"): {"ok": True},
+            ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/7"): None,
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready",),
+            claim_label="claimed",
+            done_label="done",
+        ),
+    )
+    provider = ForgejoIssueProvider(config, transport=transport)
+    issue_ref = provider.list_open_issues()[0].issue_ref
+
+    provider.claim(issue_ref)
+    provider.complete(
+        issue_ref.__class__(
+            provider_name="forgejo",
+            provider_source="https://forgejo.example.com/acme/widgets",
+            native_issue_id="302",
+            stable_key="https://forgejo.example.com/acme/widgets#302",
+            display_ref="forgejo.example.com/acme/widgets#302",
+        )
+    )
+
+    assert transport.calls == [
+        (
+            "GET",
+            "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            {
+                "state": "open",
+                "limit": 100,
+                "page": 1,
+                "labels": "ready",
+                "type": "issues",
+            },
+        ),
+        ("GET", "/repos/acme%2Fwidgets/issues/301", None),
+        (
+            "GET",
+            "/repos/acme%2Fwidgets/labels?limit=100&page=1",
+            {"limit": 100, "page": 1},
+        ),
+        ("POST", "/repos/acme%2Fwidgets/issues/301/labels", {"labels": [7]}),
+        ("GET", "/repos/acme%2Fwidgets/issues/302", None),
+        ("POST", "/repos/acme%2Fwidgets/issues/302/labels", {"labels": [9]}),
+        ("DELETE", "/repos/acme%2Fwidgets/issues/302/labels/7", None),
+    ]
+
+
+def test_forgejo_issue_source_selection_uses_provider_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    transport = FakeForgejoTransport(
+        {
+            (
+                "GET",
+                "/repos/acme%2Fwidgets/issues?state=open&limit=100&page=1&labels=ready&type=issues",
+            ): [
+                JsonResponse(
+                    status_code=200,
+                    url="",
+                    headers={},
+                    data=[forgejo_issue_payload(401)],
+                ),
+                JsonResponse(
+                    status_code=200,
+                    url="",
+                    headers={},
+                    data=[forgejo_issue_payload(401)],
+                ),
+            ]
+        }
+    )
+    config = IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        forgejo=ForgejoIssueSourceConfig(
+            base_url="https://forgejo.example.com",
+            repo="acme/widgets",
+            eligibility_labels=("ready",),
+        ),
+    )
+    monkeypatch.setattr(
+        "jeeves_core.forgejo_issues.ProviderHttpClient", lambda **_kwargs: transport
+    )
+
+    selection = find_next_issue(config)
+    planned = planned_issue_snapshot(config)
+
+    assert selection is not None
+    assert selection.issue_ref is not None
+    assert selection.issue_ref.provider_name == "forgejo"
+    assert (
+        selection.issue_ref.provider_source
+        == "https://forgejo.example.com/acme/widgets"
+    )
+    assert selection.issue_ref.native_issue_id == "401"
+    assert (
+        planned[0].heading
+        == "# Issue forgejo.example.com/acme/widgets#401: Ship fix"
+    )
 
 
 class FakeJiraTransport:
