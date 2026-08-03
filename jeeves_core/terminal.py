@@ -94,9 +94,7 @@ def _ensure_thread_scoped_stream_proxies() -> tuple[
 
 
 @contextmanager
-def capture_current_thread_output(
-    stdout: TextIO, stderr: TextIO | None = None
-):
+def capture_current_thread_output(stdout: TextIO, stderr: TextIO | None = None):
     global _THREAD_STREAM_PROXY_DEPTH
     stderr = stderr or stdout
     stdout_proxy, stderr_proxy = _ensure_thread_scoped_stream_proxies()

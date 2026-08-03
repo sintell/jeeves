@@ -14,11 +14,7 @@ from jeeves_core.prompts import (
 def test_build_prompt_includes_instruction_text_issue_path_section_and_report_contract(
     tmp_path: Path,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text(
-        "Line one\nImplemented issue: <selected issue title>\n",
-        encoding="utf-8",
-    )
+    instructions = "Line one\nImplemented issue: <selected issue title>\n"
     issue_file = tmp_path / "issues.md"
     issue_text = "\n".join(
         [
@@ -30,7 +26,7 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
     )
 
     prompt = build_prompt(
-        instruction_file, local_issue_work_context(issue_file), issue_text
+        instructions, local_issue_work_context(issue_file), issue_text
     )
 
     assert "Task-handling instructions:" in prompt
@@ -70,8 +66,6 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_absolute(
     tmp_path: Path, monkeypatch
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("Line one\n", encoding="utf-8")
     repo = tmp_path / "repo"
     (repo / "docs" / "issues").mkdir(parents=True)
     monkeypatch.chdir(repo)
@@ -79,9 +73,7 @@ def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_ab
     issue_text = "# Issue 87: Prompt path\n"
 
     prompt = build_prompt(
-        instruction_file,
-        local_issue_work_context(issue_file),
-        issue_text,
+        "Line one\n", local_issue_work_context(issue_file), issue_text
     )
 
     assert f"Issue file path: {issue_file}" in prompt
@@ -92,13 +84,11 @@ def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_ab
 def test_build_prompt_for_remote_provider_targets_local_workfile_only(
     tmp_path: Path,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     workfile = tmp_path / "materialized-issue.md"
     issue_text = "# Issue 87: Provider prompt\n"
 
     prompt = build_prompt(
-        instruction_file,
+        "/caveman\n",
         IssueWorkContext(
             provider_type="github",
             source_display_ref="github:org/repo#87",
@@ -141,7 +131,6 @@ def test_build_review_prompt_for_remote_provider_prohibits_remote_issue_updates(
     )
     assert (
         "Update only the local workfile. Do not update the remote issue body, "
-        "status, comments, or description."
-        in prompt
+        "status, comments, or description." in prompt
     )
     assert "Do not add labels to the remote issue; the harness owns labels." in prompt

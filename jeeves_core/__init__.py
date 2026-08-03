@@ -1,6 +1,7 @@
 from .config import Config, IssueSourceConfig, OpenCodeConfig, RuntimeConfig
 from .errors import die
 from .forgejo_issues import ForgejoIssue, ForgejoIssueProvider
+from .instructions import DEFAULT_INSTRUCTIONS
 from .jira import (
     JiraAuth,
     JiraIssue,
@@ -19,6 +20,7 @@ from .reports import UsageTotals, format_report
 
 __all__ = [
     "Config",
+    "DEFAULT_INSTRUCTIONS",
     "ForgejoIssue",
     "ForgejoIssueProvider",
     "HarnessEvent",

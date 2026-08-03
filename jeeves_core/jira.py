@@ -81,9 +81,7 @@ class JiraAuth:
             return
         if self.email and self.api_token:
             return
-        raise ValueError(
-            "JIRA auth requires bearer token or JIRA email plus API token"
-        )
+        raise ValueError("JIRA auth requires bearer token or JIRA email plus API token")
 
     def headers(self) -> dict[str, str]:
         self.validate()
@@ -188,9 +186,13 @@ class JiraIssueProvider:
         else:
             self._config = config
             self._auth = auth or JiraAuth.from_env()
-        self._client = client or transport or ProviderHttpClient(
-            base_url=self._config.normalized_base_url,
-            default_headers={"User-Agent": "jeeves"},
+        self._client = (
+            client
+            or transport
+            or ProviderHttpClient(
+                base_url=self._config.normalized_base_url,
+                default_headers={"User-Agent": "jeeves"},
+            )
         )
         self._workfile_root = (
             workfile_root.resolve()
@@ -465,9 +467,7 @@ def _nested_string(mapping: Mapping[str, object], *path: str) -> str | None:
 
 
 def _safe_path_component(value: str) -> str:
-    safe = "".join(
-        char if char.isalnum() or char in "._-" else "-" for char in value
-    )
+    safe = "".join(char if char.isalnum() or char in "._-" else "-" for char in value)
     return safe.strip("-._") or "jira"
 
 
@@ -514,8 +514,7 @@ def _render_adf_block(node: Mapping[str, object], *, depth: int) -> list[str]:
     if node_type == "blockquote":
         blocks = _render_children(node.get("content"), depth=depth)
         return [
-            "\n".join(f"> {line}" for line in block.splitlines())
-            for block in blocks
+            "\n".join(f"> {line}" for line in block.splitlines()) for block in blocks
         ]
     text = _render_inline_children(node.get("content"))
     return [text] if text else []

@@ -112,7 +112,6 @@ def make_config(
     *,
     issues_file: Path | None,
     issues_dir: Path | None,
-    instruction_file: Path,
     iterations: int | None = None,
     model: str = "openai/gpt-5.4",
     debug: bool = False,
@@ -131,7 +130,6 @@ def make_config(
             issues_dir=issues_dir,
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=iterations,
             debug=debug,
             keep_temp=keep_temp,
@@ -229,7 +227,6 @@ def create_resume_manifest(
     artifact_dir: Path,
     issue_file: Path,
     issue_title: str,
-    instruction_file: Path,
     command_line_inputs: list[str] | None = None,
     issue_lock: object | None = None,
 ) -> tuple[RunManifest, int]:
@@ -238,8 +235,7 @@ def create_resume_manifest(
         artifact_dir,
         cwd=tmp_path,
         execution_cwd=tmp_path,
-        command_line_inputs=command_line_inputs
-        or ["--issues-file", str(issue_file), str(instruction_file), "1"],
+        command_line_inputs=command_line_inputs or ["--issues-file", str(issue_file)],
         repository_root=tmp_path,
     )
     issue_index = manifest.record_issue_selection(
@@ -256,7 +252,6 @@ def create_resume_manifest(
 
 def make_github_resume_config(
     *,
-    instruction_file: Path,
     resume_manifest: Path,
     token_env: str = "JEEVES_TEST_GITHUB_TOKEN",
 ) -> Config:
@@ -273,7 +268,6 @@ def make_github_resume_config(
             ),
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             keep_temp=True,
             resume_manifest=resume_manifest,
@@ -284,7 +278,6 @@ def make_github_resume_config(
 
 def make_jira_resume_config(
     *,
-    instruction_file: Path,
     resume_manifest: Path,
     token_env: str = "JEEVES_TEST_JIRA_TOKEN",
 ) -> Config:
@@ -302,7 +295,6 @@ def make_jira_resume_config(
             ),
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             keep_temp=True,
             resume_manifest=resume_manifest,
@@ -315,7 +307,6 @@ def create_remote_resume_manifest(
     *,
     tmp_path: Path,
     artifact_dir: Path,
-    instruction_file: Path,
     issue_ref: IssueProviderRef,
     issue_text: str,
 ) -> tuple[RunManifest, int, Path]:
@@ -331,7 +322,6 @@ def create_remote_resume_manifest(
             "acme/widgets",
             "--github-label",
             "ready",
-            str(instruction_file),
         ],
         repository_root=tmp_path,
     )
@@ -353,7 +343,9 @@ def create_remote_resume_manifest(
         initial_state="selected",
         selected_branch="main",
         selected_commit="abc123",
-        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
+        acceptance_criteria_items=parse_issue_text(
+            issue_text
+        ).acceptance_criteria_items,
     )
     return manifest, issue_index, workfile
 
@@ -484,11 +476,10 @@ def test_parse_args_supports_legacy_positional_form(
 ) -> None:
     monkeypatch.setenv("PATH", "")
 
-    config = parse_args(["docs/issues.md", "instructions.md"])
+    config = parse_args(["docs/issues.md"])
 
     assert config.issues_file == Path("docs/issues.md")
     assert config.issues_dir is None
-    assert config.instruction_file == Path("instructions.md")
     assert config.iterations is None
     assert config.model == "openai/gpt-5.4"
     assert config.debug is False
@@ -498,7 +489,6 @@ def test_parse_args_supports_legacy_positional_form(
         issues_dir=None,
     )
     assert config.runtime == RuntimeConfig(
-        instruction_file=Path("instructions.md"),
         debug=False,
         keep_temp=False,
         budgets=BudgetConfig(),
@@ -510,7 +500,6 @@ def test_parse_args_supports_legacy_positional_form(
 def test_public_config_supports_flat_constructor_without_iterations() -> None:
     config = Config(
         issues_file=Path("docs/issues.md"),
-        instruction_file=Path("instructions.md"),
         model="test-model",
         debug=True,
         keep_temp=True,
@@ -521,7 +510,6 @@ def test_public_config_supports_flat_constructor_without_iterations() -> None:
         issues_dir=None,
     )
     assert config.runtime == RuntimeConfig(
-        instruction_file=Path("instructions.md"),
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
@@ -534,7 +522,6 @@ def test_public_config_supports_positional_constructor_without_iterations() -> N
     config = Config(
         Path("docs/issues.md"),
         None,
-        Path("instructions.md"),
         None,
         "test-model",
         True,
@@ -546,7 +533,6 @@ def test_public_config_supports_positional_constructor_without_iterations() -> N
         issues_dir=None,
     )
     assert config.runtime == RuntimeConfig(
-        instruction_file=Path("instructions.md"),
         debug=True,
         keep_temp=True,
         budgets=BudgetConfig(),
@@ -556,20 +542,18 @@ def test_public_config_supports_positional_constructor_without_iterations() -> N
 
 
 def test_parse_args_supports_issues_file_flag_form() -> None:
-    config = parse_args(["--issues-file", "docs/issues.md", "instructions.md"])
+    config = parse_args(["--issues-file", "docs/issues.md"])
 
     assert config.issues_file == Path("docs/issues.md")
     assert config.issues_dir is None
-    assert config.instruction_file == Path("instructions.md")
     assert config.iterations is None
 
 
 def test_parse_args_supports_issues_dir_flag_form() -> None:
-    config = parse_args(["--issues-dir", "docs/issues", "instructions.md"])
+    config = parse_args(["--issues-dir", "docs/issues"])
 
     assert config.issues_file is None
     assert config.issues_dir == Path("docs/issues")
-    assert config.instruction_file == Path("instructions.md")
     assert config.iterations is None
 
 
@@ -588,7 +572,6 @@ def test_parse_args_supports_github_provider_form() -> None:
             "custom/done",
             "--github-token-env",
             "ACME_GITHUB_TOKEN",
-            "instructions.md",
         ]
     )
 
@@ -603,7 +586,6 @@ def test_parse_args_supports_github_provider_form() -> None:
             token_env="ACME_GITHUB_TOKEN",
         ),
     )
-    assert config.instruction_file == Path("instructions.md")
 
 
 def test_parse_args_supports_forgejo_provider_form() -> None:
@@ -617,7 +599,6 @@ def test_parse_args_supports_forgejo_provider_form() -> None:
             "ready",
             "--forgejo-label",
             "ops",
-            "instructions.md",
         ]
     )
 
@@ -647,7 +628,6 @@ def test_parse_args_supports_jira_provider_form() -> None:
             "JIRA_USER",
             "--jira-token-env",
             "JIRA_SECRET",
-            "instructions.md",
         ]
     )
 
@@ -673,7 +653,6 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
             "test-model",
             "--debug",
             "--keep-temp",
-            "instructions.md",
         ]
     )
 
@@ -684,15 +663,13 @@ def test_parse_args_supports_optional_flags_and_model() -> None:
 
 
 def test_parse_args_supports_tui_flag() -> None:
-    config = parse_args(["--issues-file", "docs/issues.md", "--tui", "instructions.md"])
+    config = parse_args(["--issues-file", "docs/issues.md", "--tui"])
 
     assert config.runtime.display_mode == "tui"
 
 
 def test_parse_args_supports_no_tui_flag() -> None:
-    config = parse_args(
-        ["--issues-file", "docs/issues.md", "--no-tui", "instructions.md"]
-    )
+    config = parse_args(["--issues-file", "docs/issues.md", "--no-tui"])
 
     assert config.runtime.display_mode == "plain"
 
@@ -707,7 +684,6 @@ def test_parse_args_rejects_conflicting_display_mode_flags(
                 "docs/issues.md",
                 "--tui",
                 "--no-tui",
-                "instructions.md",
             ]
         )
 
@@ -717,7 +693,6 @@ def test_parse_args_rejects_conflicting_display_mode_flags(
 
 def test_runtime_config_auto_display_mode_falls_back_when_stdout_not_tty() -> None:
     runtime = RuntimeConfig(
-        instruction_file=Path("instructions.md"),
         debug=False,
         keep_temp=False,
     )
@@ -728,7 +703,6 @@ def test_runtime_config_auto_display_mode_falls_back_when_stdout_not_tty() -> No
 
 def test_runtime_config_auto_display_mode_can_resolve_to_tui_on_tty() -> None:
     runtime = RuntimeConfig(
-        instruction_file=Path("instructions.md"),
         debug=False,
         keep_temp=False,
     )
@@ -742,7 +716,6 @@ def test_main_routes_display_mode_before_starting_run(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
     )
     routes: list[str] = []
@@ -776,7 +749,6 @@ def test_main_routes_to_tui_when_display_mode_resolves_interactive(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
     )
     routes: list[str] = []
@@ -812,7 +784,6 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
     )
     routes: list[str] = []
@@ -850,13 +821,10 @@ def test_main_uses_isolated_repository_root_for_startup_recovery_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 30: Isolated root\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     observed_roots: list[Path] = []
@@ -892,7 +860,6 @@ def test_forced_tui_reports_missing_textual_dependency(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -923,7 +890,6 @@ def test_forced_tui_reports_missing_textual_dependency(
 def test_runtime_config_rejects_invalid_display_mode() -> None:
     with pytest.raises(ValueError, match="display_mode must be one of"):
         RuntimeConfig(
-            instruction_file=Path("instructions.md"),
             iterations=1,
             debug=False,
             keep_temp=False,
@@ -935,7 +901,6 @@ def test_config_rejects_invalid_display_mode() -> None:
     with pytest.raises(ValueError, match="display_mode must be one of"):
         Config(
             issues_file=Path("docs/issues.md"),
-            instruction_file=Path("instructions.md"),
             iterations=1,
             display_mode=cast(Any, "loud"),
         )
@@ -949,7 +914,6 @@ def test_parse_args_supports_dry_run_flags() -> None:
             "--dry-run",
             "--dry-run-artifact-dir",
             "tmp/preview",
-            "instructions.md",
         ]
     )
 
@@ -972,7 +936,6 @@ def test_parse_args_supports_budget_flags() -> None:
             "0.5",
             "--token-price-per-million",
             "3.5",
-            "instructions.md",
         ]
     )
 
@@ -994,7 +957,6 @@ def test_parse_args_supports_quality_gate_flags() -> None:
             "poetry run pytest",
             "--quality-gate",
             "poetry run ruff check .",
-            "instructions.md",
         ]
     )
 
@@ -1017,7 +979,6 @@ def test_parse_args_supports_quality_gates_file(tmp_path: Path) -> None:
             "docs/issues.md",
             "--quality-gates-file",
             str(quality_gates_file),
-            "instructions.md",
         ]
     )
 
@@ -1036,7 +997,6 @@ def test_parse_args_supports_redaction_patterns() -> None:
             "TOPSECRET-[0-9]+",
             "--redaction-pattern",
             "internal-[a-z]+",
-            "instructions.md",
         ]
     )
 
@@ -1048,33 +1008,28 @@ def test_parse_args_supports_redaction_patterns() -> None:
 
 def test_parse_args_supports_resume_manifest_form(tmp_path: Path) -> None:
     issue_file = tmp_path / "docs" / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.parent.mkdir()
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
-        command_line_inputs=["--issues-file", "docs/issues.md", "instructions.md", "2"],
+        command_line_inputs=["--issues-file", "docs/issues.md"],
         repository_root=tmp_path,
     )
 
     config = parse_args(["--resume", str(manifest.path)])
 
     assert config.issues_file == issue_file
-    assert config.instruction_file == instruction_file
     assert config.iterations is None
     assert config.runtime.resume_manifest == manifest.path
 
 
-def test_parse_args_resume_supports_legacy_positional_manifest_inputs(
+def test_parse_args_resume_rejects_legacy_positional_manifest_inputs(
     tmp_path: Path,
 ) -> None:
     issue_file = tmp_path / "docs" / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.parent.mkdir()
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
@@ -1082,17 +1037,13 @@ def test_parse_args_resume_supports_legacy_positional_manifest_inputs(
         repository_root=tmp_path,
     )
 
-    config = parse_args(["--resume", str(manifest.path)])
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--resume", str(manifest.path)])
 
-    assert config.issues_file == issue_file
-    assert config.instruction_file == instruction_file
-    assert config.iterations is None
-    assert config.runtime.resume_manifest == manifest.path
+    assert excinfo.value.code == 2
 
 
 def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
@@ -1105,7 +1056,6 @@ def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> Non
             "backend",
             "--github-token-env",
             "ACME_GITHUB_TOKEN",
-            "instructions.md",
         ],
         repository_root=tmp_path,
     )
@@ -1121,14 +1071,11 @@ def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> Non
             token_env="ACME_GITHUB_TOKEN",
         ),
     )
-    assert config.instruction_file == instruction_file
 
 
 def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
     tmp_path: Path,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
@@ -1139,7 +1086,6 @@ def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
             "project = APP",
             "--jira-label",
             "ready",
-            "instructions.md",
         ],
         repository_root=tmp_path,
     )
@@ -1156,20 +1102,16 @@ def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
             eligibility_labels=("ready",),
         ),
     )
-    assert config.instruction_file == instruction_file
 
 
 def test_validate_config_rejects_cost_budget_without_pricing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         budgets=BudgetConfig(max_run_cost=1.0),
     )
@@ -1194,15 +1136,13 @@ def test_validate_config_rejects_cost_budget_without_pricing(
 def test_validate_config_accepts_github_provider_with_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
             issues_dir=None,
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file),
+        runtime=RuntimeConfig(),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
@@ -1235,9 +1175,6 @@ def test_main_dry_run_allows_forgejo_provider(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
@@ -1247,7 +1184,7 @@ def test_main_dry_run_allows_forgejo_provider(
     for name, value in env_vars.items():
         monkeypatch.setenv(name, value)
 
-    result = main([*argv, "--dry-run", str(instruction_file)])
+    result = main([*argv, "--dry-run"])
 
     assert result == 0
 
@@ -1272,9 +1209,6 @@ def test_main_allows_forgejo_provider(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
@@ -1291,7 +1225,7 @@ def test_main_allows_forgejo_provider(
     for name, value in env_vars.items():
         monkeypatch.setenv(name, value)
 
-    result = main([*argv, str(instruction_file)])
+    result = main(argv)
 
     assert result == 0
 
@@ -1299,15 +1233,13 @@ def test_main_allows_forgejo_provider(
 def test_validate_config_rejects_missing_github_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
             issues_dir=None,
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file),
+        runtime=RuntimeConfig(),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
@@ -1327,8 +1259,6 @@ def test_validate_config_rejects_missing_github_credentials(
 def test_validate_config_rejects_missing_jira_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
@@ -1338,7 +1268,7 @@ def test_validate_config_rejects_missing_jira_credentials(
                 jql="project = APP",
             ),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file),
+        runtime=RuntimeConfig(),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
@@ -1368,7 +1298,7 @@ def test_parse_args_rejects_non_finite_budget_floats(
     flag: str, value: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args([flag, value, "docs/issues.md", "instructions.md"])
+        parse_args([flag, value, "docs/issues.md"])
 
     assert excinfo.value.code == 2
     assert "must be a positive number" in capsys.readouterr().err
@@ -1378,13 +1308,10 @@ def test_validate_config_rejects_non_finite_budget_floats(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         budgets=BudgetConfig(token_price_per_million=float("nan")),
     )
@@ -1410,13 +1337,10 @@ def test_validate_config_rejects_invalid_redaction_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         redaction_patterns=("(",),
     )
@@ -1445,7 +1369,6 @@ def test_parse_args_rejects_both_issue_source_flags(
                 "docs/issues.md",
                 "--issues-dir",
                 "docs/issues",
-                "instructions.md",
             ]
         )
 
@@ -1463,7 +1386,6 @@ def test_parse_args_rejects_mixed_local_and_remote_provider_flags(
                 "docs/issues.md",
                 "--github-repo",
                 "acme/widgets",
-                "instructions.md",
             ]
         )
 
@@ -1483,7 +1405,6 @@ def test_parse_args_rejects_multiple_remote_providers(
                 "https://jira.example.com",
                 "--jira-jql",
                 "project = APP",
-                "instructions.md",
             ]
         )
 
@@ -1495,7 +1416,7 @@ def test_parse_args_rejects_incomplete_github_provider_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--github-label", "ready", "instructions.md"])
+        parse_args(["--github-label", "ready"])
 
     assert excinfo.value.code == 2
     assert "--github-repo is required" in capsys.readouterr().err
@@ -1505,7 +1426,7 @@ def test_parse_args_rejects_incomplete_forgejo_provider_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--forgejo-repo", "acme/widgets", "instructions.md"])
+        parse_args(["--forgejo-repo", "acme/widgets"])
 
     assert excinfo.value.code == 2
     assert "Forgejo provider requires --forgejo-base-url" in capsys.readouterr().err
@@ -1515,7 +1436,7 @@ def test_parse_args_rejects_incomplete_jira_provider_config(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--jira-base-url", "https://jira.example.com", "instructions.md"])
+        parse_args(["--jira-base-url", "https://jira.example.com"])
 
     assert excinfo.value.code == 2
     assert "JIRA provider requires --jira-jql" in capsys.readouterr().err
@@ -1524,8 +1445,8 @@ def test_parse_args_rejects_incomplete_jira_provider_config(
 @pytest.mark.parametrize(
     "argv",
     [
-        ["docs/issues.md", "instructions.md", "1"],
-        ["--issues-file", "docs/issues.md", "instructions.md", "1"],
+        ["docs/issues.md", "1"],
+        ["--issues-file", "docs/issues.md", "1"],
     ],
 )
 def test_parse_args_rejects_extra_new_run_iteration_arg(
@@ -1542,13 +1463,10 @@ def test_validate_config_accepts_git_repo_with_readable_issue_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -1569,13 +1487,10 @@ def test_validate_config_rejects_non_git_workspace_before_opencode_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -1606,7 +1521,6 @@ def test_validate_config_reports_absolute_paths_for_unreadable_sources(
     config = make_config(
         issues_file=missing_issue_file,
         issues_dir=None,
-        instruction_file=tmp_path / "missing-instructions.md",
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -1628,49 +1542,14 @@ def test_validate_config_reports_absolute_paths_for_unreadable_sources(
     )
 
 
-def test_validate_config_reports_instruction_path_with_relative_cwd_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    issue_file = (
-        REPO_ROOT / "docs" / "issues" / "015-add-harness-preflight-validation.md"
-    )
-    instruction_file = REPO_ROOT / "missing-instructions.md"
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        instruction_file=instruction_file,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
-    )
-
-    with pytest.raises(SystemExit) as excinfo:
-        validate_config(config)
-
-    assert excinfo.value.code == 1
-    assert (
-        "jeeves: instruction file is not readable: missing-instructions.md"
-        in capsys.readouterr().err
-    )
-
-
 def test_validate_config_rejects_non_traversable_issues_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -1713,7 +1592,6 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     preview_dir = tmp_path / "preview"
     issue_file.write_text(
         "\n".join(
@@ -1728,7 +1606,6 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
         + "\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     before = {
         path.relative_to(tmp_path): path.read_text(encoding="utf-8")
         for path in tmp_path.rglob("*")
@@ -1758,7 +1635,6 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
             "--dry-run",
             "--dry-run-artifact-dir",
             str(preview_dir),
-            str(instruction_file),
         ]
     )
 
@@ -1793,8 +1669,7 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
 def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    issue_file = tmp_path / "issues.md"
-    issue_file.write_text("# Issue 1: Test\n", encoding="utf-8")
+    missing_issue_file = tmp_path / "missing-issues.md"
 
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
@@ -1805,14 +1680,13 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
         main(
             [
                 "--issues-file",
-                str(issue_file),
+                str(missing_issue_file),
                 "--dry-run",
-                str(tmp_path / "missing-instructions.md"),
             ]
         )
 
     assert excinfo.value.code == 1
-    assert "jeeves: instruction file is not readable:" in capsys.readouterr().err
+    assert "jeeves: issues file is not readable:" in capsys.readouterr().err
 
 
 def test_build_dry_run_plan_uses_issue_work_context_workfile(
@@ -1820,12 +1694,9 @@ def test_build_dry_run_plan_uses_issue_work_context_workfile(
 ) -> None:
     source_issue_file = tmp_path / "remote-source.md"
     workfile_path = tmp_path / "artifacts" / "issue-workfiles" / "issue-091.md"
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=source_issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         dry_run=True,
         dry_run_artifact_dir=tmp_path / "artifacts",
     )
@@ -1840,9 +1711,7 @@ def test_build_dry_run_plan_uses_issue_work_context_workfile(
             + f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
         ),
     )
-    monkeypatch.setattr(
-        "jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path
-    )
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
         "jeeves_core.cli.find_next_issue_for_planning",
         lambda *_args, **_kwargs: IssueSelection(
@@ -1906,15 +1775,12 @@ def test_build_dry_run_plan_for_remote_provider_surfaces_metadata_without_claimi
     source_ref: str,
     provider_description: str,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     artifact_dir = tmp_path / "artifacts"
     workfile_path = artifact_dir / "issue-workfiles" / "remote-91.md"
     claim_calls = 0
     config = Config(
         issue_source=issue_source,
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             dry_run=True,
             dry_run_artifact_dir=artifact_dir,
         ),
@@ -1965,7 +1831,6 @@ def test_main_dry_run_reports_no_actionable_issue_without_waiting(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 73: Waiting only\n"
         "- **Status**: Closed\n"
@@ -1973,7 +1838,6 @@ def test_main_dry_run_reports_no_actionable_issue_without_waiting(
         "  - [x] Nothing actionable\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
 
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
@@ -1981,9 +1845,7 @@ def test_main_dry_run_reports_no_actionable_issue_without_waiting(
         "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
-    result = main(
-        ["--issues-file", str(issue_file), "--dry-run", str(instruction_file)]
-    )
+    result = main(["--issues-file", str(issue_file), "--dry-run"])
 
     assert result == 0
     assert capsys.readouterr().out.strip() == (
@@ -1997,7 +1859,6 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "\n".join(
             [
@@ -2017,7 +1878,6 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
         + "\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     manager.acquire(
         issue_file=issue_file,
@@ -2039,7 +1899,6 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
             "--issues-file",
             str(issue_file),
             "--dry-run",
-            str(instruction_file),
         ]
     )
 
@@ -2059,7 +1918,6 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "\n".join(
             [
@@ -2073,7 +1931,6 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
         + "\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     manager.acquire(
         issue_file=issue_file,
@@ -2096,7 +1953,6 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
                 "--issues-file",
                 str(issue_file),
                 "--dry-run",
-                str(instruction_file),
             ]
         )
 
@@ -2110,13 +1966,11 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     artifact_path = tmp_path / "stale-run-manifest.json"
     issue_file.write_text(
         "# Issue 30: Audit stale locks\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     stale_lock = manager.lock_path_for_issue(issue_file, "Audit stale locks")
     stale_lock.parent.mkdir(parents=True, exist_ok=True)
@@ -2164,7 +2018,6 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
                 "--issues-file",
                 str(issue_file),
                 "--dry-run",
-                str(instruction_file),
             ],
             observer=observer,
         )
@@ -2198,12 +2051,10 @@ def test_main_dry_run_invalid_lock_audit_reports_manual_action_path(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 30: Audit invalid locks\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     invalid_lock = tmp_path / ".jeeves-locks" / "invalid.lock.json"
     invalid_lock.parent.mkdir(parents=True, exist_ok=True)
     invalid_lock.write_text("{not-json}\n", encoding="utf-8")
@@ -2220,7 +2071,6 @@ def test_main_dry_run_invalid_lock_audit_reports_manual_action_path(
                 "--issues-file",
                 str(issue_file),
                 "--dry-run",
-                str(instruction_file),
             ]
         )
 
@@ -2237,12 +2087,10 @@ def test_main_resume_dry_run_skips_broad_startup_lock_audit(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "024-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 24: Resume past stale locks\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     invalid_lock = tmp_path / ".jeeves-locks" / "invalid.lock.json"
     invalid_lock.parent.mkdir(parents=True, exist_ok=True)
     invalid_lock.write_text("{not-json}\n", encoding="utf-8")
@@ -2252,8 +2100,6 @@ def test_main_resume_dry_run_skips_broad_startup_lock_audit(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -2293,7 +2139,6 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "024-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
         "\n"
@@ -2302,15 +2147,12 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
         "  - [ ] Resume the recorded issue\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -2385,19 +2227,16 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "070-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 70: Recover stale lock\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     worktree_dir = tmp_path / "worktrees"
     manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "recovery-one",
         issue_file=issue_file,
         issue_title="Recover stale lock",
-        instruction_file=instruction_file,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
@@ -2414,8 +2253,6 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
             "--worktree-dir",
             str(worktree_dir),
             "--cleanup-worktree",
-            str(instruction_file),
-            "1",
         ],
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
@@ -2450,7 +2287,7 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
         fake_run_configured_main,
     )
 
-    result = main(["--issues-file", str(issue_file), str(instruction_file)])
+    result = main(["--issues-file", str(issue_file)])
 
     assert result == 0
     assert len(calls) == 2
@@ -2468,7 +2305,6 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     assert plain_inputs == [
         "--issues-file",
         str(issue_file),
-        str(instruction_file),
     ]
     assert plain_config.runtime.resume_manifest is None
 
@@ -2479,13 +2315,11 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "070-missing-manifest.md"
-    instruction_file = tmp_path / "instructions.md"
     missing_manifest = tmp_path / "missing-run" / "run-manifest.json"
     issue_file.write_text(
         "# Issue 70: Missing manifest cleanup\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     lock_path = manager.lock_path_for_issue(issue_file, "Missing manifest cleanup")
     write_stale_lock(
@@ -2520,7 +2354,7 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
     )
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(issue_file), str(instruction_file)])
+        main(["--issues-file", str(issue_file)])
 
     assert excinfo.value.code == 1
     assert load_calls == []
@@ -2548,8 +2382,6 @@ def test_provider_backed_startup_lock_audit_prints_provider_ref_and_workfile(
         "# Issue acme/widgets#95: Provider stale lock\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     issue_ref = make_provider_ref(
         provider_name="github",
@@ -2579,7 +2411,7 @@ def test_provider_backed_startup_lock_audit_prints_provider_ref_and_workfile(
     )
 
     with pytest.raises(SystemExit):
-        main(["--issues-file", str(issue_file), str(instruction_file)])
+        main(["--issues-file", str(issue_file)])
 
     output = capsys.readouterr().err
     assert 'issue "acme/widgets#95"' in output
@@ -2591,24 +2423,20 @@ def test_auto_resume_startup_runs_forgejo_provider_manifest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     issue_file = tmp_path / "070-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 70: Recover remote stale lock\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "recovery-remote",
         issue_file=issue_file,
         issue_title="Recover remote stale lock",
-        instruction_file=instruction_file,
         command_line_inputs=[
             "--forgejo-base-url",
             "https://forgejo.example.com",
             "--forgejo-repo",
             "acme/widgets",
-            str(instruction_file),
         ],
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
@@ -2657,8 +2485,6 @@ def test_auto_resume_startup_runs_forgejo_provider_manifest(
 def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     alpha_issue = tmp_path / "070-alpha.md"
     beta_issue = tmp_path / "070-beta.md"
     alpha_issue.write_text(
@@ -2674,14 +2500,12 @@ def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order
         artifact_dir=tmp_path / "alpha-run",
         issue_file=alpha_issue,
         issue_title="Alpha recover",
-        instruction_file=instruction_file,
     )
     beta_manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "beta-run",
         issue_file=beta_issue,
         issue_title="Beta recover",
-        instruction_file=instruction_file,
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     alpha_lock = manager.lock_path_for_issue(alpha_issue, "Alpha recover")
@@ -2732,8 +2556,6 @@ def test_main_plain_startup_mixed_queue_stops_before_any_resume_when_manifest_mi
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     recoverable_issue = tmp_path / "070-recoverable.md"
     missing_issue = tmp_path / "070-missing.md"
     recoverable_issue.write_text(
@@ -2749,7 +2571,6 @@ def test_main_plain_startup_mixed_queue_stops_before_any_resume_when_manifest_mi
         artifact_dir=tmp_path / "recoverable-run",
         issue_file=recoverable_issue,
         issue_title="Recoverable stale lock",
-        instruction_file=instruction_file,
     )
     missing_manifest = tmp_path / "missing-run" / "run-manifest.json"
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
@@ -2795,7 +2616,7 @@ def test_main_plain_startup_mixed_queue_stops_before_any_resume_when_manifest_mi
     )
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(recoverable_issue), str(instruction_file)])
+        main(["--issues-file", str(recoverable_issue)])
 
     assert excinfo.value.code == 1
     assert resumed_inputs == []
@@ -2810,12 +2631,10 @@ def test_main_plain_startup_skips_active_lock_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "070-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 70: Active lock no-op\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     owner = IssueLockOwner.for_run(
         run_id="run-active",
@@ -2850,7 +2669,7 @@ def test_main_plain_startup_skips_active_lock_recovery(
         fake_run_configured_main,
     )
 
-    result = main(["--issues-file", str(issue_file), str(instruction_file)])
+    result = main(["--issues-file", str(issue_file)])
 
     assert result == 0
     assert len(calls) == 1
@@ -2860,8 +2679,6 @@ def test_main_plain_startup_skips_active_lock_recovery(
 def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue = tmp_path / "070-completed.md"
     second_issue = tmp_path / "070-later.md"
     first_issue.write_text(
@@ -2877,7 +2694,6 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
         artifact_dir=tmp_path / "completed-run",
         issue_file=first_issue,
         issue_title="Completed stale run",
-        instruction_file=instruction_file,
     )
     first_manifest.record_issue_state(first_index, "review_done")
     second_manifest, _ = create_resume_manifest(
@@ -2885,7 +2701,6 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
         artifact_dir=tmp_path / "later-run",
         issue_file=second_issue,
         issue_title="Later stale run",
-        instruction_file=instruction_file,
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     first_lock = manager.lock_path_for_issue(first_issue, "Completed stale run")
@@ -2923,7 +2738,7 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(first_issue), str(instruction_file)])
+        main(["--issues-file", str(first_issue)])
 
     assert excinfo.value.code == 1
     assert (
@@ -2937,25 +2752,20 @@ def test_main_plain_startup_classifies_invalid_stored_resume_args(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "070-invalid-args.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 70: Invalid stored args\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "invalid-args-run",
         issue_file=issue_file,
         issue_title="Invalid stored args",
-        instruction_file=instruction_file,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
             "--max-stage-tokens",
             "nope",
-            str(instruction_file),
-            "1",
         ],
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
@@ -2982,7 +2792,7 @@ def test_main_plain_startup_classifies_invalid_stored_resume_args(
     monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
-        main(["--issues-file", str(issue_file), str(instruction_file)])
+        main(["--issues-file", str(issue_file)])
 
     assert excinfo.value.code == 1
     error_output = capsys.readouterr().err
@@ -3004,8 +2814,6 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
     monkeypatch.setattr(
         "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "070-issue.md"
     issue_file.write_text(
         "\n".join(
@@ -3037,7 +2845,6 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
         artifact_dir=tmp_path / "release-run",
         issue_file=issue_file,
         issue_title="Release recovery lock",
-        instruction_file=instruction_file,
         issue_lock=lease,
     )
     stale_payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
@@ -3104,12 +2911,9 @@ def test_main_tui_startup_defers_stale_recovery_to_run_with_tui(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=tmp_path / "071-issue.md",
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3141,8 +2945,6 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     alpha_issue = tmp_path / "071-alpha.md"
     beta_issue = tmp_path / "071-beta.md"
     alpha_issue.write_text(
@@ -3158,14 +2960,12 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
         artifact_dir=tmp_path / "alpha-run",
         issue_file=alpha_issue,
         issue_title="Alpha recover",
-        instruction_file=instruction_file,
     )
     beta_manifest, beta_index = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "beta-run",
         issue_file=beta_issue,
         issue_title="Beta recover",
-        instruction_file=instruction_file,
     )
     alpha_selected_issues = cast(
         list[dict[str, Any]], alpha_manifest.data["selected_issues"]
@@ -3207,7 +3007,6 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     config = make_config(
         issues_file=alpha_issue,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3354,8 +3153,6 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -3375,13 +3172,12 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
     manifest, issue_index, workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "provider-tui-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text=issue_text,
     )
-    selected_issue = cast(
-        list[dict[str, Any]], manifest.data["selected_issues"]
-    )[issue_index]
+    selected_issue = cast(list[dict[str, Any]], manifest.data["selected_issues"])[
+        issue_index
+    ]
     selected_issue["acceptance_criteria_items"] = [
         {"text": "Hydrate provider-backed recovery", "checked": False}
     ]
@@ -3403,7 +3199,6 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
     config = make_config(
         issues_file=workfile,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3474,8 +3269,6 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
 def test_validate_runtime_issue_source_support_allows_forgejo_provider(
     tmp_path: Path,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
@@ -3485,7 +3278,7 @@ def test_validate_runtime_issue_source_support_allows_forgejo_provider(
                 repo="acme/widgets",
             ),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file, display_mode="tui"),
+        runtime=RuntimeConfig(display_mode="tui"),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
@@ -3499,8 +3292,6 @@ def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "071-missing-manifest.md"
     issue_file.write_text(
         "# Issue 71: TUI missing manifest cleanup\n\n- **Status**: Open\n",
@@ -3520,7 +3311,6 @@ def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3561,8 +3351,6 @@ def test_run_with_tui_quit_cancels_only_active_startup_recovery(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     alpha_issue = tmp_path / "071-alpha.md"
     beta_issue = tmp_path / "071-beta.md"
     alpha_issue.write_text(
@@ -3578,14 +3366,12 @@ def test_run_with_tui_quit_cancels_only_active_startup_recovery(
         artifact_dir=tmp_path / "alpha-run",
         issue_file=alpha_issue,
         issue_title="Alpha recover",
-        instruction_file=instruction_file,
     )
     beta_manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "beta-run",
         issue_file=beta_issue,
         issue_title="Beta recover",
-        instruction_file=instruction_file,
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")
     first_lock = manager.lock_path_for_issue(alpha_issue, "Alpha recover")
@@ -3607,7 +3393,6 @@ def test_run_with_tui_quit_cancels_only_active_startup_recovery(
     config = make_config(
         issues_file=alpha_issue,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3678,12 +3463,10 @@ def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
 ) -> None:
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 24: Add resumable runs\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     worktree_dir = tmp_path / "worktrees" / "issue-24"
     worktree_dir.mkdir(parents=True)
     worktree_issue_file = worktree_dir / "docs" / "issues" / issue_file.name
@@ -3694,8 +3477,6 @@ def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -3845,8 +3626,6 @@ def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue = issues_dir / "053-first.md"
     second_issue = issues_dir / "054-second.md"
     observer = CollectingObserver()
@@ -3863,7 +3642,6 @@ def test_tui_planned_task_refresher_updates_for_added_edited_and_removed_files(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=3,
         display_mode="tui",
     )
@@ -3916,8 +3694,6 @@ def test_tui_planned_task_refresher_emits_all_actionable_tasks(
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     observer = CollectingObserver()
 
     for number, title in (
@@ -3937,7 +3713,6 @@ def test_tui_planned_task_refresher_emits_all_actionable_tasks(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -3974,8 +3749,6 @@ def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = issues_dir / "053-first.md"
     issue_file.write_text(
         "# Issue 53: First\n"
@@ -3988,7 +3761,6 @@ def test_tui_planned_task_refresher_skips_unchanged_snapshot_refreshes(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=2,
         display_mode="tui",
     )
@@ -4021,8 +3793,6 @@ def test_tui_planned_task_refresher_keeps_full_preview_after_completed_tasks(
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue = issues_dir / "053-first.md"
     second_issue = issues_dir / "054-second.md"
     third_issue = issues_dir / "055-third.md"
@@ -4044,7 +3814,6 @@ def test_tui_planned_task_refresher_keeps_full_preview_after_completed_tasks(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=2,
         display_mode="tui",
     )
@@ -4088,8 +3857,6 @@ def test_tui_planned_task_refresher_keeps_full_preview_with_in_progress_tasks(
 ) -> None:
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue = issues_dir / "053-first.md"
     second_issue = issues_dir / "054-second.md"
     third_issue = issues_dir / "055-third.md"
@@ -4111,7 +3878,6 @@ def test_tui_planned_task_refresher_keeps_full_preview_with_in_progress_tasks(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=3,
         display_mode="tui",
     )
@@ -4162,8 +3928,6 @@ def test_tui_planned_task_refresher_reads_locks_from_repository_root(
     issues_dir.mkdir(parents=True)
     execution_cwd = repo_root / "subdir"
     execution_cwd.mkdir()
-    instruction_file = repo_root / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = issues_dir / "053-first.md"
     issue_file.write_text(
         "# Issue 53: First\n"
@@ -4175,7 +3939,6 @@ def test_tui_planned_task_refresher_reads_locks_from_repository_root(
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -4221,8 +3984,6 @@ def test_tui_planned_task_refresher_updates_for_local_issue_file_changes(
     tmp_path: Path,
 ) -> None:
     issue_file = tmp_path / "053-first.md"
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file.write_text(
         "# Issue 53: First\n"
         "- **Status**: Open\n"
@@ -4233,7 +3994,6 @@ def test_tui_planned_task_refresher_updates_for_local_issue_file_changes(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -4266,8 +4026,6 @@ def test_tui_planned_task_refresher_polls_remote_sources_and_emits_snapshot_upda
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
@@ -4275,7 +4033,6 @@ def test_tui_planned_task_refresher_polls_remote_sources_and_emits_snapshot_upda
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             display_mode="tui",
         ),
@@ -4345,8 +4102,6 @@ def test_tui_planned_task_refresher_emits_waiting_state_for_remote_poll_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
@@ -4354,7 +4109,6 @@ def test_tui_planned_task_refresher_emits_waiting_state_for_remote_poll_errors(
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             display_mode="tui",
         ),
@@ -4402,8 +4156,6 @@ def test_tui_planned_task_refresher_emits_recovery_snapshot_after_remote_poll_er
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
@@ -4411,7 +4163,6 @@ def test_tui_planned_task_refresher_emits_recovery_snapshot_after_remote_poll_er
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             display_mode="tui",
         ),
@@ -4478,15 +4229,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         lambda: "issue-14-report-parsing",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "011-issue.md"
     issue_text = "# Issue 11: Isolate OpenCode backend\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -4839,8 +4587,6 @@ def test_run_iteration_reloads_issue_section_before_review(
         lambda: "issue-18-stage-contracts",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "018-issue.md"
     issue_text = "\n".join(
         [
@@ -4854,7 +4600,6 @@ def test_run_iteration_reloads_issue_section_before_review(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -4922,8 +4667,6 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
     issue_file.parent.mkdir(parents=True, exist_ok=True)
     issue_file.write_text(
@@ -4946,7 +4689,6 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     backend = FakeBackend(
@@ -5014,15 +4756,12 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     backend = FakeBackend(
@@ -5069,15 +4808,12 @@ def test_run_iteration_without_quality_gates_keeps_default_behavior(
         raise AssertionError("quality gates should not run by default")
 
     monkeypatch.setattr("jeeves_core.loop.subprocess.run", fail_if_gate_runs)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     backend = FakeBackend(
@@ -5133,15 +4869,12 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
         return 0, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         quality_gates=("poetry run pytest", "poetry run mypy"),
     )
@@ -5237,15 +4970,12 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
         return 1, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         quality_gates=("poetry run pytest",),
     )
@@ -5336,8 +5066,6 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
         raise InterruptedRunError(stage="quality_gates", teardown_caused=True)
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", interrupting_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "080-issue.md"
     issue_text = (
         "# Issue 80: Make quality gates cancellable during TUI quit\n"
@@ -5347,7 +5075,6 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         quality_gates=("poetry run pytest",),
     )
@@ -5577,15 +5304,12 @@ def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         budgets=BudgetConfig(max_stage_tokens=2),
     )
@@ -5641,15 +5365,12 @@ def test_run_iteration_stops_when_run_token_budget_is_exceeded(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         budgets=BudgetConfig(max_run_tokens=2),
     )
@@ -5698,15 +5419,12 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         budgets=BudgetConfig(max_run_cost=0.00002, token_price_per_million=2.0),
     )
@@ -5757,15 +5475,12 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -5832,15 +5547,12 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -5910,15 +5622,12 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -5951,8 +5660,6 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
             str(issue_file),
             "--max-run-tokens",
             "2",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -5974,7 +5681,6 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
     resumed_config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -6025,15 +5731,12 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -6068,8 +5771,6 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
             str(issue_file),
             "--max-run-tokens",
             "10",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -6091,7 +5792,6 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
     resumed_config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -6143,8 +5843,6 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
 def test_run_loop_resume_reuses_provider_backed_lock_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
     issue_file.parent.mkdir(parents=True, exist_ok=True)
     issue_text = "\n".join(
@@ -6160,7 +5858,6 @@ def test_run_loop_resume_reuses_provider_backed_lock_identity(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     manifest = RunManifest(
@@ -6239,15 +5936,12 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -6309,15 +6003,12 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
         lambda: "issue-23-run-manifest-review-fix",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "023-issue.md"
     issue_text = "# Issue 23: Add run manifest\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -6376,15 +6067,12 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
         lambda: "issue-25-failure-classification",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -6445,15 +6133,12 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
         "jeeves_core.loop.current_git_context",
         lambda: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "023-issue.md"
     issue_text = "# Issue 23: Add run manifest\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -6507,8 +6192,6 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         lambda: "issue-12-loop-entrypoint",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue_file = tmp_path / "012-issue.md"
     first_issue_text = (
         "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
@@ -6522,7 +6205,6 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     config = make_config(
         issues_file=first_issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         model="openai/gpt-5.4",
         debug=False,
         keep_temp=False,
@@ -6608,8 +6290,6 @@ def test_main_emits_observer_events_for_successful_iteration(
         "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n"
@@ -6712,7 +6392,7 @@ def test_main_emits_observer_events_for_successful_iteration(
     monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     result = main(
-        ["--issues-file", str(issue_file), str(instruction_file)],
+        ["--issues-file", str(issue_file)],
         observer=observer,
     )
 
@@ -6755,9 +6435,6 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "073-issue.md"
     issue_file.write_text(
         "# Issue 73: Wait for issue\n"
@@ -6769,7 +6446,6 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,
@@ -6861,15 +6537,11 @@ def test_run_loop_waits_for_issue_added_to_issues_dir(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
     config = make_config(
         issues_file=None,
         issues_dir=issues_dir,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,
@@ -6957,9 +6629,6 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "073-issue.md"
     issue_file.write_text(
         "# Issue 73: First issue\n"
@@ -6971,7 +6640,6 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,
@@ -7097,9 +6765,6 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "073-locked.md"
     issue_file.write_text(
         "# Issue 73: Locked issue\n"
@@ -7111,7 +6776,6 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,
@@ -7199,15 +6863,13 @@ def test_run_loop_waits_with_provider_description_for_remote_source(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
             issues_dir=None,
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file),
+        runtime=RuntimeConfig(),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
     manifest = RunManifest(
@@ -7254,15 +6916,13 @@ def test_run_loop_waits_after_remote_poll_error_without_leaking_tokens(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = Config(
         issue_source=IssueSourceConfig(
             issues_file=None,
             issues_dir=None,
             github=GitHubIssueSourceConfig(repo="acme/widgets"),
         ),
-        runtime=RuntimeConfig(instruction_file=instruction_file),
+        runtime=RuntimeConfig(),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
     manifest = RunManifest(
@@ -7317,9 +6977,6 @@ def test_main_marks_idle_wait_interrupt_as_interrupted(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "073-idle.md"
     issue_file.write_text(
         "# Issue 73: Idle only\n"
@@ -7348,7 +7005,7 @@ def test_main_marks_idle_wait_interrupt_as_interrupted(
 
     with pytest.raises(SystemExit) as excinfo:
         main(
-            ["--issues-file", str(issue_file), str(instruction_file)],
+            ["--issues-file", str(issue_file)],
             observer=observer,
         )
 
@@ -7368,9 +7025,6 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
         "jeeves_core.loop.current_git_branch", lambda *_args: "issue-45-tui-runtime"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "045-issue.md"
     issue_file.write_text(
         "# Issue 45: Integrate TUI with harness runtime\n"
@@ -7493,7 +7147,7 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
     monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
 
     result = main(
-        ["--issues-file", str(issue_file), "--tui", str(instruction_file)],
+        ["--issues-file", str(issue_file), "--tui"],
         observer=observer,
     )
 
@@ -7522,7 +7176,6 @@ def test_tui_mode_prints_final_failure_after_app_exit(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -7589,7 +7242,6 @@ def test_run_with_tui_cancels_and_waits_when_app_exits_without_quit_request(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -7669,7 +7321,6 @@ def test_tui_quit_requests_cancel_active_worker(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -7728,7 +7379,6 @@ def test_run_with_tui_cleanup_after_quit_request_requests_cancel_once(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -7820,7 +7470,6 @@ def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -7921,7 +7570,6 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8002,7 +7650,6 @@ def test_run_with_tui_ctrl_q_does_not_deadlock_when_worker_dispatch_blocks(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8096,7 +7743,6 @@ def test_run_with_tui_returns_completed_worker_result_after_app_exit(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8165,7 +7811,6 @@ def test_run_with_tui_reraises_unexpected_worker_error_after_app_exit(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8228,7 +7873,6 @@ def test_run_with_tui_preserves_app_error_over_teardown_worker_interrupt(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8288,7 +7932,6 @@ def test_run_with_tui_preserves_real_worker_error_over_app_error(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8345,7 +7988,6 @@ def test_run_with_tui_preserves_real_worker_interrupt_over_app_error(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8433,7 +8075,6 @@ def test_run_with_tui_preserves_worker_interrupt_during_inflight_cancel(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8504,7 +8145,6 @@ def test_run_with_tui_preserves_app_error_when_worker_interrupts_after_requested
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8582,7 +8222,6 @@ def test_run_with_tui_preserves_real_worker_interrupt_if_catch_delayed_until_req
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8663,15 +8302,12 @@ def test_run_with_tui_preserves_app_error_over_stage_interrupt_from_backend_canc
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "062-issue.md"
     issue_text = "# Issue 62: Exit Jeeves loop when TUI exits\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         display_mode="tui",
     )
@@ -8744,7 +8380,6 @@ def test_tui_worker_suppression_does_not_swallow_main_thread_output(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         display_mode="tui",
     )
@@ -8841,15 +8476,12 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
         return 1, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_text = "# Issue 38: Add harness UI observer events\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         quality_gates=("poetry run pytest",),
     )
@@ -8897,8 +8529,6 @@ def test_main_emits_single_failure_event_for_loop_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -8953,7 +8583,7 @@ def test_main_emits_single_failure_event_for_loop_failure(
 
     with pytest.raises(SystemExit):
         main(
-            ["--issues-file", str(issue_file), str(instruction_file)],
+            ["--issues-file", str(issue_file)],
             observer=observer,
         )
 
@@ -8969,8 +8599,6 @@ def test_main_emits_top_level_failure_event_for_resume_validation_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -8983,8 +8611,6 @@ def test_main_emits_top_level_failure_event_for_resume_validation_failure(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -9018,8 +8644,6 @@ def test_main_emits_top_level_failure_event_for_backend_startup_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -9041,7 +8665,7 @@ def test_main_emits_top_level_failure_event_for_backend_startup_error(
 
     with pytest.raises(SystemExit):
         main(
-            ["--issues-file", str(issue_file), str(instruction_file)],
+            ["--issues-file", str(issue_file)],
             observer=observer,
         )
 
@@ -9066,15 +8690,12 @@ def test_run_iteration_emits_interruption_event_without_opencode(
         "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_text = "# Issue 38: Add harness UI observer events\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
     )
@@ -9112,8 +8733,6 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -9126,7 +8745,7 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
 
     with pytest.raises(SystemExit) as excinfo:
         main(
-            ["--issues-file", str(issue_file), str(instruction_file)],
+            ["--issues-file", str(issue_file)],
             observer=ExplodingObserver(),
         )
 
@@ -9140,8 +8759,6 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
 def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -9189,7 +8806,6 @@ def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal
                 "--issues-file",
                 str(issue_file),
                 "--dry-run",
-                str(instruction_file),
             ],
             observer=ExplodingObserver(),
         )
@@ -9206,8 +8822,6 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "030-issue.md"
     issue_file.write_text(
         "\n".join(
@@ -9225,7 +8839,6 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
     )
@@ -9296,8 +8909,6 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "094-remote.md"
     issue_text = (
         "# Issue 94: Remote provider identity\n"
@@ -9309,7 +8920,6 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
     )
@@ -9420,8 +9030,6 @@ def test_run_loop_resumes_when_implementation_never_started(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -9433,7 +9041,6 @@ def test_run_loop_resumes_when_implementation_never_started(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -9444,8 +9051,6 @@ def test_run_loop_resumes_when_implementation_never_started(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -9511,8 +9116,6 @@ def test_run_loop_resumes_review_after_completed_implementation(
         "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -9524,7 +9127,6 @@ def test_run_loop_resumes_review_after_completed_implementation(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -9535,8 +9137,6 @@ def test_run_loop_resumes_review_after_completed_implementation(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -9623,17 +9223,12 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
         "jeeves_core.loop.current_git_branch", lambda: "issue-89-resume"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
-    issue_text = (
-        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n"
-    )
+    issue_text = "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -9644,8 +9239,6 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -9733,20 +9326,16 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "089-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -9799,20 +9388,16 @@ def test_resume_manifest_keeps_issue_source_auth_unredacted_for_resume(
     tmp_path: Path,
 ) -> None:
     issue_file = tmp_path / "089-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
         redactor=cli_module.build_redactor((r"TOPSECRET-\d+",)),
@@ -9860,20 +9445,16 @@ def test_main_resume_keeps_issue_source_auth_when_rehydrating_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "089-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
         encoding="utf-8",
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
         redactor=cli_module.build_redactor((r"TOPSECRET-\d+",)),
@@ -9933,8 +9514,6 @@ def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matche
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "\n".join(
@@ -9950,7 +9529,6 @@ def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matche
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -9961,8 +9539,6 @@ def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matche
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10002,8 +9578,6 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "# Issue 24: Add resumable runs\n- **Status**: Open\n",
@@ -10017,7 +9591,6 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     config = make_config(
         issues_file=moved_issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10028,8 +9601,6 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10061,8 +9632,6 @@ def test_validate_resume_plan_allows_worktree_execution_path_when_original_match
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -10078,7 +9647,6 @@ def test_validate_resume_plan_allows_worktree_execution_path_when_original_match
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10090,8 +9658,6 @@ def test_validate_resume_plan_allows_worktree_execution_path_when_original_match
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10119,8 +9685,6 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -10136,7 +9700,6 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10148,8 +9711,6 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10181,8 +9742,6 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "# Issue 24: Add resumable runs\n- **Status**: Open\n",
@@ -10191,7 +9750,6 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10202,8 +9760,6 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10244,8 +9800,6 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -10265,12 +9819,10 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
     manifest, _issue_index, workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-selected-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text=issue_text,
     )
     config = make_github_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
     )
     claim_calls: list[IssueProviderRef] = []
@@ -10344,8 +9896,6 @@ def test_validate_resume_plan_refuses_remote_selected_resume_when_claim_label_re
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -10355,15 +9905,12 @@ def test_validate_resume_plan_refuses_remote_selected_resume_when_claim_label_re
     manifest, _issue_index, _workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-selected-unclaimed-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text=(
-            "# Issue acme/widgets#95: Resume remote issue\n\n"
-            "- **Status**: Open\n"
+            "# Issue acme/widgets#95: Resume remote issue\n\n- **Status**: Open\n"
         ),
     )
     config = make_github_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
     )
     monkeypatch.setattr(
@@ -10391,8 +9938,6 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
         "jeeves_core.loop.current_git_branch", lambda *_args: "issue-95-remote-review"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -10413,7 +9958,6 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
     manifest, issue_index, workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-review-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text=issue_text,
     )
@@ -10450,7 +9994,6 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
     )
     manifest.record_issue_state(issue_index, "implementation_done")
     config = make_github_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
     )
     requests: list[AgentRequest] = []
@@ -10508,8 +10051,6 @@ def test_validate_resume_plan_refuses_remote_resume_without_provider_credentials
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -10519,12 +10060,10 @@ def test_validate_resume_plan_refuses_remote_resume_without_provider_credentials
     manifest, _issue_index, _workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-missing-creds-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text="# Issue acme/widgets#97: Missing creds\n\n- **Status**: Open\n",
     )
     config = make_github_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
         token_env="JEEVES_TEST_GITHUB_TOKEN_MISSING",
     )
@@ -10545,8 +10084,6 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -10556,12 +10093,10 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
     manifest, _issue_index, _workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-done-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text="# Issue acme/widgets#98: Done remotely\n\n- **Status**: Open\n",
     )
     config = make_github_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
     )
     monkeypatch.setattr(
@@ -10587,8 +10122,6 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_ref = make_provider_ref(
         provider_name="jira",
         provider_source="https://jira.example.com",
@@ -10598,7 +10131,6 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
     manifest, _issue_index, _workfile = create_remote_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "remote-jira-http-error-run",
-        instruction_file=instruction_file,
         issue_ref=issue_ref,
         issue_text="# Issue APP-98: Jira resume issue\n\n- **Status**: Open\n",
     )
@@ -10611,7 +10143,6 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
     issue_entry["source_url"] = "https://jira.example.com/browse/APP-98"
     manifest._write()
     config = make_jira_resume_config(
-        instruction_file=instruction_file,
         resume_manifest=manifest.path,
     )
     monkeypatch.setenv("JIRA_EMAIL", "jira@example.com")
@@ -10636,8 +10167,7 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
 
     assert error.value.classification == "request_failed"
     assert error.value.detail == (
-        "JIRA provider request failed HTTP 503: "
-        "JIRA request failed with HTTP 503"
+        "JIRA provider request failed HTTP 503: JIRA request failed with HTTP 503"
     )
 
 
@@ -10649,8 +10179,6 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -10685,7 +10213,6 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10697,8 +10224,6 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10784,8 +10309,6 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -10820,7 +10343,6 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10832,8 +10354,6 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -10909,8 +10429,6 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -10945,7 +10463,6 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -10957,8 +10474,6 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11039,8 +10554,6 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
         "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -11071,7 +10584,6 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11083,8 +10595,6 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11195,8 +10705,6 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
         "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -11227,7 +10735,6 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11239,8 +10746,6 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11347,8 +10852,6 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
         return 0, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = (
         "# Issue 27: Add harness-owned quality gates\n"
@@ -11360,7 +10863,6 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11376,8 +10878,6 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
             "poetry run pytest",
             "--quality-gate",
             "poetry run mypy",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11497,8 +10997,6 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
         return 1, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = (
         "# Issue 27: Add harness-owned quality gates\n"
@@ -11510,7 +11008,6 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11524,8 +11021,6 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
             str(issue_file),
             "--quality-gate",
             "poetry run pytest",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11642,8 +11137,6 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = (
         "# Issue 27: Add harness-owned quality gates\n"
@@ -11655,7 +11148,6 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11669,8 +11161,6 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
             str(issue_file),
             "--quality-gate",
             "poetry run pytest",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11800,15 +11290,12 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
         "run_quality_gate_command",
         interrupting_run_quality_gate,
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "027-issue.md"
     issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -11824,8 +11311,6 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
             "poetry run pytest",
             "--quality-gate",
             "poetry run mypy",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -11983,15 +11468,12 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
         "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -12005,8 +11487,6 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
             str(issue_file),
             "--max-run-tokens",
             "2",
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -12097,8 +11577,6 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
         "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -12110,7 +11588,6 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -12121,8 +11598,6 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -12241,15 +11716,12 @@ def test_validate_resume_plan_allows_detached_head_review_resume(
             repository_root == tmp_path and branch == "issue-24-resume"
         ),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "024-issue.md"
     issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         keep_temp=True,
         resume_manifest=tmp_path / "run-manifest.json",
@@ -12260,8 +11732,6 @@ def test_validate_resume_plan_allows_detached_head_review_resume(
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -12336,18 +11806,14 @@ def test_main_refuses_unsafe_resume_without_starting_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "024-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -12392,18 +11858,14 @@ def test_main_refuses_resume_from_failed_stage_without_starting_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "024-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_text = "# Issue 24: Add resumable runs\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
             "--issues-file",
             str(issue_file),
-            str(instruction_file),
-            "1",
         ],
         repository_root=tmp_path,
     )
@@ -12473,15 +11935,12 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
         lambda: "issue-22-stage-state-machine",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -12566,15 +12025,12 @@ def test_run_iteration_classifies_missing_report_separately_from_backend_failure
         lambda: "issue-25-failure-classification",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -12625,15 +12081,12 @@ def test_run_iteration_classifies_backend_start_failure_separately_from_run_fail
         lambda: "issue-25-failure-classification",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -12675,13 +12128,10 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue_file = tmp_path / "023-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 23: Add run manifest\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=2,
         model="openai/gpt-5.4",
         debug=False,
@@ -12734,7 +12184,6 @@ def test_main_creates_run_manifest_with_command_line_inputs(
             [
                 "--issues-file",
                 "docs/issues/023-add-run-manifest.md",
-                "instructions.md",
                 "2",
             ]
         )
@@ -12753,7 +12202,6 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     assert manifest["command_line_inputs"] == [
         "--issues-file",
         "docs/issues/023-add-run-manifest.md",
-        "instructions.md",
         "2",
     ]
     assert manifest["completed_iterations"] == 2
@@ -12778,15 +12226,12 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
         lambda: "issue-22-stage-state-machine",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -12850,15 +12295,12 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
         lambda: "issue-22-stage-state-machine",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -12915,15 +12357,12 @@ def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
         lambda: "issue-22-stage-state-machine",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13016,7 +12455,6 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13098,7 +12536,6 @@ def test_opencode_backend_suppresses_direct_web_url_output_while_tui_is_active(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13171,7 +12608,6 @@ def test_opencode_runner_terminates_active_process_on_keyboard_interrupt(
     config = make_config(
         issues_file=tmp_path / "issues.md",
         issues_dir=None,
-        instruction_file=tmp_path / "instructions.md",
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13202,15 +12638,12 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     issue_file = tmp_path / "016-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text(
         "# Issue 16: Add graceful interrupt cleanup\n", encoding="utf-8"
     )
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13296,13 +12729,10 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "025-issue.md"
-    instruction_file = tmp_path / "instructions.md"
     issue_file.write_text("# Issue 25: Add failure classification\n", encoding="utf-8")
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13371,15 +12801,12 @@ def test_run_iteration_fails_with_missing_required_report_field(
         lambda: "issue-14-report-parsing",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13454,15 +12881,12 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
         lambda: "issue-14-report-parsing",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13498,8 +12922,6 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
         "jeeves_core.loop.resolve_repository_commit",
         lambda _root, commit: commit,
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     source_issue_file = tmp_path / "091-source.md"
     source_issue_text = "# Issue 91: Remote task\n- **Status**: Open\n"
     source_issue_file.write_text(source_issue_text, encoding="utf-8")
@@ -13515,7 +12937,6 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     config = make_config(
         issues_file=source_issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
     )
     requests: list[AgentRequest] = []
@@ -13596,8 +13017,6 @@ def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it
             implementation_commit: implementation_commit,
         }.get(commit),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
         "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
@@ -13606,7 +13025,6 @@ def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13675,8 +13093,6 @@ def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head
             short_commit: implementation_commit,
         }.get(commit),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
         "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
@@ -13685,7 +13101,6 @@ def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13749,8 +13164,6 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
             implementation_commit: implementation_commit,
         }.get(commit),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
         "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
@@ -13759,7 +13172,6 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13832,8 +13244,6 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
             state["commit"]: state["commit"],
         }.get(commit),
     )
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "046-issue.md"
     issue_text = (
         "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
@@ -13842,7 +13252,6 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13933,15 +13342,12 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
         lambda: "issue-14-report-parsing",
     )
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
         iterations=1,
         model="openai/gpt-5.4",
         debug=False,
@@ -13985,8 +13391,6 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     first_issue_file = tmp_path / "089-first.md"
     first_issue_text = "# Issue 89: Claimed elsewhere\n- **Status**: Open\n"
     first_issue_file.write_text(first_issue_text, encoding="utf-8")
@@ -13996,7 +13400,6 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
     config = make_config(
         issues_file=first_issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,
@@ -14063,15 +13466,12 @@ def test_run_iteration_fails_when_provider_claim_errors_before_backend(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Claim failure\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     backend = FakeBackend([], reports=[])
 
@@ -14106,15 +13506,12 @@ def test_run_iteration_calls_provider_completion_after_successful_review(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Completion success\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     complete_calls = 0
     backend = FakeBackend(
@@ -14168,15 +13565,12 @@ def test_run_iteration_leaves_claim_in_place_when_stage_fails(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Failed implementation\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     complete_calls = 0
     backend = FakeBackend(
@@ -14219,15 +13613,12 @@ def test_run_iteration_leaves_claim_in_place_when_interrupted(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Interrupted implementation\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     complete_calls = 0
 
@@ -14260,15 +13651,12 @@ def test_run_iteration_surfaces_provider_completion_failure(
 ) -> None:
     monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
     monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    instruction_file = tmp_path / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Completion failure\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
-        instruction_file=instruction_file,
     )
     manifest = RunManifest(
         tmp_path,

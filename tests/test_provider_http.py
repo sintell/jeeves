@@ -59,8 +59,9 @@ def make_http_error(
     )
 
 
-def test_provider_http_get_json_supports_fake_transport_and_special_url_segments(
-) -> None:
+def test_provider_http_get_json_supports_fake_transport_and_special_url_segments() -> (
+    None
+):
     transport = FakeTransport(
         FakeResponse(
             status=200,

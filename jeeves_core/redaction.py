@@ -56,10 +56,7 @@ _SENSITIVE_HEADER_VALUE_RE = re.compile(
 
 def _replace_assignment(match: re.Match[str]) -> str:
     quote = match.group("quote")
-    return (
-        f"{match.group('name')}{match.group('spacing')}"
-        f"{quote}{REDACTED_TEXT}{quote}"
-    )
+    return f"{match.group('name')}{match.group('spacing')}{quote}{REDACTED_TEXT}{quote}"
 
 
 def _replace_url_credentials(match: re.Match[str]) -> str:

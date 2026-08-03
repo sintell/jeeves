@@ -604,6 +604,7 @@ def test_planned_issue_snapshot_skips_terminal_status_without_review_note(
         "# Issue 3: Open task",
     ]
 
+
 def test_local_markdown_issue_provider_supports_single_file_and_directory(
     tmp_path: Path,
 ) -> None:
@@ -794,13 +795,17 @@ def test_materialize_remote_issue_work_context_creates_resume_safe_workfile(
         - **Problem**: Remote issue body stays read-only.
         """
     ).lstrip("\n")
-    assert first_context.workfile_path.read_text(encoding="utf-8").count(
-        SYNTHETIC_ACCEPTANCE_TEXT
-    ) == 1
+    assert (
+        first_context.workfile_path.read_text(encoding="utf-8").count(
+            SYNTHETIC_ACCEPTANCE_TEXT
+        )
+        == 1
+    )
 
 
-def test_synthesize_issue_document_acceptance_keeps_existing_section_and_preamble(
-) -> None:
+def test_synthesize_issue_document_acceptance_keeps_existing_section_and_preamble() -> (
+    None
+):
     original = textwrap.dedent(
         """
         Intro text.
@@ -943,8 +948,10 @@ class FakeForgejoTransport:
     ) -> None:
         self._responses: dict[tuple[str, str], list[JsonResponse]] = {}
         for key, value in responses.items():
-            if isinstance(value, list) and value and all(
-                isinstance(item, JsonResponse) for item in value
+            if (
+                isinstance(value, list)
+                and value
+                and all(isinstance(item, JsonResponse) for item in value)
             ):
                 self._responses[key] = [
                     item for item in value if isinstance(item, JsonResponse)
@@ -1272,8 +1279,7 @@ def forgejo_issue_payload(
         "state": "open",
         "body": body,
         "labels": [
-            {"id": index + 1, "name": label}
-            for index, label in enumerate(labels)
+            {"id": index + 1, "name": label} for index, label in enumerate(labels)
         ],
     }
     if include_pull_request:
@@ -1324,7 +1330,10 @@ def test_forgejo_provider_lists_eligible_issues_and_materializes_workfile(
     issues = provider.list_open_issues()
 
     assert [issue.number for issue in issues] == [101]
-    assert issues[0].issue_ref.provider_source == "https://forgejo.example.com/acme/widgets"
+    assert (
+        issues[0].issue_ref.provider_source
+        == "https://forgejo.example.com/acme/widgets"
+    )
     assert issues[0].issue_ref.native_issue_id == "101"
     assert issues[0].display_ref == "forgejo.example.com/acme/widgets#101"
     assert provider.issue_file(issues[0]) == (
@@ -1556,8 +1565,7 @@ def test_forgejo_issue_source_selection_uses_provider_identity(
     )
     assert selection.issue_ref.native_issue_id == "401"
     assert (
-        planned[0].heading
-        == "# Issue forgejo.example.com/acme/widgets#401: Ship fix"
+        planned[0].heading == "# Issue forgejo.example.com/acme/widgets#401: Ship fix"
     )
 
 
@@ -1643,8 +1651,7 @@ def make_jira_provider(
     )
 
 
-def test_jira_provider_fetches_paginated_eligible_issues_and_materializes_plain_text(
-) -> None:
+def test_jira_provider_fetches_paginated_eligible_issues_plain_text() -> None:
     transport = FakeJiraTransport(
         {
             ("GET", "rest/api/3/search"): [
@@ -1727,8 +1734,9 @@ def test_jira_provider_fetches_paginated_eligible_issues_and_materializes_plain_
     assert "Define acceptance criteria locally before implementation." in materialized
 
 
-def test_jira_provider_materializes_missing_description_with_synthetic_acceptance(
-) -> None:
+def test_jira_provider_materializes_missing_description_with_synthetic_acceptance() -> (
+    None
+):
     transport = FakeJiraTransport({})
     provider = make_jira_provider(transport)
     issue = provider.get_issue  # keep type-checker happy about provider construction
@@ -1759,8 +1767,9 @@ def test_jira_provider_materializes_missing_description_with_synthetic_acceptanc
     assert "Define acceptance criteria locally before implementation." in materialized
 
 
-def test_jira_provider_materializes_structured_description_and_reuses_checklist(
-) -> None:
+def test_jira_provider_materializes_structured_description_and_reuses_checklist() -> (
+    None
+):
     transport = FakeJiraTransport({})
     provider = make_jira_provider(transport)
     issue = provider._issue_from_api(
@@ -1795,8 +1804,7 @@ def test_jira_provider_materializes_structured_description_and_reuses_checklist(
                                                 {
                                                     "type": "text",
                                                     "text": (
-                                                        "Keep existing checklist "
-                                                        "item"
+                                                        "Keep existing checklist item"
                                                     ),
                                                 }
                                             ],
@@ -1849,8 +1857,7 @@ def test_jira_provider_materializes_structured_description_and_reuses_checklist(
     assert "  - [x] Verify completed checklist item" in materialized
     assert "  - [ ] Save draft works after refresh" in materialized
     assert (
-        "Define acceptance criteria locally before implementation."
-        not in materialized
+        "Define acceptance criteria locally before implementation." not in materialized
     )
 
 
@@ -1943,7 +1950,7 @@ def test_jira_provider_completion_removes_claim_and_adds_done() -> None:
                     ]
                 }
             },
-        )
+        ),
     ]
 
 

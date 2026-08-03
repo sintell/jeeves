@@ -5,8 +5,9 @@ from pathlib import Path
 from jeeves_core.tempfiles import make_temp_dir
 
 
-def test_make_temp_dir_removes_directory_after_context_when_keep_temp_is_false(
-) -> None:
+def test_make_temp_dir_removes_directory_after_context_when_keep_temp_is_false() -> (
+    None
+):
     tmp_path: Path | None = None
 
     with make_temp_dir(keep_temp=False) as created:
@@ -21,8 +22,9 @@ def test_make_temp_dir_removes_directory_after_context_when_keep_temp_is_false(
     assert not tmp_path.exists()
 
 
-def test_make_temp_dir_preserves_directory_after_context_when_keep_temp_is_true(
-) -> None:
+def test_make_temp_dir_preserves_directory_after_context_when_keep_temp_is_true() -> (
+    None
+):
     tmp_path: Path | None = None
 
     with make_temp_dir(keep_temp=True) as created:

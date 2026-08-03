@@ -107,8 +107,7 @@ def validate_implementation_postconditions(
                 status="passed",
                 category="reported_commit_exists",
                 message=(
-                    "reported commit exists in repository: "
-                    f"{report.commit.strip()}"
+                    f"reported commit exists in repository: {report.commit.strip()}"
                 ),
             )
         )
@@ -203,8 +202,7 @@ def validate_review_postconditions(
                 status="failed",
                 category="implementation_commit_missing",
                 message=(
-                    "manifest is missing implementation commit for review "
-                    "validation"
+                    "manifest is missing implementation commit for review validation"
                 ),
             )
         )

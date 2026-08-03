@@ -191,7 +191,7 @@ def _format_startup_lock_audit_entry(lock: InspectedIssueLock) -> str:
     issue_label = lock.record.display_label
     workfile_label = format_path(Path(lock.record.issue_file))
     return (
-        f"- {lock_label}: issue \"{issue_label}\" run "
+        f'- {lock_label}: issue "{issue_label}" run '
         f"{lock.record.run_id} pid {lock.record.process_id} host "
         f"{lock.record.hostname} started {lock.record.started_at} "
         f"artifact {artifact_label} workfile {workfile_label}; {stale_reason}"
@@ -505,7 +505,6 @@ def _config_from_resume_manifest(
         resumed = _parse_config_args(
             resume_args,
             base_dir=manifest.cwd,
-            allow_legacy_iterations=True,
         )
     except argparse.ArgumentError as error:
         on_error(str(error))
@@ -522,7 +521,6 @@ def _config_from_resume_manifest(
     return Config(
         issue_source=issue_source,
         runtime=RuntimeConfig(
-            instruction_file=resumed.runtime.instruction_file,
             debug=resumed.runtime.debug,
             keep_temp=resumed.runtime.keep_temp,
             display_mode=resumed.runtime.display_mode,
@@ -700,19 +698,6 @@ def _resolve_path_arg(value: str, *, base_dir: Path | None) -> Path:
     return (base_dir / path).resolve()
 
 
-def _parse_optional_legacy_iteration(
-    path_args: list[str],
-    *,
-    allow_legacy_iterations: bool,
-) -> None:
-    if not allow_legacy_iterations or len(path_args) != 2:
-        raise argparse.ArgumentError(None, "expected INSTRUCTION_FILE")
-    try:
-        positive_int(path_args[1])
-    except argparse.ArgumentTypeError as error:
-        raise argparse.ArgumentError(None, f"argument ITERATIONS: {error}") from error
-
-
 def _provider_args_present(args: argparse.Namespace, prefix: str) -> bool:
     for suffix in (
         "repo",
@@ -738,8 +723,7 @@ def _build_issue_source_config(
     args: argparse.Namespace,
     *,
     base_dir: Path | None,
-    allow_legacy_iterations: bool,
-) -> tuple[IssueSourceConfig, Path]:
+) -> IssueSourceConfig:
     issues_file = args.issues_file
     issues_dir = args.issues_dir
 
@@ -778,18 +762,9 @@ def _build_issue_source_config(
         )
 
     if issues_file is not None or issues_dir is not None:
-        if len(path_args) == 1:
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        else:
-            _parse_optional_legacy_iteration(
-                path_args,
-                allow_legacy_iterations=allow_legacy_iterations,
-            )
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        return (
-            IssueSourceConfig(issues_file=issues_file, issues_dir=issues_dir),
-            instruction_file,
-        )
+        if path_args:
+            raise argparse.ArgumentError(None, "expected no positional arguments")
+        return IssueSourceConfig(issues_file=issues_file, issues_dir=issues_dir)
 
     if _provider_args_present(args, "github"):
         if args.github_repo is None:
@@ -797,27 +772,18 @@ def _build_issue_source_config(
                 None,
                 "--github-repo is required when configuring the GitHub provider",
             )
-        if len(path_args) == 1:
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        else:
-            _parse_optional_legacy_iteration(
-                path_args,
-                allow_legacy_iterations=allow_legacy_iterations,
-            )
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        return (
-            IssueSourceConfig(
-                issues_file=None,
-                issues_dir=None,
-                github=GitHubIssueSourceConfig(
-                    repo=args.github_repo,
-                    eligibility_labels=tuple(args.github_label or []),
-                    claim_label=args.github_claim_label or "jeeves/in-progress",
-                    done_label=args.github_done_label or "jeeves/done",
-                    token_env=args.github_token_env or "GITHUB_TOKEN",
-                ),
+        if path_args:
+            raise argparse.ArgumentError(None, "expected no positional arguments")
+        return IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(
+                repo=args.github_repo,
+                eligibility_labels=tuple(args.github_label or []),
+                claim_label=args.github_claim_label or "jeeves/in-progress",
+                done_label=args.github_done_label or "jeeves/done",
+                token_env=args.github_token_env or "GITHUB_TOKEN",
             ),
-            instruction_file,
         )
 
     if _provider_args_present(args, "forgejo"):
@@ -831,28 +797,19 @@ def _build_issue_source_config(
                 None,
                 "Forgejo provider requires " + " and ".join(missing),
             )
-        if len(path_args) == 1:
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        else:
-            _parse_optional_legacy_iteration(
-                path_args,
-                allow_legacy_iterations=allow_legacy_iterations,
-            )
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        return (
-            IssueSourceConfig(
-                issues_file=None,
-                issues_dir=None,
-                forgejo=ForgejoIssueSourceConfig(
-                    base_url=args.forgejo_base_url,
-                    repo=args.forgejo_repo,
-                    eligibility_labels=tuple(args.forgejo_label or []),
-                    claim_label=args.forgejo_claim_label or "jeeves/in-progress",
-                    done_label=args.forgejo_done_label or "jeeves/done",
-                    token_env=args.forgejo_token_env or "FORGEJO_TOKEN",
-                ),
+        if path_args:
+            raise argparse.ArgumentError(None, "expected no positional arguments")
+        return IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            forgejo=ForgejoIssueSourceConfig(
+                base_url=args.forgejo_base_url,
+                repo=args.forgejo_repo,
+                eligibility_labels=tuple(args.forgejo_label or []),
+                claim_label=args.forgejo_claim_label or "jeeves/in-progress",
+                done_label=args.forgejo_done_label or "jeeves/done",
+                token_env=args.forgejo_token_env or "FORGEJO_TOKEN",
             ),
-            instruction_file,
         )
 
     if _provider_args_present(args, "jira"):
@@ -866,58 +823,29 @@ def _build_issue_source_config(
                 None,
                 "JIRA provider requires " + " and ".join(missing),
             )
-        if len(path_args) == 1:
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        else:
-            _parse_optional_legacy_iteration(
-                path_args,
-                allow_legacy_iterations=allow_legacy_iterations,
-            )
-            instruction_file = _resolve_path_arg(path_args[0], base_dir=base_dir)
-        return (
-            IssueSourceConfig(
-                issues_file=None,
-                issues_dir=None,
-                jira=JiraIssueSourceConfig(
-                    base_url=args.jira_base_url,
-                    jql=args.jira_jql,
-                    eligibility_labels=tuple(args.jira_label or []),
-                    claim_label=args.jira_claim_label or "jeeves-in-progress",
-                    done_label=args.jira_done_label or "jeeves-done",
-                    bearer_token_env=(
-                        args.jira_bearer_token_env or "JIRA_BEARER_TOKEN"
-                    ),
-                    username_env=args.jira_username_env or "JIRA_EMAIL",
-                    token_env=args.jira_token_env or "JIRA_TOKEN",
-                ),
+        if path_args:
+            raise argparse.ArgumentError(None, "expected no positional arguments")
+        return IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            jira=JiraIssueSourceConfig(
+                base_url=args.jira_base_url,
+                jql=args.jira_jql,
+                eligibility_labels=tuple(args.jira_label or []),
+                claim_label=args.jira_claim_label or "jeeves-in-progress",
+                done_label=args.jira_done_label or "jeeves-done",
+                bearer_token_env=(args.jira_bearer_token_env or "JIRA_BEARER_TOKEN"),
+                username_env=args.jira_username_env or "JIRA_EMAIL",
+                token_env=args.jira_token_env or "JIRA_TOKEN",
             ),
-            instruction_file,
         )
 
-    if len(path_args) == 2:
-        return (
-            IssueSourceConfig(
-                issues_file=_resolve_path_arg(path_args[0], base_dir=base_dir),
-                issues_dir=None,
-            ),
-            _resolve_path_arg(path_args[1], base_dir=base_dir),
+    if len(path_args) == 1:
+        return IssueSourceConfig(
+            issues_file=_resolve_path_arg(path_args[0], base_dir=base_dir),
+            issues_dir=None,
         )
-    if allow_legacy_iterations and len(path_args) == 3:
-        try:
-            positive_int(path_args[2])
-        except argparse.ArgumentTypeError as error:
-            raise argparse.ArgumentError(
-                None,
-                f"argument ITERATIONS: {error}",
-            ) from error
-        return (
-            IssueSourceConfig(
-                issues_file=_resolve_path_arg(path_args[0], base_dir=base_dir),
-                issues_dir=None,
-            ),
-            _resolve_path_arg(path_args[1], base_dir=base_dir),
-        )
-    raise argparse.ArgumentError(None, "expected ISSUES_FILE INSTRUCTION_FILE")
+    raise argparse.ArgumentError(None, "expected ISSUES_FILE")
 
 
 def load_quality_gate_commands(path: Path) -> tuple[str, ...]:
@@ -941,12 +869,10 @@ def _parse_config_args(
     args: argparse.Namespace,
     *,
     base_dir: Path | None = None,
-    allow_legacy_iterations: bool = False,
 ) -> Config:
-    issue_source, instruction_file = _build_issue_source_config(
+    issue_source = _build_issue_source_config(
         args,
         base_dir=base_dir,
-        allow_legacy_iterations=allow_legacy_iterations,
     )
 
     quality_gates_file = args.quality_gates_file
@@ -969,7 +895,6 @@ def _parse_config_args(
     return Config(
         issue_source=issue_source,
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             debug=args.debug,
             keep_temp=args.keep_temp,
             display_mode=args.display_mode,
@@ -1567,9 +1492,7 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
         issue_source_ref = issue_work_context.source_display_ref
         workfile_path = issue_work_context.workfile_path
         selected_issue_text = issue_work_context.selected_issue_text or issue.text
-        _issue_heading, issue_title = issue_heading_title(
-            selected_issue_text
-        )
+        _issue_heading, issue_title = issue_heading_title(selected_issue_text)
 
     artifact_dir = config.runtime.dry_run_artifact_dir
     stages: list[DryRunStagePlan] = []
@@ -1674,14 +1597,14 @@ def parse_args(argv: list[str] | None = None) -> Config:
         prog=Path(sys.argv[0]).name,
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
-            "INSTRUCTION_FILE\n"
+            "\n"
             "       %(prog)s --github-repo OWNER/REPO [--github-label LABEL ...] "
-            "INSTRUCTION_FILE\n"
+            "\n"
             "       %(prog)s --forgejo-base-url URL --forgejo-repo OWNER/REPO "
-            "[--forgejo-label LABEL ...] INSTRUCTION_FILE\n"
+            "[--forgejo-label LABEL ...]\n"
             "       %(prog)s --jira-base-url URL --jira-jql JQL "
-            "[--jira-label LABEL ...] INSTRUCTION_FILE\n"
-            "       %(prog)s ISSUES_FILE INSTRUCTION_FILE\n"
+            "[--jira-label LABEL ...]\n"
+            "       %(prog)s ISSUES_FILE\n"
             "       %(prog)s --resume MANIFEST_PATH"
         ),
         description=(
@@ -1859,8 +1782,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
             or args.paths
         ):
             parser.error(
-                "--resume cannot be combined with issue source, instruction, "
-                "or iteration arguments"
+                "--resume cannot be combined with issue source or other "
+                "positional arguments"
             )
         manifest = load_resume_manifest(args.resume)
         return _config_from_resume_manifest(
@@ -1935,13 +1858,6 @@ def validate_config(config: Config) -> None:
     else:
         die("exactly one issue source/provider is required")
 
-    if not config.runtime.instruction_file.is_file() or not os.access(
-        config.runtime.instruction_file, os.R_OK
-    ):
-        die(
-            "instruction file is not readable: "
-            f"{format_path(config.runtime.instruction_file)}"
-        )
     if shutil.which("opencode") is None:
         die("opencode is not available on PATH")
 
@@ -2105,6 +2021,7 @@ def _run_configured_main(
                             and cancellation_handle.requested
                         ):
                             raise KeyboardInterrupt
+
                         def interruption_is_teardown_caused() -> bool:
                             return bool(
                                 cancellation_handle is not None

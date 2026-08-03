@@ -377,8 +377,6 @@ def build_provider_case(
     dry_run: bool = False,
     resume_manifest: Path | None = None,
 ) -> ProviderCase:
-    instruction_file = tmp_path / f"{provider_name}-instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     transport: Any
     if provider_name == "github":
         transport = GitHubMatrixTransport()
@@ -399,7 +397,6 @@ def build_provider_case(
                 ),
             ),
             runtime=RuntimeConfig(
-                instruction_file=instruction_file,
                 iterations=1,
                 keep_temp=True,
                 dry_run=dry_run,
@@ -427,7 +424,6 @@ def build_provider_case(
                 ),
             ),
             runtime=RuntimeConfig(
-                instruction_file=instruction_file,
                 iterations=1,
                 keep_temp=True,
                 dry_run=dry_run,
@@ -455,7 +451,6 @@ def build_provider_case(
                 ),
             ),
             runtime=RuntimeConfig(
-                instruction_file=instruction_file,
                 iterations=1,
                 keep_temp=True,
                 dry_run=dry_run,
@@ -479,7 +474,7 @@ def create_remote_resume_manifest(
         artifact_dir,
         cwd=tmp_path,
         execution_cwd=tmp_path,
-        command_line_inputs=[str(case.config.runtime.instruction_file)],
+        command_line_inputs=[],
         repository_root=tmp_path,
     )
     issue_index = manifest.record_issue_selection(
@@ -499,7 +494,9 @@ def create_remote_resume_manifest(
         initial_state="selected",
         selected_branch="main",
         selected_commit="abc123",
-        acceptance_criteria_items=parse_issue_text(case.selection.text).acceptance_criteria_items,
+        acceptance_criteria_items=parse_issue_text(
+            case.selection.text
+        ).acceptance_criteria_items,
     )
     return manifest, issue_index, workfile
 
@@ -523,7 +520,9 @@ def record_completed_implementation_stage(
         status="completed",
         returncode=0,
         final_report_text=None,
-        parsed_report=loop_module.parse_implementation_report(implementation_report(title)),
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report(title)
+        ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
     )
@@ -635,6 +634,7 @@ def test_remote_provider_matrix_failed_runs_leave_claim_label_in_place(
         )
         expected: type[BaseException] = SystemExit
     else:
+
         class InterruptingBackend:
             def run(self, request: AgentRequest) -> AgentResult:
                 del request

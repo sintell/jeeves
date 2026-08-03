@@ -213,12 +213,15 @@ def test_issue_lock_keys_provider_backed_issues_by_provider_identity(
     )
 
     assert first_lease.lock_path != second_lease.lock_path
-    assert manager.inspect_conflict(
-        issue_file=issue_file,
-        issue_title="Duplicate title",
-        owner=second_owner,
-        issue_ref=first_ref,
-    ) is not None
+    assert (
+        manager.inspect_conflict(
+            issue_file=issue_file,
+            issue_title="Duplicate title",
+            owner=second_owner,
+            issue_ref=first_ref,
+        )
+        is not None
+    )
     assert manager.release(first_lease) is True
     assert manager.release(second_lease) is True
 

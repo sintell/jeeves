@@ -160,9 +160,7 @@ def _task_scoped_entries(
 
     if isinstance(baseline, str) and baseline:
         target = (
-            review_commit
-            if isinstance(review_commit, str) and review_commit
-            else None
+            review_commit if isinstance(review_commit, str) and review_commit else None
         )
         if (
             target is None

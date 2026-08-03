@@ -78,12 +78,16 @@ class ForgejoIssueProvider:
         self._instance_url = _normalize_instance_url(config.forgejo.base_url)
         self._provider_source = _provider_source(self._instance_url, self._repo)
         self._display_source = _display_source(self._instance_url, self._repo)
-        self._client = client or transport or ProviderHttpClient(
-            base_url=_api_base_url(self._instance_url),
-            default_headers={
-                "Accept": "application/json",
-                "User-Agent": "jeeves",
-            },
+        self._client = (
+            client
+            or transport
+            or ProviderHttpClient(
+                base_url=_api_base_url(self._instance_url),
+                default_headers={
+                    "Accept": "application/json",
+                    "User-Agent": "jeeves",
+                },
+            )
         )
         self._workfile_root = (
             workfile_root.resolve()

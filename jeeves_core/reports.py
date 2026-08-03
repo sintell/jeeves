@@ -101,9 +101,7 @@ class ReportParseError(ValueError):
 
 
 class ReportValidationError(ValueError):
-    def __init__(
-        self, stage: str, field: str, expected: str, actual: str
-    ) -> None:
+    def __init__(self, stage: str, field: str, expected: str, actual: str) -> None:
         self.stage = stage
         self.field = field
         self.expected = expected

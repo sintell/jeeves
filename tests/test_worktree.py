@@ -134,16 +134,13 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
         "  - [ ] placeholder\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
-    instruction_file = repo / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-    git(repo, "add", "docs/issues", "instructions.md")
+    git(repo, "add", "docs/issues")
     git(repo, "commit", "-m", "add issue")
 
     worktree_root = tmp_path / "worktrees"
     config = Config(
         issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             debug=False,
             keep_temp=True,
@@ -288,9 +285,7 @@ def test_worktree_selection_skips_issue_completed_on_existing_branch(
         "  - [ ] Convert local issues\n",
         encoding="utf-8",
     )
-    instruction_file = repo / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
-    git(repo, "add", "docs/issues", "instructions.md")
+    git(repo, "add", "docs/issues")
     git(repo, "commit", "-m", "add provider issues")
 
     worktree_root = tmp_path / "worktrees"
@@ -314,7 +309,6 @@ def test_worktree_selection_skips_issue_completed_on_existing_branch(
     config = Config(
         issue_source=IssueSourceConfig(issues_file=None, issues_dir=issues_dir),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             worktree=WorktreeConfig(root_dir=worktree_root),
         ),
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),

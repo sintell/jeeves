@@ -73,12 +73,16 @@ class GitHubIssueProvider:
         self._config = config.github
         self._repo = config.github.repo
         self._token = os.environ.get(config.github.token_env)
-        self._client = client or transport or ProviderHttpClient(
-            base_url=config.github.api_base_url,
-            default_headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "jeeves",
-            },
+        self._client = (
+            client
+            or transport
+            or ProviderHttpClient(
+                base_url=config.github.api_base_url,
+                default_headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "jeeves",
+                },
+            )
         )
         self._workfile_root = (
             workfile_root.resolve()

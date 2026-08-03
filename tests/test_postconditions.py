@@ -24,11 +24,10 @@ from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.runlog import LogWriter
 
 
-def make_config(issue_file: Path, instruction_file: Path) -> Config:
+def make_config(issue_file: Path) -> Config:
     return Config(
         issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
         runtime=RuntimeConfig(
-            instruction_file=instruction_file,
             iterations=1,
             debug=False,
             keep_temp=False,
@@ -71,8 +70,7 @@ def test_validate_implementation_postconditions_allows_detached_head_branch_look
     repo = init_repo(tmp_path)
     issue_file = repo / "028-issue.md"
     original_issue_text = (
-        "# Issue 28: Add git postcondition validation\n"
-        "- **Status**: Open\n"
+        "# Issue 28: Add git postcondition validation\n- **Status**: Open\n"
     )
     updated_issue_text = (
         "# Issue 28: Add git postcondition validation\n"
@@ -143,8 +141,6 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
 ) -> None:
     repo = init_repo(tmp_path)
     monkeypatch.chdir(repo)
-    instruction_file = repo / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = repo / "028-issue.md"
     issue_text = (
         "# Issue 28: Add git postcondition validation\n"
@@ -153,9 +149,9 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
         "- **Results**:\n"
     )
     issue_file.write_text(issue_text, encoding="utf-8")
-    git(repo, "add", "instructions.md", "028-issue.md")
+    git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
-    config = make_config(issue_file, instruction_file)
+    config = make_config(issue_file)
 
     class CommittingBackend:
         def __init__(self) -> None:
@@ -240,14 +236,12 @@ def test_run_iteration_fails_when_implementation_does_not_update_issue_section(
 ) -> None:
     repo = init_repo(tmp_path)
     monkeypatch.chdir(repo)
-    instruction_file = repo / "instructions.md"
-    instruction_file.write_text("/caveman\n", encoding="utf-8")
     issue_file = repo / "028-issue.md"
     issue_text = "# Issue 28: Add git postcondition validation\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
-    git(repo, "add", "instructions.md", "028-issue.md")
+    git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
-    config = make_config(issue_file, instruction_file)
+    config = make_config(issue_file)
     head_commit = git(repo, "rev-parse", "HEAD")
 
     class NonUpdatingBackend:

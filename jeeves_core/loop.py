@@ -280,7 +280,7 @@ def _observer_issue_metadata(
 def _build_implementation_stage_prompt(
     config: Config, issue_work_context: IssueWorkContext, issue_text: str
 ) -> str:
-    return build_prompt(config.runtime.instruction_file, issue_work_context, issue_text)
+    return build_prompt(config.runtime.instruction_text, issue_work_context, issue_text)
 
 
 def _build_review_stage_prompt(
@@ -972,23 +972,23 @@ def resolve_issue_work_context(
             source_issue_file,
         )
     return (
-            IssueWorkContext(
-                provider_type=work_context.provider_type,
-                source_display_ref=work_context.source_display_ref,
-                editable_workfile=execution.map_path(editable_workfile),
-                source_issue_file=source_issue_file,
-                workfile_path=execution.map_path(editable_workfile),
-                provider_ref=work_context.provider_ref,
-                source_display_label=work_context.source_display_label,
-                selected_issue_text=work_context.selected_issue_text,
-                editable_file=execution.map_path(editable_workfile),
-                source_ref=work_context.source_ref,
-                original_source_ref=work_context.original_source_ref,
-                execution_issue_text=work_context.execution_issue_text,
-                mode=work_context.mode,
-            ),
-            source_issue_file,
-        )
+        IssueWorkContext(
+            provider_type=work_context.provider_type,
+            source_display_ref=work_context.source_display_ref,
+            editable_workfile=execution.map_path(editable_workfile),
+            source_issue_file=source_issue_file,
+            workfile_path=execution.map_path(editable_workfile),
+            provider_ref=work_context.provider_ref,
+            source_display_label=work_context.source_display_label,
+            selected_issue_text=work_context.selected_issue_text,
+            editable_file=execution.map_path(editable_workfile),
+            source_ref=work_context.source_ref,
+            original_source_ref=work_context.original_source_ref,
+            execution_issue_text=work_context.execution_issue_text,
+            mode=work_context.mode,
+        ),
+        source_issue_file,
+    )
 
 
 def recorded_manifest_path(manifest: RunManifest, value: object) -> Path | None:
@@ -1603,8 +1603,7 @@ def load_stage_issue_text(
     )
     if issue_text is None:
         die(
-            "completed issue section disappeared before "
-            f"{spec.name}: {issue_heading}",
+            f"completed issue section disappeared before {spec.name}: {issue_heading}",
             classification="internal_error",
             issue_title=issue_heading_title(issue_heading)[1],
             stage=spec.name,
@@ -2010,12 +2009,8 @@ def run_stage(
     )
     observer_issue_metadata = _observer_issue_metadata(manifest, issue_index)
     provider_name = cast(str | None, observer_issue_metadata["provider_name"])
-    provider_issue_id = cast(
-        str | None, observer_issue_metadata["provider_issue_id"]
-    )
-    provider_issue_ref = cast(
-        str | None, observer_issue_metadata["provider_issue_ref"]
-    )
+    provider_issue_id = cast(str | None, observer_issue_metadata["provider_issue_id"])
+    provider_issue_ref = cast(str | None, observer_issue_metadata["provider_issue_ref"])
     source_label = cast(str | None, observer_issue_metadata["source_label"])
     workfile_path = cast(Path | None, observer_issue_metadata["workfile_path"])
     persisted_result = manifest.load_persisted_stage_backend_result(

@@ -6,7 +6,7 @@ issues with [`opencode`](https://opencode.ai/).
 Common workflow:
 
 1. Keep backlog as Markdown issues with acceptance criteria.
-2. Write one instruction file that tells agent how to handle each issue.
+2. Use Jeeves built-in task instructions.
 3. Run Jeeves inside target git repo.
 4. Let Jeeves pick next actionable issue, implement it, run review pass, then
    wait for more work.
@@ -37,22 +37,22 @@ Local Markdown issues are default and simplest path.
 Single issue file:
 
 ```sh
-./jeeves.py backlog.md instructions.md
-./jeeves.py --issues-file backlog.md instructions.md
+./jeeves.py backlog.md
+./jeeves.py --issues-file backlog.md
 ```
 
 Issue directory:
 
 ```sh
-./jeeves.py --issues-dir docs/issues instructions.md
+./jeeves.py --issues-dir docs/issues
 ```
 
 Remote providers:
 
 ```sh
-./jeeves.py --github-repo owner/repo --github-label ready instructions.md
-./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo --forgejo-label ready instructions.md
-./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP" --jira-label ready instructions.md
+./jeeves.py --github-repo owner/repo --github-label ready
+./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo --forgejo-label ready
+./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP" --jira-label ready
 ```
 
 Remote provider flags configure issue selection and label lifecycle only. They do
@@ -106,11 +106,10 @@ Contributor workflow in this repo uses one issue per file under `docs/issues/`.
 If local issue lacks parseable acceptance criteria, Jeeves adds synthetic local
 criteria to issue file before work starts.
 
-## Instruction File
+## Built-In Instructions
 
-Instruction file tells opencode how to handle selected issue. This repo ships
-`instructions.md` as working example: inspect code, update action plan, make
-change, run quality gates, update results, and commit finished work.
+Jeeves ships its default task-handling instructions in code via
+`jeeves_core.instructions.DEFAULT_INSTRUCTIONS`.
 
 ## Development
 

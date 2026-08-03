@@ -31,8 +31,7 @@ class FailureDetails:
             parts.append(f"stage={self.stage}")
         if self.artifact_paths:
             parts.append(
-                "artifacts="
-                + ",".join(str(path) for path in self.artifact_paths)
+                "artifacts=" + ",".join(str(path) for path in self.artifact_paths)
             )
         return " ".join(parts)
 

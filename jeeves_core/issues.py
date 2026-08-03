@@ -223,9 +223,11 @@ class RemoteLabelPolicy:
 
     def matches(self, labels: tuple[str, ...] | list[str] | set[str]) -> bool:
         normalized = {label.strip() for label in labels if label.strip()}
-        return all(label in normalized for label in self.required_labels) and (
-            self.claim_label is None or self.claim_label not in normalized
-        ) and (self.done_label is None or self.done_label not in normalized)
+        return (
+            all(label in normalized for label in self.required_labels)
+            and (self.claim_label is None or self.claim_label not in normalized)
+            and (self.done_label is None or self.done_label not in normalized)
+        )
 
 
 @dataclass(frozen=True)
@@ -871,6 +873,7 @@ class _IssueSectionEntry:
     source_order: int
     section: IssueSection
     ref: LocalMarkdownIssueRef
+
 
 class LocalMarkdownIssueProvider:
     def __init__(self, config: IssueSourceConfig) -> None:

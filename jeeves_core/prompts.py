@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from jeeves_core.issue_work import IssueWorkContext
 
 IMPLEMENTATION_REPORT_PREFIXES = ("Implemented issue",)
@@ -20,9 +18,9 @@ def _issue_work_context_lines(work_context: IssueWorkContext) -> list[str]:
 
 
 def build_prompt(
-    instruction_file: Path, work_context: IssueWorkContext, issue_text: str
+    instructions: str, work_context: IssueWorkContext, issue_text: str
 ) -> str:
-    instructions = instruction_file.read_text(encoding="utf-8")
+    instructions_text = instructions
     update_instruction = (
         "If the task is completed, update the issue file with Results and "
         "completed acceptance criteria as appropriate."
@@ -60,7 +58,7 @@ def build_prompt(
             "",
             "Task-handling instructions:",
             "",
-            instructions.rstrip("\n"),
+            instructions_text.rstrip("\n"),
             "",
             "Issue section to handle:",
             "",

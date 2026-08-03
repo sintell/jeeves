@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
+from jeeves_core.instructions import DEFAULT_INSTRUCTIONS
+
 DisplayMode = Literal["auto", "plain", "tui"]
 ProviderKind = Literal["local_file", "local_dir", "github", "forgejo", "jira"]
 VALID_DISPLAY_MODES = frozenset(("auto", "plain", "tui"))
@@ -180,7 +182,6 @@ class IssueSourceConfig:
 
 @dataclass(frozen=True)
 class RuntimeConfig:
-    instruction_file: Path
     iterations: int | None = None
     debug: bool = False
     keep_temp: bool = False
@@ -205,6 +206,10 @@ class RuntimeConfig:
             stdout_isatty = os.isatty(1)
         return "tui" if stdout_isatty else "plain"
 
+    @property
+    def instruction_text(self) -> str:
+        return DEFAULT_INSTRUCTIONS
+
 
 @dataclass(frozen=True)
 class OpenCodeConfig:
@@ -221,7 +226,6 @@ class Config:
         self,
         issues_file: Path | None = None,
         issues_dir: Path | None = None,
-        instruction_file: Path | None = None,
         iterations: int | None = None,
         model: str | None = None,
         debug: bool = False,
@@ -251,7 +255,6 @@ class Config:
             if (
                 issues_file is not None
                 or issues_dir is not None
-                or instruction_file is not None
                 or iterations is not None
                 or model is not None
                 or debug
@@ -272,16 +275,11 @@ class Config:
                     "use either composed config objects or flat Config fields, not both"
                 )
         else:
-            if instruction_file is None:
-                raise TypeError(
-                    "instruction_file is required for flat Config construction"
-                )
             issue_source = IssueSourceConfig(
                 issues_file=issues_file,
                 issues_dir=issues_dir,
             )
             runtime = RuntimeConfig(
-                instruction_file=instruction_file,
                 iterations=iterations,
                 debug=debug,
                 keep_temp=keep_temp,
@@ -327,10 +325,6 @@ class Config:
     @property
     def jira(self) -> JiraIssueSourceConfig | None:
         return self.issue_source.jira
-
-    @property
-    def instruction_file(self) -> Path:
-        return self.runtime.instruction_file
 
     @property
     def iterations(self) -> int | None:
