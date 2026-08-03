@@ -152,6 +152,22 @@ def _render_progress_log(entries: list[TuiLogEntry]) -> str | Text:
     return text
 
 
+def _format_agent_todo_list(task: TuiTaskState) -> str:
+    if not task.agent_todos:
+        return "No todo snapshot yet."
+
+    lines: list[str] = []
+    for todo in task.agent_todos:
+        markers: list[str] = []
+        if todo.status is not None:
+            markers.append(todo.status)
+        if todo.priority is not None:
+            markers.append(todo.priority)
+        prefix = " | ".join(markers)
+        lines.append(f"[{prefix}] {todo.content}" if prefix else todo.content)
+    return "\n".join(lines)
+
+
 def _visible_progress_entries(entries: list[TuiLogEntry]) -> list[TuiLogEntry]:
     return [
         entry
@@ -581,7 +597,8 @@ class JeevesHarnessApp(App[None]):
     }
 
     #detail-progress-issue-panel,
-    #detail-progress-response-panel {
+    #detail-progress-response-panel,
+    #detail-progress-todo-panel {
         height: auto;
     }
 
@@ -1206,6 +1223,7 @@ class JeevesHarnessApp(App[None]):
         )
         visible_progress_entries = _visible_progress_entries(task.progress_log)
         progress_text = _render_progress_log(visible_progress_entries)
+        todo_text = _format_agent_todo_list(task)
 
         return [
             DetailPanel(
@@ -1231,6 +1249,16 @@ class JeevesHarnessApp(App[None]):
                     markup=False,
                 ),
                 id="detail-progress-response-panel",
+                classes="panel progress-panel",
+            ),
+            DetailPanel(
+                "Agent todo list",
+                Static(
+                    todo_text,
+                    id="detail-progress-todo",
+                    markup=False,
+                ),
+                id="detail-progress-todo-panel",
                 classes="panel progress-panel",
             ),
             DetailPanel(
@@ -1322,6 +1350,9 @@ class JeevesHarnessApp(App[None]):
             task.acceptance_total,
             task.current_stage_name,
             task.current_llm_response_text,
+            tuple(
+                (todo.content, todo.status, todo.priority) for todo in task.agent_todos
+            ),
             tuple(
                 (item.text, item.checked) for item in task.acceptance_criteria_items
             ),

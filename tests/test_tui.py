@@ -15,6 +15,7 @@ from textual.dom import DOMNode
 from textual.widgets import Static
 
 from jeeves_core.issues import AcceptanceCriterionItem
+from jeeves_core.observer import AgentTodoItem
 from jeeves_core.reports import UsageTotals
 from jeeves_core.terminal import LiveMessageRenderer
 from jeeves_core.tui import (
@@ -78,6 +79,7 @@ def make_task(
     implementation_report_text: str | None = None,
     review_report_text: str | None = None,
     current_llm_response_text: str | None = None,
+    agent_todos: tuple[AgentTodoItem, ...] = (),
     failure_category: str | None = None,
     failure_message: str | None = None,
 ) -> TuiTaskState:
@@ -98,6 +100,7 @@ def make_task(
         implementation_report_text=implementation_report_text,
         review_report_text=review_report_text,
         current_llm_response_text=current_llm_response_text,
+        agent_todos=agent_todos,
         failure_category=failure_category,
         failure_message=failure_message,
     )
@@ -2990,6 +2993,13 @@ def test_live_progress_only_activity_panel_has_scroll_range() -> None:
             status="in_progress",
             current_stage_name="implementation",
             current_llm_response_text="Current response",
+            agent_todos=(
+                AgentTodoItem(
+                    content="Capture todo snapshot",
+                    status="in_progress",
+                    priority="high",
+                ),
+            ),
         )
         for index in range(30):
             task.progress_log.append(
@@ -3011,6 +3021,7 @@ def test_live_progress_only_activity_panel_has_scroll_range() -> None:
             detail_column = app.query_one("#detail-column", Vertical)
             issue_panel = app.query_one("#detail-progress-issue-panel", Vertical)
             response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            todo_panel = app.query_one("#detail-progress-todo-panel", Vertical)
             activity_panel = app.query_one("#detail-progress-activity-panel", Vertical)
             activity_scroll = app.query_one(
                 "#detail-progress-activity-scroll", VerticalScroll
@@ -3019,8 +3030,88 @@ def test_live_progress_only_activity_panel_has_scroll_range() -> None:
             assert detail_column.region.height > 0
             assert issue_panel.region.height > 0
             assert response_panel.region.height > 0
+            assert todo_panel.region.height > 0
             assert activity_panel.region.height > 0
             assert activity_scroll.max_scroll_y > 0
+
+    asyncio.run(run())
+
+
+def test_live_progress_renders_agent_todo_panel_between_response_and_activity() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        task = make_task(
+            101,
+            "Show agent todo list in TUI live progress",
+            source_order=0,
+            status="in_progress",
+            current_stage_name="implementation",
+            current_llm_response_text="Current response",
+            agent_todos=(
+                AgentTodoItem(
+                    content="Capture todo snapshot",
+                    status="in_progress",
+                    priority="high",
+                ),
+                AgentTodoItem(
+                    content="Render panel",
+                    status="pending",
+                    priority="medium",
+                ),
+            ),
+        )
+        task.progress_log.append(
+            TuiLogEntry(
+                timestamp="2026-07-26T12:00:00Z",
+                event_type="backend_tool_use",
+                message="Tool: todowrite (todowrite) [completed]",
+                stage_name="implementation",
+            )
+        )
+        store.state.tasks = [task]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 20)):
+            response_panel = app.query_one("#detail-progress-response-panel", Vertical)
+            todo_panel = app.query_one("#detail-progress-todo-panel", Vertical)
+            activity_panel = app.query_one("#detail-progress-activity-panel", Vertical)
+            todo_body = app.query_one("#detail-progress-todo", Static)
+
+            assert response_panel.region.y < todo_panel.region.y
+            assert todo_panel.region.y < activity_panel.region.y
+            assert render_text(todo_body) == (
+                "[in_progress | high] Capture todo snapshot\n"
+                "[pending | medium] Render panel"
+            )
+
+    asyncio.run(run())
+
+
+def test_live_progress_renders_agent_todo_empty_state() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                101,
+                "Show agent todo list in TUI live progress",
+                source_order=0,
+                status="in_progress",
+                current_stage_name="implementation",
+                current_llm_response_text="Current response",
+            )
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = 0
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(100, 20)):
+            todo_body = app.query_one("#detail-progress-todo", Static)
+
+            assert render_text(todo_body) == "No todo snapshot yet."
 
     asyncio.run(run())
 

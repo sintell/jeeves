@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from jeeves_core.issues import (
     find_issue_section_by_heading,
     find_unique_issue_section_by_display_title,
 )
-from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
+from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
@@ -238,6 +239,28 @@ def _acceptance_counts(
     return sum(1 for item in items if item.checked), len(items)
 
 
+def _timeline_todos(value: object) -> tuple[AgentTodoItem, ...]:
+    if not isinstance(value, list):
+        return ()
+    items: list[AgentTodoItem] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content:
+            continue
+        status = item.get("status")
+        priority = item.get("priority")
+        items.append(
+            AgentTodoItem(
+                content=content,
+                status=status if isinstance(status, str) else None,
+                priority=priority if isinstance(priority, str) else None,
+            )
+        )
+    return tuple(items)
+
+
 def _should_refresh_acceptance_for_issue_state(state: str | None) -> bool:
     return state in {"implementation_done", "review_done", "failed", "interrupted"}
 
@@ -290,6 +313,7 @@ class TuiTaskState:
     implementation_report_text: str | None = None
     review_report_text: str | None = None
     current_llm_response_text: str | None = None
+    agent_todos: tuple[AgentTodoItem, ...] = ()
     progress_log: list[TuiLogEntry] = field(default_factory=list)
     usage_totals: UsageTotals = field(default_factory=UsageTotals)
     failure_category: str | None = None
@@ -850,6 +874,10 @@ class TuiSessionStateStore:
                 tasks.append(task)
 
         self.state.tasks = tasks
+        self._hydrate_todos_from_timeline(
+            manifest_data=manifest_data,
+            artifact_dir=artifact_dir,
+        )
         self._reindex_tasks()
         self.state.current_task_index = None
         for index, task in enumerate(self.state.tasks):
@@ -956,6 +984,9 @@ class TuiSessionStateStore:
             task.current_llm_response_text = message
             self._capture_report_text(task, message)
             return
+
+        if event.event_type == "backend_tool_use" and event.tool_name == "todowrite":
+            task.agent_todos = event.agent_todos
 
         task.progress_log.append(
             TuiLogEntry(
@@ -1236,6 +1267,57 @@ class TuiSessionStateStore:
         if task is None or task.issue_heading is not None:
             return None
         return task
+
+    def _hydrate_todos_from_timeline(
+        self, *, manifest_data: dict[str, Any], artifact_dir: Path
+    ) -> None:
+        timeline_path = _resolve_manifest_path(
+            artifact_dir, manifest_data.get("timeline_path")
+        ) or (artifact_dir / "event-timeline.jsonl")
+        try:
+            lines = timeline_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(entry, dict) or entry.get("event_type") != "tool_use":
+                continue
+            payload = entry.get("payload")
+            if not isinstance(payload, dict) or payload.get("tool") != "todowrite":
+                continue
+            todos = _timeline_todos(payload.get("todos"))
+            task = self._task_for_timeline_entry(entry)
+            if task is None:
+                continue
+            task.agent_todos = todos
+
+    def _task_for_timeline_entry(self, entry: dict[str, Any]) -> TuiTaskState | None:
+        issue_title = entry.get("issue_title")
+        iteration_number = entry.get("iteration_number")
+        exact_matches = [
+            task
+            for task in self.state.tasks
+            if (
+                (not isinstance(issue_title, str) or task.issue_title == issue_title)
+                and (
+                    not isinstance(iteration_number, int)
+                    or task.iteration_number == iteration_number
+                )
+            )
+        ]
+        if len(exact_matches) == 1:
+            return exact_matches[0]
+        if isinstance(issue_title, str):
+            title_matches = [
+                task for task in self.state.tasks if task.issue_title == issue_title
+            ]
+            if len(title_matches) == 1:
+                return title_matches[0]
+        return None
 
     def _register_task_title_alias(
         self, task: TuiTaskState, issue_title: str | None

@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from jeeves_core.observer import AgentTodoItem
 from jeeves_core.reports import UsageTotals, extract_report_block
 from jeeves_core.runlog import LogWriter
 
@@ -37,6 +38,50 @@ def event_tool_status(event: OpenCodeEvent) -> str:
     if not isinstance(state, dict):
         return ""
     return str(state.get("status") or "")
+
+
+def _mapping_value(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _normalize_todos(value: object) -> tuple[AgentTodoItem, ...]:
+    if not isinstance(value, list):
+        return ()
+
+    items: list[AgentTodoItem] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content:
+            continue
+        status = item.get("status")
+        priority = item.get("priority")
+        items.append(
+            AgentTodoItem(
+                content=content,
+                status=status if isinstance(status, str) else None,
+                priority=priority if isinstance(priority, str) else None,
+            )
+        )
+    return tuple(items)
+
+
+def event_todos(event: OpenCodeEvent) -> tuple[AgentTodoItem, ...]:
+    if event.event_type != "tool_use" or event_tool(event) != "todowrite":
+        return ()
+
+    candidate_mappings = (
+        event.part,
+        _mapping_value(event.part.get("input")),
+        _mapping_value(event.part.get("arguments")),
+        _mapping_value(event.part.get("payload")),
+    )
+    for mapping in candidate_mappings:
+        todos = _normalize_todos(mapping.get("todos"))
+        if todos or "todos" in mapping:
+            return todos
+    return ()
 
 
 def event_step_reason(event: OpenCodeEvent) -> str:
@@ -171,14 +216,25 @@ def timeline_entries_for_event(
         entries.append(("assistant_text", assistant_payload))
 
     if event.event_type == "tool_use":
+        tool_name = event_tool(event) or "unknown"
+        payload: dict[str, object] = {
+            "tool": tool_name,
+            "title": event_title(event) or None,
+            "status": event_tool_status(event) or None,
+        }
+        if tool_name == "todowrite":
+            payload["todos"] = [
+                {
+                    "content": todo.content,
+                    "status": todo.status,
+                    "priority": todo.priority,
+                }
+                for todo in event_todos(event)
+            ]
         entries.append(
             (
                 "tool_use",
-                {
-                    "tool": event_tool(event) or "unknown",
-                    "title": event_title(event) or None,
-                    "status": event_tool_status(event) or None,
-                },
+                payload,
             )
         )
 

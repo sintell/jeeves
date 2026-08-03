@@ -38,6 +38,13 @@ def utc_timestamp() -> str:
 
 
 @dataclass(frozen=True)
+class AgentTodoItem:
+    content: str
+    status: str | None = None
+    priority: str | None = None
+
+
+@dataclass(frozen=True)
 class PlannedTaskObserverEntry:
     issue_file: Path
     issue_title: str
@@ -88,6 +95,7 @@ class HarnessEvent:
     tool_name: str | None = None
     tool_title: str | None = None
     tool_status: str | None = None
+    agent_todos: tuple[AgentTodoItem, ...] = ()
     step_reason: str | None = None
     stage_usage: UsageTotals | None = None
     total_usage: UsageTotals | None = None

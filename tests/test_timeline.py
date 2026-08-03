@@ -326,3 +326,43 @@ def test_process_opencode_output_line_records_assistant_tool_and_token_timeline_
         ),
     ]
     assert usage.total_tokens == 23
+
+
+def test_process_opencode_output_line_keeps_todowrite_payload_in_timeline(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "jeeves.log"
+    usage = UsageTotals()
+    events: list[tuple[str, dict[str, object]]] = []
+
+    with LogWriter(log_path) as log:
+        process_opencode_output_line(
+            (
+                '{"type":"tool_use","part":{"type":"tool_use",'
+                '"tool":"todowrite","state":{"status":"completed"},'
+                '"input":{"todos":[{"content":"Do work",'
+                '"status":"in_progress","priority":"high"}]}}}\n'
+            ),
+            log,
+            usage,
+            ("Implemented issue",),
+            lambda event_type, payload: events.append((event_type, payload)),
+        )
+
+    assert events == [
+        (
+            "tool_use",
+            {
+                "tool": "todowrite",
+                "title": None,
+                "status": "completed",
+                "todos": [
+                    {
+                        "content": "Do work",
+                        "status": "in_progress",
+                        "priority": "high",
+                    }
+                ],
+            },
+        )
+    ]

@@ -14,7 +14,7 @@ from jeeves_core.agent.opencode import (
 )
 from jeeves_core.agent.types import AgentRequest
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
-from jeeves_core.observer import HarnessEvent
+from jeeves_core.observer import AgentTodoItem, HarnessEvent
 from jeeves_core.runlog import LogWriter
 from jeeves_core.terminal import suppress_terminal_output
 
@@ -196,6 +196,58 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
         "[tool_use] bash: Run tests (status: completed)\n"
         "[step_finish] reason: done\n"
     )
+
+def test_run_collector_preserves_todowrite_snapshot_on_backend_tool_event(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "jeeves.log"
+    callback_events: list[HarnessEvent] = []
+    todowrite_event = json.dumps(
+        {
+            "type": "tool_use",
+            "part": {
+                "type": "tool_use",
+                "tool": "todowrite",
+                "state": {"status": "completed"},
+                "input": {
+                    "todos": [
+                        {
+                            "content": "Implement snapshot",
+                            "status": "in_progress",
+                            "priority": "high",
+                        },
+                        {
+                            "content": "Run tests",
+                            "status": "pending",
+                            "priority": "medium",
+                        },
+                    ]
+                },
+            },
+        }
+    )
+
+    with LogWriter(log_path) as log:
+        collector = RunCollector(
+            log=log,
+            live_renderer=FakeLiveRenderer(),  # type: ignore[arg-type]
+            debug=False,
+            report_prefixes=("Implemented issue",),
+            event_callback=callback_events.append,
+        )
+        collector.handle_line(f"{todowrite_event}\n")
+
+    assert [event.event_type for event in callback_events] == ["backend_tool_use"]
+    assert callback_events[0].tool_name == "todowrite"
+    assert callback_events[0].agent_todos == (
+        AgentTodoItem(
+            content="Implement snapshot",
+            status="in_progress",
+            priority="high",
+        ),
+        AgentTodoItem(content="Run tests", status="pending", priority="medium"),
+    )
+
 
 
 def test_run_collector_emits_debug_diagnostics_only_when_enabled(

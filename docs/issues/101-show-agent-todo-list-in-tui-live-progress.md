@@ -1,0 +1,27 @@
+# Issue 101: Show agent todo list in TUI live progress
+
+- **Type**: TUI and observability
+- **Status**: Open
+- **Blocked by**: Issue 39, Issue 40, Issue 67
+- **Related issues**: Extends backend progress events from Issue 39, TUI session state from Issue 40, progress response/activity splitting from Issue 47, timeline output from Issue 33, and live-progress panel layout from Issue 67.
+- **Problem**: The live progress view shows the current LLM response and activity, but it does not expose the agent's structured todo list even though OpenCode emits `todowrite` tool payloads with concrete task items and statuses. Users cannot see the agent's current plan without reading raw output artifacts, and resumed TUI sessions lose that context entirely.
+- **What to build**: Capture the latest structured `todowrite` snapshot from OpenCode output, store it on the active TUI task, and render it in a new `Agent todo list` panel between `Current LLM response` and `Activity` in live progress view.
+- **Nuances**: Treat the todo list as a latest-snapshot view, not an append-only history. Preserve generic `backend_tool_use` activity logging for non-`todowrite` tools. Keep `Activity` as the only scrollable live-progress panel. Normalize todo payloads from structured `tool_use` events rather than reparsing rendered log strings. Include timeline persistence for the todo payload so resumed TUI sessions can restore the latest visible list from existing artifacts instead of showing an empty panel after restart.
+- **Action plan**: Normalize `todowrite` `tool_use` payloads into typed todo snapshots in OpenCode event helpers; carry latest snapshot through `HarnessEvent`, runner emission, timeline payloads, and `TuiSessionStateStore` hydration/update paths without changing generic activity logging; render new non-scrollable `Agent todo list` live-progress panel between response and activity with explicit empty state; add focused tests for extraction, runner events, timeline persistence, state restore, panel ordering, and layout, then run `poetry run pytest tests/test_opencode_events.py tests/test_opencode_runner.py tests/test_timeline.py tests/test_tui_state.py tests/test_tui.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added normalized `todowrite` todo extraction and threaded latest todo snapshots through `HarnessEvent`, OpenCode runner callbacks, timeline `tool_use` payloads, manifest hydration, and TUI task state; rendered new `Agent todo list` live-progress panel between response and activity with empty-state text while keeping `Activity` as only scrollable panel; added focused event, runner, timeline, state, and TUI tests. `poetry run pytest tests/test_opencode_events.py tests/test_opencode_runner.py tests/test_timeline.py tests/test_tui_state.py tests/test_tui.py` and `poetry run mypy` pass. `poetry run ruff check .` still fails on pre-existing unrelated line-length violations in `jeeves_core/instructions.py`, `jeeves_core/prompts.py`, `tests/test_cli.py`, and `tests/test_prompts.py`.
+- **Acceptance criteria**:
+  - [x] OpenCode `tool_use` events for `tool="todowrite"` are normalized into structured todo items with at least content, status, and priority fields when present.
+  - [x] `HarnessEvent` and the live runner preserve the latest todo snapshot for `todowrite` updates without changing existing behavior for unrelated tool events.
+  - [x] `TuiTaskState` stores the latest agent todo list for the active task separately from the plain-text activity log.
+  - [x] Live progress renders an `Agent todo list` panel between `Current LLM response` and `Activity`.
+  - [x] The new panel shows a clear empty state when no todo snapshot has been emitted yet.
+  - [x] The panel updates as todo item statuses move through `pending`, `in_progress`, `completed`, and `cancelled`.
+  - [x] `Activity` remains the only scrollable live-progress panel after adding the todo panel.
+  - [x] Generic tool-use activity remains visible in `Activity`; the new panel does not replace the existing activity trail.
+  - [x] Timeline `tool_use` events retain structured todo payloads for `todowrite` instead of collapsing them to tool name and status only.
+  - [x] Resumed TUI sessions can restore the latest todo snapshot for a task from persisted run artifacts.
+  - [x] Tests cover todo extraction, runner event emission, TUI state updates, timeline payload persistence, panel ordering, empty-state rendering, and live-progress layout behavior.
+  - [x] `poetry run pytest tests/test_opencode_events.py tests/test_opencode_runner.py tests/test_timeline.py tests/test_tui_state.py tests/test_tui.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not add a todo-history browser. Do not redesign the task list or other detail views. Do not expose arbitrary tool input/output blobs in the new panel beyond normalized todo data.

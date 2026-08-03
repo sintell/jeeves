@@ -19,6 +19,7 @@ from jeeves_core.agent.events import (
     event_step_reason,
     event_thought_message,
     event_title,
+    event_todos,
     event_tokens,
     event_tool,
     event_tool_status,
@@ -153,6 +154,7 @@ class RunCollector:
                     tool_name=event_tool(event) or "unknown",
                     tool_title=event_title(event) or None,
                     tool_status=event_tool_status(event) or None,
+                    agent_todos=event_todos(event),
                 )
             )
         elif event.event_type == "step_start":

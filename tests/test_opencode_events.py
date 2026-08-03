@@ -12,12 +12,14 @@ from jeeves_core.agent.events import (
     event_text,
     event_thought_message,
     event_title,
+    event_todos,
     event_tool,
     is_text_event,
     is_thinking_text_part,
     log_opencode_event,
     parse_opencode_event,
 )
+from jeeves_core.observer import AgentTodoItem
 from jeeves_core.reports import UsageTotals
 from jeeves_core.runlog import LogWriter
 
@@ -96,6 +98,50 @@ def test_event_accessors_read_tool_title_and_openai_phase() -> None:
     assert event_tool(event) == "bash"
     assert event_title(event) == "Run tests"
     assert event_openai_phase(event) == "reasoning"
+
+
+def test_event_todos_normalizes_todowrite_payload_from_structured_input() -> None:
+    event = OpenCodeEvent(
+        event_type="tool_use",
+        part={
+            "type": "tool_use",
+            "tool": "todowrite",
+            "input": {
+                "todos": [
+                    {
+                        "content": "Plan update",
+                        "status": "in_progress",
+                        "priority": "high",
+                    },
+                    {
+                        "content": "Run tests",
+                        "status": "pending",
+                    },
+                    {"status": "completed", "priority": "low"},
+                ]
+            },
+        },
+        json_line="{}",
+    )
+
+    assert event_todos(event) == (
+        AgentTodoItem(
+            content="Plan update",
+            status="in_progress",
+            priority="high",
+        ),
+        AgentTodoItem(content="Run tests", status="pending", priority=None),
+    )
+
+
+def test_event_todos_ignores_non_todowrite_tool_use() -> None:
+    event = OpenCodeEvent(
+        event_type="tool_use",
+        part={"type": "tool_use", "tool": "bash", "input": {"todos": []}},
+        json_line="{}",
+    )
+
+    assert event_todos(event) == ()
 
 
 def test_is_thinking_text_part_handles_missing_openai_metadata() -> None:

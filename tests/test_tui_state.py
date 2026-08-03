@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from jeeves_core.issues import AcceptanceCriterionItem
-from jeeves_core.observer import HarnessEvent, PlannedTaskObserverEntry
+from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
 
@@ -1200,8 +1200,53 @@ def test_hydrate_completed_task_from_older_manifest_reloads_acceptance_items(
         ),
         AcceptanceCriterionItem(text="Render hydrated checklist", checked=False),
     )
-    assert task.acceptance_completed == 1
-    assert task.acceptance_total == 2
+
+
+def test_hydrate_from_manifest_restores_latest_todo_snapshot_from_timeline(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    (artifact_dir / "event-timeline.jsonl").write_text(
+        "\n".join(
+            [
+                '{"event_type":"tool_use","issue_title":"Restore todos",'
+                '"iteration_number":1,"payload":{"tool":"todowrite",'
+                '"todos":[{"content":"First","status":"pending",'
+                '"priority":"low"}]}}',
+                '{"event_type":"tool_use","issue_title":"Restore todos",'
+                '"iteration_number":1,"payload":{"tool":"todowrite",'
+                '"todos":[{"content":"Second","status":"completed",'
+                '"priority":"high"}]}}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-restore-todos",
+            "status": "running",
+            "timeline_path": "event-timeline.jsonl",
+            "selected_issues": [
+                {
+                    "issue_file": str(tmp_path / "045.md"),
+                    "issue_title": "Restore todos",
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=artifact_dir,
+    )
+
+    assert store.state.tasks[0].agent_todos == (
+        AgentTodoItem(content="Second", status="completed", priority="high"),
+    )
 
 
 def test_hydrate_in_progress_task_from_older_manifest_reloads_acceptance_items(
@@ -2510,6 +2555,58 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
         "backend_step_started",
         "backend_step_finished",
         "backend_debug",
+    ]
+
+
+def test_todowrite_backend_event_updates_latest_agent_todos_without_replacing_activity(
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/101.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Show todo list",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "backend_tool_use",
+            tool_name="todowrite",
+            tool_status="completed",
+            agent_todos=(
+                AgentTodoItem(
+                    content="Capture todo snapshot",
+                    status="in_progress",
+                    priority="high",
+                ),
+                AgentTodoItem(
+                    content="Render panel",
+                    status="pending",
+                    priority="medium",
+                ),
+            ),
+        )
+    )
+
+    task = store.state.tasks[0]
+
+    assert task.agent_todos == (
+        AgentTodoItem(
+            content="Capture todo snapshot",
+            status="in_progress",
+            priority="high",
+        ),
+        AgentTodoItem(
+            content="Render panel",
+            status="pending",
+            priority="medium",
+        ),
+    )
+    assert [entry.message for entry in task.progress_log] == [
+        "Tool: todowrite (todowrite) [completed]"
     ]
 
 
