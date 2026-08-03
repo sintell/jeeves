@@ -93,6 +93,12 @@ def build_review_prompt(work_context: IssueWorkContext, issue_text: str) -> str:
                 "criteria in the same issue section."
             ),
             (
+                "Mirror every still-open acceptance criterion into `todowrite` "
+                "before substantial review work starts, and mark each todo "
+                "completed only when that exact criterion has actually been "
+                "handled."
+            ),
+            (
                 "Each added acceptance criterion must be marked as a review note "
                 "and be directly actionable, using this format:"
             ),

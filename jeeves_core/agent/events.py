@@ -71,11 +71,15 @@ def event_todos(event: OpenCodeEvent) -> tuple[AgentTodoItem, ...]:
     if event.event_type != "tool_use" or event_tool(event) != "todowrite":
         return ()
 
+    state = _mapping_value(event.part.get("state"))
     candidate_mappings = (
         event.part,
+        state,
         _mapping_value(event.part.get("input")),
         _mapping_value(event.part.get("arguments")),
         _mapping_value(event.part.get("payload")),
+        _mapping_value(state.get("input")),
+        _mapping_value(state.get("metadata")),
     )
     for mapping in candidate_mappings:
         todos = _normalize_todos(mapping.get("todos"))

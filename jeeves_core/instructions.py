@@ -33,6 +33,11 @@ Work in 3 phases: Planning, Building, Reflecting.
 
 Read selected issue, relevant docs, relevant code before edit.
 
+Mirror every still-open acceptance criterion into the active `todowrite`
+list before substantial work starts. Keep those todo items synced with real
+progress and mark them completed as soon as the corresponding criterion is
+actually handled; do not mark them done early.
+
 Plan priority:
 
 1. Architecture decisions and core abstractions
@@ -99,6 +104,10 @@ Results brief. State actual work done: implementation details,
 docs/config updates, quality gates passed.
 
 Mark completed acceptance criteria checked.
+
+Keep the `todowrite` list aligned with acceptance criteria during this
+phase too: once an acceptance criterion is actually satisfied and checked in
+the issue, mark the matching todo item completed in the same work loop.
 
 If the only remaining unchecked acceptance criteria are marked
 `[Review note]`, the base task is already complete. Treat current

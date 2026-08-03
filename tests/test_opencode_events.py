@@ -134,6 +134,47 @@ def test_event_todos_normalizes_todowrite_payload_from_structured_input() -> Non
     )
 
 
+def test_event_todos_reads_todowrite_payload_from_state_input() -> None:
+    event = OpenCodeEvent(
+        event_type="tool_use",
+        part={
+            "type": "tool",
+            "tool": "todowrite",
+            "state": {
+                "status": "completed",
+                "input": {
+                    "todos": [
+                        {
+                            "content": "Inspect artifact log",
+                            "status": "in_progress",
+                            "priority": "high",
+                        },
+                        {
+                            "content": "Patch event parser",
+                            "status": "pending",
+                            "priority": "medium",
+                        },
+                    ]
+                },
+            },
+        },
+        json_line="{}",
+    )
+
+    assert event_todos(event) == (
+        AgentTodoItem(
+            content="Inspect artifact log",
+            status="in_progress",
+            priority="high",
+        ),
+        AgentTodoItem(
+            content="Patch event parser",
+            status="pending",
+            priority="medium",
+        ),
+    )
+
+
 def test_event_todos_ignores_non_todowrite_tool_use() -> None:
     event = OpenCodeEvent(
         event_type="tool_use",
