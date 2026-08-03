@@ -197,6 +197,7 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
         "[step_finish] reason: done\n"
     )
 
+
 def test_run_collector_preserves_todowrite_snapshot_on_backend_tool_event(
     tmp_path: Path,
 ) -> None:
@@ -247,7 +248,6 @@ def test_run_collector_preserves_todowrite_snapshot_on_backend_tool_event(
         ),
         AgentTodoItem(content="Run tests", status="pending", priority="medium"),
     )
-
 
 
 def test_run_collector_emits_debug_diagnostics_only_when_enabled(
@@ -374,7 +374,6 @@ def test_runner_closes_session_on_stream_failure(
     with LogWriter(tmp_path / "jeeves.log") as log:
         runner = OpenCodeRunner(
             RuntimeConfig(
-                instruction_file=tmp_path / "instructions.md",
                 iterations=1,
                 debug=False,
                 keep_temp=False,
@@ -442,7 +441,6 @@ def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
     with LogWriter(tmp_path / "jeeves.log") as log:
         runner = OpenCodeRunner(
             RuntimeConfig(
-                instruction_file=tmp_path / "instructions.md",
                 iterations=1,
                 debug=False,
                 keep_temp=False,
@@ -509,7 +507,6 @@ def test_runner_emits_backend_completion_event(
     with LogWriter(tmp_path / "jeeves.log") as log:
         runner = OpenCodeRunner(
             RuntimeConfig(
-                instruction_file=tmp_path / "instructions.md",
                 iterations=1,
                 debug=False,
                 keep_temp=False,
@@ -584,7 +581,6 @@ def test_runner_routes_debug_header_through_observer_when_terminal_output_is_sup
     with LogWriter(tmp_path / "jeeves.log") as log:
         runner = OpenCodeRunner(
             RuntimeConfig(
-                instruction_file=tmp_path / "instructions.md",
                 iterations=1,
                 debug=True,
                 keep_temp=False,

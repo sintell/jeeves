@@ -161,8 +161,7 @@ def test_elapsed_helpers_format_expected_runtime_values() -> None:
 def test_activity_timestamp_helper_formats_short_datetime() -> None:
     assert _format_activity_timestamp("2026-07-26T12:34:56Z") == "2026-07-26 12:34:56"
     assert (
-        _format_activity_timestamp("2026-07-26T12:34:56+02:00")
-        == "2026-07-26 12:34:56"
+        _format_activity_timestamp("2026-07-26T12:34:56+02:00") == "2026-07-26 12:34:56"
     )
 
 
@@ -227,8 +226,9 @@ def test_footer_background_matches_harness_surface_without_layout_change() -> No
     asyncio.run(run())
 
 
-def test_task_column_hides_scrollbars_and_keeps_scroll_behavior_in_compact_layout(
-) -> None:
+def test_task_column_hides_scrollbars_and_keeps_scroll_behavior_in_compact_layout() -> (
+    None
+):
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
@@ -539,9 +539,7 @@ def test_planned_tasks_render_in_left_column_when_available() -> None:
 
         async with app.run_test(size=(120, 32)):
             task_cards = [
-                widget
-                for widget in app.query(Static)
-                if widget.has_class("task-card")
+                widget for widget in app.query(Static) if widget.has_class("task-card")
             ]
 
             assert len(task_cards) == 1
@@ -567,9 +565,7 @@ def test_task_summary_uses_visible_order_label_not_source_order() -> None:
     )
 
     assert _format_task_summary(task, 0) == (
-        "Visible order label\n"
-        "Task 1 | Iteration 3\n"
-        "IN PROGRESS | Acceptance 2/4"
+        "Visible order label\nTask 1 | Iteration 3\nIN PROGRESS | Acceptance 2/4"
     )
 
 
@@ -587,9 +583,7 @@ def test_task_cards_render_visible_order_for_sparse_source_orders() -> None:
 
         async with app.run_test(size=(120, 32)):
             task_cards = [
-                widget
-                for widget in app.query(Static)
-                if widget.has_class("task-card")
+                widget for widget in app.query(Static) if widget.has_class("task-card")
             ]
 
             assert [render_text(card) for card in task_cards] == [
@@ -616,9 +610,7 @@ def test_task_cards_distinguish_status_labels() -> None:
 
         async with app.run_test(size=(120, 32)):
             task_cards = [
-                widget
-                for widget in app.query(Static)
-                if widget.has_class("task-card")
+                widget for widget in app.query(Static) if widget.has_class("task-card")
             ]
 
             assert [render_text(card).splitlines()[-1] for card in task_cards] == [
@@ -656,9 +648,7 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
             await pilot.pause()
 
             task_cards = [
-                widget
-                for widget in app.query(Static)
-                if widget.has_class("task-card")
+                widget for widget in app.query(Static) if widget.has_class("task-card")
             ]
             completed_count = app.query_one("#task-completed-count", Static)
             detail_summary = app.query_one("#detail-summary", Static)
@@ -667,9 +657,7 @@ def test_mounted_layout_refreshes_when_state_store_changes() -> None:
             assert len(task_cards) == 1
             assert render_text(completed_count) == "0 completed"
             assert render_text(task_cards[0]) == (
-                "Build Textual two-column layout\n"
-                "Task 1\n"
-                "IN PROGRESS | Acceptance 3/5"
+                "Build Textual two-column layout\nTask 1\nIN PROGRESS | Acceptance 3/5"
             )
             assert render_text(detail_summary) == (
                 "File: /tmp/issues/041.md\n"
@@ -759,8 +747,7 @@ def test_completed_count_falls_back_to_selected_task_without_current_anchor() ->
     asyncio.run(run())
 
 
-def test_completed_count_uses_selected_visibility_anchor_when_manual_selection_diverges(
-) -> None:
+def test_completed_count_uses_visibility_anchor_on_manual_divergence() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
@@ -858,9 +845,7 @@ def test_detail_view_renders_acceptance_criteria_block() -> None:
         app = build_harness_app(store)
 
         async with app.run_test(size=(120, 32)):
-            acceptance_block = app.query_one(
-                "#detail-acceptance-criteria", Static
-            )
+            acceptance_block = app.query_one("#detail-acceptance-criteria", Static)
 
             assert render_text(acceptance_block) == (
                 "Acceptance criteria\n"
@@ -911,9 +896,7 @@ def test_detail_view_renders_hydrated_acceptance_criteria_from_issue_file(
         app = build_harness_app(store)
 
         async with app.run_test(size=(120, 32)):
-            acceptance_block = app.query_one(
-                "#detail-acceptance-criteria", Static
-            )
+            acceptance_block = app.query_one("#detail-acceptance-criteria", Static)
 
             assert render_text(acceptance_block) == (
                 "Acceptance criteria\n"
@@ -1579,8 +1562,7 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
 
         async with app.run_test(size=(120, 32)) as pilot:
             assert (
-                render_text(app.query_one("#detail-task-title", Static))
-                == "First task"
+                render_text(app.query_one("#detail-task-title", Static)) == "First task"
             )
 
             await pilot.press("down")
@@ -1594,8 +1576,7 @@ def test_keyboard_navigation_changes_selected_task_detail() -> None:
             await pilot.press("up")
 
             assert (
-                render_text(app.query_one("#detail-task-title", Static))
-                == "First task"
+                render_text(app.query_one("#detail-task-title", Static)) == "First task"
             )
             assert app.query_one("#task-card-0", Static).has_class("is-selected")
 
@@ -1632,8 +1613,7 @@ def test_c_key_returns_selection_to_current_task_and_progress_view() -> None:
             await pilot.pause()
 
             assert (
-                render_text(app.query_one("#detail-task-title", Static))
-                == "Other task"
+                render_text(app.query_one("#detail-task-title", Static)) == "Other task"
             )
             assert store._selection_follows_current is False
 
@@ -2566,8 +2546,9 @@ def test_question_mark_opens_keybinding_help_without_mutating_tui_state() -> Non
     asyncio.run(run())
 
 
-def test_keybinding_help_escape_closes_and_duplicate_open_requests_do_not_stack(
-) -> None:
+def test_keybinding_help_escape_closes_and_duplicate_open_requests_do_not_stack() -> (
+    None
+):
     async def run() -> None:
         store = TuiSessionStateStore()
         store.state.tasks = [
@@ -2639,8 +2620,9 @@ def test_keybinding_help_entries_hide_bindings_with_none_action_state() -> None:
     asyncio.run(run())
 
 
-def test_keybinding_help_entries_keep_app_binding_when_focused_widget_shadows_key(
-) -> None:
+def test_keybinding_help_entries_keep_app_binding_when_focused_widget_shadows_key() -> (
+    None
+):
     class ShadowBindingWidget(Static):
         can_focus = True
         BINDINGS = [Binding("?", "shadow_help", "Shadowed help")]

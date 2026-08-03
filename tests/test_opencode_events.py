@@ -247,8 +247,8 @@ def test_usage_totals_add_event_accumulates_across_multiple_events() -> None:
 
 def test_describe_opencode_output_line_summarizes_event_fields() -> None:
     summary = describe_opencode_output_line(
-        "{\"type\":\"tool_use\",\"part\":{\"type\":\"tool_use\","
-        "\"tool\":\"bash\",\"title\":\"Run tests\"}}\n"
+        '{"type":"tool_use","part":{"type":"tool_use",'
+        '"tool":"bash","title":"Run tests"}}\n'
     )
 
     assert summary == "event=tool_use part=tool_use tool=bash title='Run tests'"
@@ -261,8 +261,7 @@ def test_describe_opencode_output_line_includes_reasoning_phase() -> None:
     )
 
     assert summary == (
-        "event=text part=text phase=reasoning text_len=14 "
-        "text_preview='hide reasoning'"
+        "event=text part=text phase=reasoning text_len=14 text_preview='hide reasoning'"
     )
 
 

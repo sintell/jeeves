@@ -187,9 +187,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "status": "passed",
         "category": "note",
         "message": (
-            "timeline payload line 1\n"
-            "Authorization: Bearer [REDACTED]\n"
-            "[REDACTED]"
+            "timeline payload line 1\nAuthorization: Bearer [REDACTED]\n[REDACTED]"
         ),
     }
     assert timeline[8]["payload"] == {

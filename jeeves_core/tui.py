@@ -60,11 +60,7 @@ def _format_task_summary(task: TuiTaskState, visible_index: int) -> str:
         f"{_status_label(task.status)} | Acceptance "
         f"{task.acceptance_completed}/{task.acceptance_total}"
     )
-    return (
-        f"{task.issue_title}\n"
-        f"{order_label}\n"
-        f"{status_line}"
-    )
+    return f"{task.issue_title}\n{order_label}\n{status_line}"
 
 
 def _format_stage_summary(task: TuiTaskState) -> str:
@@ -957,8 +953,7 @@ class JeevesHarnessApp(App[None]):
             empty_text = "No planned tasks yet.\nWatching issue source for changes."
             if state.status == "waiting":
                 empty_text = (
-                    "No actionable tasks right now.\n"
-                    "Waiting for issue source changes."
+                    "No actionable tasks right now.\nWaiting for issue source changes."
                 )
             return [
                 Static(
@@ -1144,7 +1139,6 @@ class JeevesHarnessApp(App[None]):
         return self._detail_view_widgets(task)
 
     def _detail_view_widgets(self, task: TuiTaskState) -> list[Widget]:
-
         summary_lines = [
             *_source_summary_lines(task),
             f"Status: {_status_label(task.status)}",
@@ -1353,9 +1347,7 @@ class JeevesHarnessApp(App[None]):
             tuple(
                 (todo.content, todo.status, todo.priority) for todo in task.agent_todos
             ),
-            tuple(
-                (item.text, item.checked) for item in task.acceptance_criteria_items
-            ),
+            tuple((item.text, item.checked) for item in task.acceptance_criteria_items),
             log_signature,
             commit_report_text,
             task.implementation_report_text,
@@ -1402,9 +1394,8 @@ class JeevesHarnessApp(App[None]):
             and 0 <= state.selected_task_index < len(state.tasks)
         ):
             return state.tasks[state.selected_task_index]
-        if (
-            state.current_task_index is not None
-            and 0 <= state.current_task_index < len(state.tasks)
+        if state.current_task_index is not None and 0 <= state.current_task_index < len(
+            state.tasks
         ):
             return state.tasks[state.current_task_index]
         return state.tasks[0]

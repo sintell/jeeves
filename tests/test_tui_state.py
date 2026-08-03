@@ -847,8 +847,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     )
 
 
-def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate_cards(
-) -> None:
+def test_hydrated_title_task_upgrades_identity_without_duplicates() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/066.md")
 
@@ -882,8 +881,7 @@ def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate
                     issue_file=issue_file,
                     issue_title="Preserve TUI current task across planned refreshes",
                     issue_heading=(
-                        "# Issue 66: Preserve TUI current task across planned "
-                        "refreshes"
+                        "# Issue 66: Preserve TUI current task across planned refreshes"
                     ),
                     status="Open",
                     source_order=0,
@@ -921,8 +919,7 @@ def test_hydrated_title_only_task_upgrades_to_heading_identity_without_duplicate
     assert store.state.tasks[0].status == "in_progress"
 
 
-def test_hydrated_recovery_task_keeps_single_card_when_queued_snapshot_adds_later_tasks(
-) -> None:
+def test_hydrated_recovery_task_keeps_single_card_on_later_snapshot() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/071-alpha.md")
 
@@ -1071,8 +1068,9 @@ def test_non_worktree_live_events_do_not_duplicate_planned_task() -> None:
     assert store.state.tasks[0].issue_file_aliases == (issue_file,)
 
 
-def test_planned_refresh_merges_active_worktree_task_without_dropping_live_state(
-) -> None:
+def test_planned_refresh_merges_active_worktree_task_without_dropping_live_state() -> (
+    None
+):
     store = TuiSessionStateStore()
     original_issue = Path("/tmp/issues/055.md")
     execution_issue = Path("/tmp/worktree/docs/issues/055.md")
@@ -1134,9 +1132,7 @@ def test_planned_refresh_merges_active_worktree_task_without_dropping_live_state
                         AcceptanceCriterionItem(
                             text="Merge planned card", checked=True
                         ),
-                        AcceptanceCriterionItem(
-                            text="Keep live state", checked=False
-                        ),
+                        AcceptanceCriterionItem(text="Keep live state", checked=False),
                     ),
                 ),
             ),
@@ -2558,8 +2554,7 @@ def test_store_keeps_bounded_progress_entries_with_backend_summaries() -> None:
     ]
 
 
-def test_todowrite_backend_event_updates_latest_agent_todos_without_replacing_activity(
-) -> None:
+def test_todowrite_event_updates_agent_todos_without_replacing_activity() -> None:
     store = TuiSessionStateStore()
     issue_file = Path("/tmp/issues/101.md")
 
@@ -2610,8 +2605,7 @@ def test_todowrite_backend_event_updates_latest_agent_todos_without_replacing_ac
     ]
 
 
-def test_planned_task_refresh_preserves_active_and_finished_tasks_without_duplicates(
-) -> None:
+def test_planned_task_refresh_preserves_tasks_without_duplicates() -> None:
     store = TuiSessionStateStore()
     active_issue = Path("/tmp/issues/040.md")
     completed_issue = Path("/tmp/issues/041.md")
@@ -2912,18 +2906,15 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
     assert resumed_stage.returncode == 130
     assert resumed_stage.final_report_present is True
     assert resumed_stage.previous_attempt_usage_totals.total_tokens == 0
-    assert (
-        store.state.tasks[0].implementation_report_text
-        == "\n".join(
-            [
-                "Implemented issue: Add TUI session state store",
-                "Branch: issue-40-tui-state-store",
-                "Commit: abc123",
-                "Quality gates: pytest, ruff, mypy",
-                "Assumptions: none",
-                "Follow-up: none",
-            ]
-        )
+    assert store.state.tasks[0].implementation_report_text == "\n".join(
+        [
+            "Implemented issue: Add TUI session state store",
+            "Branch: issue-40-tui-state-store",
+            "Commit: abc123",
+            "Quality gates: pytest, ruff, mypy",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
     )
 
     store.on_event(

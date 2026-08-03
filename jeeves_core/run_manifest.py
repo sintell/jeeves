@@ -75,9 +75,7 @@ def _restore_json_safe_value(value: object) -> object:
             if not isinstance(raw_items, list):
                 raise TypeError("manifest issue source tuple items must be a list")
             return tuple(_restore_json_safe_value(item) for item in raw_items)
-        return {
-            str(key): _restore_json_safe_value(item) for key, item in value.items()
-        }
+        return {str(key): _restore_json_safe_value(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_restore_json_safe_value(item) for item in value]
     return value
@@ -111,9 +109,7 @@ def deserialize_issue_source_config(payload: object) -> IssueSourceConfig:
     issue_source_class: Any = importlib.import_module(module_name)
     for attribute in qualname.split("."):
         if attribute == "<locals>":
-            raise TypeError(
-                "manifest issue source qualname cannot contain <locals>"
-            )
+            raise TypeError("manifest issue source qualname cannot contain <locals>")
         issue_source_class = getattr(issue_source_class, attribute)
     if not isinstance(issue_source_class, type) or not issubclass(
         issue_source_class, IssueSourceConfig
@@ -254,9 +250,7 @@ class RunManifest:
     def _issues(self) -> list[dict[str, object]]:
         return self._data["selected_issues"]  # type: ignore[return-value]
 
-    def _issue_context(
-        self, issue_index: int | None
-    ) -> tuple[int | None, str | None]:
+    def _issue_context(self, issue_index: int | None) -> tuple[int | None, str | None]:
         if issue_index is None:
             return None, None
         issue_entry = self._issue_entry(issue_index)
@@ -423,9 +417,7 @@ class RunManifest:
             "selected_commit": selected_commit,
             "worktree_branch": worktree_branch,
             "worktree_path": (
-                None
-                if worktree_path is None
-                else self._relative_path(worktree_path)
+                None if worktree_path is None else self._relative_path(worktree_path)
             ),
             "acceptance_criteria_items": _serialize_acceptance_criteria_items(
                 acceptance_criteria_items

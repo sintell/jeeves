@@ -187,9 +187,7 @@ def _issue_started_finished(status_history: object) -> tuple[str | None, str | N
         return None, None
     first = status_history[0]
     last = status_history[-1]
-    started_at = (
-        first.get("recorded_at") if isinstance(first, dict) else None
-    )
+    started_at = first.get("recorded_at") if isinstance(first, dict) else None
     finished_at = last.get("recorded_at") if isinstance(last, dict) else None
     return (
         started_at if isinstance(started_at, str) else None,
@@ -456,10 +454,7 @@ class TuiSessionStateStore:
                 if (
                     self.state.status == "waiting"
                     and self.state.current_task_index is None
-                    and (
-                        event.planned_tasks
-                        or not event.artifact_paths
-                    )
+                    and (event.planned_tasks or not event.artifact_paths)
                 ):
                     self.state.status = event.status or "available"
                     self.state.status_message = None
@@ -561,10 +556,10 @@ class TuiSessionStateStore:
                 finished_task.failure_category = event.failure_category
                 finished_task.failure_message = event.failure_message
                 finished_task.last_updated_at = event.timestamp
-                if (
-                    stage.status == "completed"
-                    and event.stage_name in {"implementation", "review"}
-                ):
+                if stage.status == "completed" and event.stage_name in {
+                    "implementation",
+                    "review",
+                }:
                     self._refresh_task_acceptance_from_issue_file(
                         finished_task,
                         issue_files=self._refresh_issue_files_for_event(
@@ -797,10 +792,10 @@ class TuiSessionStateStore:
                     ),
                     last_updated_at=terminal_recorded_at,
                 )
-                if (
-                    not task.acceptance_criteria_items
-                    and task.status in {"in_progress", "completed"}
-                ):
+                if not task.acceptance_criteria_items and task.status in {
+                    "in_progress",
+                    "completed",
+                }:
                     self._refresh_task_acceptance_from_issue_file(
                         task,
                         issue_files=manifest_issue_file_candidates,
@@ -1350,9 +1345,7 @@ class TuiSessionStateStore:
             issue_files = _merge_paths(issue_files, (task.workfile_path,))
         return issue_files
 
-    def _entry_issue_files(
-        self, entry: PlannedTaskObserverEntry
-    ) -> tuple[Path, ...]:
+    def _entry_issue_files(self, entry: PlannedTaskObserverEntry) -> tuple[Path, ...]:
         issue_files: tuple[Path, ...] = (entry.issue_file,)
         if entry.workfile_path is not None:
             issue_files = _merge_paths(issue_files, (entry.workfile_path,))
