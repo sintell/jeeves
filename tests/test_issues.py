@@ -1270,6 +1270,7 @@ def forgejo_issue_payload(
     body: str = "",
     labels: tuple[str, ...] = ("ready",),
     include_pull_request: bool = False,
+    include_null_pull_request: bool = False,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "number": number,
@@ -1286,6 +1287,8 @@ def forgejo_issue_payload(
         payload["pull_request"] = {
             "html_url": f"https://forgejo.example.com/acme/widgets/pulls/{number}"
         }
+    elif include_null_pull_request:
+        payload["pull_request"] = None
     return payload
 
 
@@ -1306,6 +1309,11 @@ def test_forgejo_provider_lists_eligible_issues_and_materializes_workfile(
                         "  - [ ] Keep original acceptance criteria\n"
                     ),
                     labels=("bug", "ops", "ready"),
+                ),
+                forgejo_issue_payload(
+                    106,
+                    labels=("ops", "ready"),
+                    include_null_pull_request=True,
                 ),
                 forgejo_issue_payload(102, labels=("ready", "ops", "claimed")),
                 forgejo_issue_payload(103, labels=("ready", "ops", "done")),
@@ -1329,7 +1337,7 @@ def test_forgejo_provider_lists_eligible_issues_and_materializes_workfile(
     provider = ForgejoIssueProvider(config, transport=transport)
     issues = provider.list_open_issues()
 
-    assert [issue.number for issue in issues] == [101]
+    assert [issue.number for issue in issues] == [101, 106]
     assert (
         issues[0].issue_ref.provider_source
         == "https://forgejo.example.com/acme/widgets"
@@ -1529,13 +1537,13 @@ def test_forgejo_issue_source_selection_uses_provider_identity(
                     status_code=200,
                     url="",
                     headers={},
-                    data=[forgejo_issue_payload(401)],
+                    data=[forgejo_issue_payload(401, include_null_pull_request=True)],
                 ),
                 JsonResponse(
                     status_code=200,
                     url="",
                     headers={},
-                    data=[forgejo_issue_payload(401)],
+                    data=[forgejo_issue_payload(401, include_null_pull_request=True)],
                 ),
             ]
         }

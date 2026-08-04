@@ -234,7 +234,7 @@ class ForgejoIssueProvider:
     ) -> ForgejoIssue | None:
         if not isinstance(payload, dict):
             return None
-        if "pull_request" in payload:
+        if payload.get("pull_request") is not None:
             return None
         number = _issue_number(payload)
         title = payload.get("title")

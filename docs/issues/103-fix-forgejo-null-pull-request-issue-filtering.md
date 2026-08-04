@@ -1,0 +1,22 @@
+# Issue 103: Fix Forgejo null pull_request issue filtering
+
+- **Type**: Bug
+- **Status**: Done
+- **Priority**: Next
+- **Blocked by**: Issue 92
+- **Related issues**: Fixes a real Forgejo provider selection bug in Issue 92 and should preserve provider polling and lifecycle behavior from Issue 96.
+- **Problem**: Some Forgejo issue payloads include a `pull_request` field with value `null` for normal issues. The current Forgejo provider treats the mere presence of the `pull_request` key as proof that the payload is a pull request, so it silently skips valid issues that should be eligible for selection. This makes Jeeves report no actionable Forgejo issues even when an open labeled issue exists.
+- **What to build**: Update Forgejo issue parsing so normal issues with `"pull_request": null` are not filtered out as pull requests. Keep actual pull requests excluded. Add regression coverage using a payload shape that matches the real Forgejo API response where `pull_request` is present but null.
+- **Nuances**: The bug is in provider payload interpretation, not in eligibility-label semantics. The fix should be minimal: only skip Forgejo payloads when `pull_request` is meaningfully present rather than merely present as `null`. Verify the change does not accidentally allow true pull requests through. Because the issue manifests as an empty actionable queue rather than an explicit error, the regression test should assert the issue becomes selectable through the normal Forgejo selection path, not just through low-level parsing.
+- **Action plan**: Tighten `jeeves_core/forgejo_issues.py` pull-request detection so only non-null `pull_request` payloads are skipped; extend Forgejo fake-transport coverage in `tests/test_issues.py` for both `pull_request: null` and real pull request payloads at provider listing and normal selection layers; then run `poetry run pytest tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Updated Forgejo issue parsing to treat `pull_request: null` as normal issue payload while still skipping non-null pull request payloads. Extended fake-transport Forgejo tests to prove null `pull_request` issues appear in provider listing and normal issue selection, while true pull requests remain excluded. Passed `poetry run pytest tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Forgejo provider does not skip normal issues whose payload includes `pull_request: null`.
+  - [x] Forgejo provider still skips actual pull requests.
+  - [x] An open Forgejo issue with required labels and `pull_request: null` appears in provider listing.
+  - [x] An open Forgejo issue with required labels and `pull_request: null` is selectable through the normal issue-source selection path.
+  - [x] Regression tests cover both null and non-null `pull_request` payloads using offline fake transport.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change Forgejo label matching, polling interval, materialized workfile format, or remote completion lifecycle. Do not broaden this issue into GitHub payload handling unless matching evidence appears there too.
