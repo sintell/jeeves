@@ -4,7 +4,7 @@ import importlib
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, fields, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -48,6 +48,16 @@ def _serialize_acceptance_criteria_items(
 
 
 def _json_safe_value(value: object) -> object:
+    if is_dataclass(value):
+        return {
+            "__type__": "dataclass",
+            "module": type(value).__module__,
+            "qualname": type(value).__qualname__,
+            "fields": {
+                field.name: _json_safe_value(getattr(value, field.name))
+                for field in fields(value)
+            },
+        }
     if isinstance(value, Path):
         return {"__type__": "path", "value": str(value)}
     if isinstance(value, tuple):
@@ -75,6 +85,36 @@ def _restore_json_safe_value(value: object) -> object:
             if not isinstance(raw_items, list):
                 raise TypeError("manifest issue source tuple items must be a list")
             return tuple(_restore_json_safe_value(item) for item in raw_items)
+        if value_type == "dataclass":
+            module_name = value.get("module")
+            qualname = value.get("qualname")
+            raw_fields = value.get("fields")
+            if not isinstance(module_name, str) or not module_name:
+                raise TypeError("manifest dataclass module must be a non-empty string")
+            if not isinstance(qualname, str) or not qualname:
+                raise TypeError(
+                    "manifest dataclass qualname must be a non-empty string"
+                )
+            if not isinstance(raw_fields, dict):
+                raise TypeError("manifest dataclass fields must be an object")
+            dataclass_type: Any = importlib.import_module(module_name)
+            for attribute in qualname.split("."):
+                if attribute == "<locals>":
+                    raise TypeError(
+                        "manifest dataclass qualname cannot contain <locals>"
+                    )
+                dataclass_type = getattr(dataclass_type, attribute)
+            if not isinstance(dataclass_type, type) or not is_dataclass(dataclass_type):
+                raise TypeError("manifest dataclass class must be a dataclass type")
+            return cast(
+                Any,
+                dataclass_type(
+                    **{
+                        str(field_name): _restore_json_safe_value(field_value)
+                        for field_name, field_value in raw_fields.items()
+                    }
+                ),
+            )
         return {str(key): _restore_json_safe_value(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_restore_json_safe_value(item) for item in value]
@@ -88,8 +128,8 @@ def serialize_issue_source_config(issue_source: IssueSourceConfig) -> dict[str, 
         "module": type(issue_source).__module__,
         "qualname": type(issue_source).__qualname__,
         "fields": {
-            field_name: _json_safe_value(field_value)
-            for field_name, field_value in asdict(issue_source).items()
+            field.name: _json_safe_value(getattr(issue_source, field.name))
+            for field in fields(issue_source)
         },
     }
 

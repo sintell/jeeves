@@ -1166,6 +1166,146 @@ def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
     )
 
 
+def test_parse_args_resume_uses_serialized_issue_source_when_config_file_is_gone(
+    tmp_path: Path,
+) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "github-main": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "eligibility_labels": ["ready", "backend"],
+                    "token_env": "ACME_GITHUB_TOKEN",
+                }
+            }
+        },
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--config",
+            str(config_path),
+            "--provider",
+            "github-main",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_source_config(
+        IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(
+                repo="acme/widgets",
+                eligibility_labels=("ready", "backend"),
+                token_env="ACME_GITHUB_TOKEN",
+            ),
+        )
+    )
+    config_path.unlink()
+
+    config = parse_args(["--resume", str(manifest.path)])
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github=GitHubIssueSourceConfig(
+            repo="acme/widgets",
+            eligibility_labels=("ready", "backend"),
+            token_env="ACME_GITHUB_TOKEN",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("command_line_inputs", "expected_issue_source"),
+    [
+        (
+            [
+                "--github-repo",
+                "acme/widgets",
+                "--github-label",
+                "ready",
+                "--github-label",
+                "backend",
+                "--github-token-env",
+                "ACME_GITHUB_TOKEN",
+            ],
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                github=GitHubIssueSourceConfig(
+                    repo="acme/widgets",
+                    eligibility_labels=("ready", "backend"),
+                    token_env="ACME_GITHUB_TOKEN",
+                ),
+            ),
+        ),
+        (
+            [
+                "--forgejo-base-url",
+                "https://forgejo.example.com",
+                "--forgejo-repo",
+                "acme/widgets",
+                "--forgejo-label",
+                "ready",
+                "--forgejo-token-env",
+                "ACME_FORGEJO_TOKEN",
+            ],
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                forgejo=ForgejoIssueSourceConfig(
+                    base_url="https://forgejo.example.com",
+                    repo="acme/widgets",
+                    eligibility_labels=("ready",),
+                    token_env="ACME_FORGEJO_TOKEN",
+                ),
+            ),
+        ),
+        (
+            [
+                "--jira-base-url",
+                "https://jira.example.com",
+                "--jira-jql",
+                "project = APP",
+                "--jira-label",
+                "ready",
+                "--jira-bearer-token-env",
+                "ACME_JIRA_BEARER",
+            ],
+            IssueSourceConfig(
+                issues_file=None,
+                issues_dir=None,
+                jira=JiraIssueSourceConfig(
+                    base_url="https://jira.example.com",
+                    jql="project = APP",
+                    eligibility_labels=("ready",),
+                    bearer_token_env="ACME_JIRA_BEARER",
+                ),
+            ),
+        ),
+    ],
+)
+def test_parse_args_resume_supports_preconfig_remote_provider_flags(
+    tmp_path: Path,
+    command_line_inputs: list[str],
+    expected_issue_source: IssueSourceConfig,
+) -> None:
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=command_line_inputs,
+        repository_root=tmp_path,
+    )
+
+    config = parse_args(["--resume", str(manifest.path)])
+
+    assert config.issue_source == expected_issue_source
+
+
 def test_validate_config_rejects_cost_budget_without_pricing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2935,6 +3075,67 @@ def test_main_plain_startup_classifies_invalid_stored_resume_args(
     assert "stored resume arguments are invalid" in error_output
     assert "argument --max-stage-tokens: must be a positive integer" in error_output
     assert "usage:" not in error_output
+
+
+def test_startup_recovery_uses_serialized_issue_source_when_config_file_is_gone(
+    tmp_path: Path,
+) -> None:
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="99",
+        display_ref="acme/widgets#99",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#99: Provider startup recovery",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Recover provider config from manifest payload",
+            "",
+        ]
+    )
+    manifest, _issue_index, workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "provider-startup-run",
+        issue_ref=issue_ref,
+        issue_text=issue_text,
+    )
+    manifest.record_issue_source_config(
+        IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(
+                repo="acme/widgets",
+                eligibility_labels=("ready",),
+            ),
+        )
+    )
+    config_path = tmp_path / "jeeves.json"
+    config_path.unlink()
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(workfile, "Provider startup recovery"),
+        issue_file=workfile,
+        issue_title="Provider startup recovery",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+
+    recovery_queue = cli_module._load_startup_recovery_queue(
+        cli_module._stale_startup_issue_locks(tmp_path)
+    )
+
+    assert len(recovery_queue.recoveries) == 1
+    assert recovery_queue.recoveries[0].config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        github=GitHubIssueSourceConfig(
+            repo="acme/widgets",
+            eligibility_labels=("ready",),
+        ),
+    )
 
 
 def test_auto_resume_startup_releases_lock_after_completed_recovery(

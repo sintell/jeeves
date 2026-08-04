@@ -25,8 +25,11 @@ from jeeves_core.config import (
     ISSUE_SOURCE_POLL_SECONDS,
     BudgetConfig,
     Config,
+    ForgejoIssueSourceConfig,
+    GitHubIssueSourceConfig,
     IssueSourceConfig,
     JeevesConfigError,
+    JiraIssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
     WorktreeConfig,
@@ -72,7 +75,10 @@ from jeeves_core.redaction import build_redactor
 from jeeves_core.run_manifest import RunManifest, deserialize_issue_source_config
 from jeeves_core.runlog import LogWriter
 from jeeves_core.tempfiles import make_temp_dir
-from jeeves_core.terminal import capture_current_thread_output, suppress_terminal_output
+from jeeves_core.terminal import (
+    capture_current_thread_output,
+    suppress_terminal_output,
+)
 from jeeves_core.tui_state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
@@ -437,6 +443,26 @@ def _stored_resume_parser(
     parser.add_argument("--issues-dir", type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--provider")
+    parser.add_argument("--github-repo")
+    parser.add_argument("--github-label", action="append", default=[])
+    parser.add_argument("--github-claim-label")
+    parser.add_argument("--github-done-label")
+    parser.add_argument("--github-token-env")
+    parser.add_argument("--github-api-base-url")
+    parser.add_argument("--forgejo-base-url")
+    parser.add_argument("--forgejo-repo")
+    parser.add_argument("--forgejo-label", action="append", default=[])
+    parser.add_argument("--forgejo-claim-label")
+    parser.add_argument("--forgejo-done-label")
+    parser.add_argument("--forgejo-token-env")
+    parser.add_argument("--jira-base-url")
+    parser.add_argument("--jira-jql")
+    parser.add_argument("--jira-label", action="append", default=[])
+    parser.add_argument("--jira-claim-label")
+    parser.add_argument("--jira-done-label")
+    parser.add_argument("--jira-bearer-token-env")
+    parser.add_argument("--jira-username-env")
+    parser.add_argument("--jira-token-env")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     display_mode_group = parser.add_mutually_exclusive_group()
@@ -470,6 +496,154 @@ def _stored_resume_parser(
     return parser
 
 
+_UNSET = object()
+
+
+def _legacy_issue_source_from_stored_args(
+    args: argparse.Namespace,
+) -> IssueSourceConfig | None:
+    configured_sources: list[str] = []
+    if args.github_repo is not None:
+        configured_sources.append("github")
+    if args.forgejo_base_url is not None or args.forgejo_repo is not None:
+        configured_sources.append("forgejo")
+    if args.jira_base_url is not None or args.jira_jql is not None:
+        configured_sources.append("jira")
+
+    if not configured_sources:
+        return None
+    if len(configured_sources) > 1:
+        raise argparse.ArgumentError(
+            None,
+            "configure exactly one issue source/provider; got "
+            + ", ".join(configured_sources),
+        )
+    if args.paths:
+        raise argparse.ArgumentError(None, "expected no positional arguments")
+
+    if args.github_repo is not None:
+        return IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            github=GitHubIssueSourceConfig(
+                repo=args.github_repo,
+                eligibility_labels=tuple(args.github_label),
+                claim_label=args.github_claim_label or "jeeves/in-progress",
+                done_label=args.github_done_label or "jeeves/done",
+                token_env=args.github_token_env or "GITHUB_TOKEN",
+                api_base_url=args.github_api_base_url or "https://api.github.com",
+            ),
+        )
+
+    if configured_sources[0] == "forgejo":
+        if args.forgejo_base_url is None or args.forgejo_repo is None:
+            raise argparse.ArgumentError(
+                None,
+                "stored Forgejo resume arguments require both "
+                "--forgejo-base-url and --forgejo-repo",
+            )
+        return IssueSourceConfig(
+            issues_file=None,
+            issues_dir=None,
+            forgejo=ForgejoIssueSourceConfig(
+                base_url=args.forgejo_base_url,
+                repo=args.forgejo_repo,
+                eligibility_labels=tuple(args.forgejo_label),
+                claim_label=args.forgejo_claim_label or "jeeves/in-progress",
+                done_label=args.forgejo_done_label or "jeeves/done",
+                token_env=args.forgejo_token_env or "FORGEJO_TOKEN",
+            ),
+        )
+
+    if args.jira_base_url is None or args.jira_jql is None:
+        raise argparse.ArgumentError(
+            None,
+            "stored JIRA resume arguments require both --jira-base-url and "
+            "--jira-jql",
+        )
+    return IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        jira=JiraIssueSourceConfig(
+            base_url=args.jira_base_url,
+            jql=args.jira_jql,
+            eligibility_labels=tuple(args.jira_label),
+            claim_label=args.jira_claim_label or "jeeves-in-progress",
+            done_label=args.jira_done_label or "jeeves-done",
+            bearer_token_env=args.jira_bearer_token_env or "JIRA_BEARER_TOKEN",
+            username_env=args.jira_username_env or "JIRA_EMAIL",
+            token_env=args.jira_token_env or "JIRA_TOKEN",
+        ),
+    )
+
+
+def _issue_source_from_stored_resume_args(
+    args: argparse.Namespace,
+    *,
+    base_dir: Path | None,
+) -> IssueSourceConfig:
+    legacy_issue_source = _legacy_issue_source_from_stored_args(args)
+    if legacy_issue_source is not None:
+        return legacy_issue_source
+    return _build_issue_source_config(args, base_dir=base_dir)
+
+
+def _runtime_and_opencode_from_args(
+    args: argparse.Namespace,
+    *,
+    base_dir: Path | None = None,
+    dry_run: bool | None = None,
+    dry_run_artifact_dir: Path | None | object = _UNSET,
+    resume_manifest: Path | None | object = _UNSET,
+) -> tuple[RuntimeConfig, OpenCodeConfig]:
+    quality_gates_file = args.quality_gates_file
+    if quality_gates_file is not None and base_dir is not None:
+        quality_gates_file = _resolve_path_arg(
+            str(quality_gates_file), base_dir=base_dir
+        )
+    quality_gates = list(args.quality_gate or [])
+    if quality_gates_file is not None:
+        quality_gates.extend(load_quality_gate_commands(quality_gates_file))
+    worktree_dir = args.worktree_dir
+    if worktree_dir is not None and base_dir is not None:
+        worktree_dir = _resolve_path_arg(str(worktree_dir), base_dir=base_dir)
+    resolved_dry_run_artifact_dir = args.dry_run_artifact_dir
+    if dry_run_artifact_dir is not _UNSET:
+        resolved_dry_run_artifact_dir = dry_run_artifact_dir
+    if resolved_dry_run_artifact_dir is not None and base_dir is not None:
+        resolved_dry_run_artifact_dir = _resolve_path_arg(
+            str(resolved_dry_run_artifact_dir), base_dir=base_dir
+        )
+    resolved_resume_manifest = args.resume
+    if resume_manifest is not _UNSET:
+        resolved_resume_manifest = resume_manifest
+
+    return (
+        RuntimeConfig(
+            debug=args.debug,
+            keep_temp=args.keep_temp,
+            display_mode=args.display_mode,
+            dry_run=args.dry_run if dry_run is None else dry_run,
+            dry_run_artifact_dir=resolved_dry_run_artifact_dir,
+            resume_manifest=resolved_resume_manifest,
+            budgets=BudgetConfig(
+                max_stage_tokens=args.max_stage_tokens,
+                max_run_tokens=args.max_run_tokens,
+                max_stage_cost=args.max_stage_cost,
+                max_run_cost=args.max_run_cost,
+                token_price_per_million=args.token_price_per_million,
+            ),
+            quality_gates=tuple(quality_gates),
+            redaction_patterns=tuple(args.redaction_pattern or []),
+            worktree=WorktreeConfig(
+                root_dir=worktree_dir,
+                cleanup=args.cleanup_worktree,
+            ),
+        ),
+        OpenCodeConfig(model=args.model),
+    )
+
+
 def _config_from_resume_manifest(
     manifest: RunManifest,
     *,
@@ -483,15 +657,6 @@ def _config_from_resume_manifest(
     )
     if resume_args.resume is not None:
         on_error("stored resume command cannot include --resume")
-    try:
-        resumed = _parse_config_args(
-            resume_args,
-            base_dir=manifest.cwd,
-        )
-    except argparse.ArgumentError as error:
-        on_error(str(error))
-        raise AssertionError("unreachable") from error
-    issue_source = resumed.issue_source
     if manifest.issue_source_payload is not None:
         try:
             issue_source = deserialize_issue_source_config(
@@ -500,21 +665,30 @@ def _config_from_resume_manifest(
         except (AttributeError, ImportError, TypeError, ValueError) as error:
             on_error(f"stored issue source cannot be restored: {error}")
             raise AssertionError("unreachable") from error
-    return Config(
-        issue_source=issue_source,
-        runtime=RuntimeConfig(
-            debug=resumed.runtime.debug,
-            keep_temp=resumed.runtime.keep_temp,
-            display_mode=resumed.runtime.display_mode,
+    else:
+        try:
+            issue_source = _issue_source_from_stored_resume_args(
+                resume_args,
+                base_dir=manifest.cwd,
+            )
+        except argparse.ArgumentError as error:
+            on_error(str(error))
+            raise AssertionError("unreachable") from error
+    try:
+        runtime, opencode = _runtime_and_opencode_from_args(
+            resume_args,
+            base_dir=manifest.cwd,
             dry_run=dry_run,
             dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=resume_manifest,
-            budgets=resumed.runtime.budgets,
-            quality_gates=resumed.runtime.quality_gates,
-            redaction_patterns=resumed.runtime.redaction_patterns,
-            worktree=resumed.runtime.worktree,
-        ),
-        opencode=resumed.opencode,
+        )
+    except argparse.ArgumentError as error:
+        on_error(str(error))
+        raise AssertionError("unreachable") from error
+    return Config(
+        issue_source=issue_source,
+        runtime=runtime,
+        opencode=opencode,
     )
 
 
@@ -773,48 +947,12 @@ def _parse_config_args(
         args,
         base_dir=base_dir,
     )
-
-    quality_gates_file = args.quality_gates_file
-    if quality_gates_file is not None and base_dir is not None:
-        quality_gates_file = _resolve_path_arg(
-            str(quality_gates_file), base_dir=base_dir
-        )
-    quality_gates = list(args.quality_gate or [])
-    if quality_gates_file is not None:
-        quality_gates.extend(load_quality_gate_commands(quality_gates_file))
-    worktree_dir = args.worktree_dir
-    if worktree_dir is not None and base_dir is not None:
-        worktree_dir = _resolve_path_arg(str(worktree_dir), base_dir=base_dir)
-    dry_run_artifact_dir = args.dry_run_artifact_dir
-    if dry_run_artifact_dir is not None and base_dir is not None:
-        dry_run_artifact_dir = _resolve_path_arg(
-            str(dry_run_artifact_dir), base_dir=base_dir
-        )
+    runtime, opencode = _runtime_and_opencode_from_args(args, base_dir=base_dir)
 
     return Config(
         issue_source=issue_source,
-        runtime=RuntimeConfig(
-            debug=args.debug,
-            keep_temp=args.keep_temp,
-            display_mode=args.display_mode,
-            dry_run=args.dry_run,
-            dry_run_artifact_dir=dry_run_artifact_dir,
-            resume_manifest=args.resume,
-            budgets=BudgetConfig(
-                max_stage_tokens=args.max_stage_tokens,
-                max_run_tokens=args.max_run_tokens,
-                max_stage_cost=args.max_stage_cost,
-                max_run_cost=args.max_run_cost,
-                token_price_per_million=args.token_price_per_million,
-            ),
-            quality_gates=tuple(quality_gates),
-            redaction_patterns=tuple(args.redaction_pattern or []),
-            worktree=WorktreeConfig(
-                root_dir=worktree_dir,
-                cleanup=args.cleanup_worktree,
-            ),
-        ),
-        opencode=OpenCodeConfig(model=args.model),
+        runtime=runtime,
+        opencode=opencode,
     )
 
 
