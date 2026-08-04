@@ -1,0 +1,24 @@
+# Issue 111: Document MCP-backed acceptance loops and cycle caps
+
+- **Type**: Documentation
+- **Status**: Open
+- **Blocked by**: Issue 107, Issue 109, Issue 110
+- **Related issues**: Updates provider and runtime documentation from Issue 97, Issue 102, and Issue 104 to explain harness-owned acceptance tracking, remote MCP integration, and automatic multi-cycle issue execution.
+- **Problem**: Users currently understand Jeeves as a one-pass implementation plus review loop with provider-backed workfiles and optional result publication. After acceptance state moves into the harness and review follow-ups can trigger automatic rework cycles, the operational model, resume semantics, and configuration limits all change in important ways that need documentation.
+- **What to build**: Update README and any necessary docs so users understand that acceptance criteria are now harness-owned after bootstrap, implementation and review interact with them through Jeeves-provided MCP tools, provider-backed workfile markdown is no longer the authoritative source after a run starts, and `max_issue_cycles` controls how many full implementation/review cycles one issue may consume before Jeeves stops with an error.
+- **Configuration**: Document the new cycle-cap config clearly, including that cycle `1` is the first implementation/review pass and that cap exhaustion leaves the issue unfinished rather than marking it done.
+- **Nuances**: Documentation should explain why the remote MCP server is injected through inline OpenCode config instead of relying on repo-installed custom tools or OpenCode-managed local MCP processes. Keep the README concise but explicit about the changed source-of-truth rules for acceptance criteria, especially for remote providers and resume. Make it clear that broader harness-via-tools migration is future work and that this change only covers acceptance-state management so far.
+- **Action plan**: Update README and any nearby docs to describe harness-owned acceptance state, remote HTTP MCP injection, automatic same-issue cycles, resume semantics, and `max_issue_cycles`; align help text examples if needed; add or update docs-facing tests as appropriate; then run `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`, and `poetry run python jeeves.py --help`.
+- **Results**:
+- **Acceptance criteria**:
+  - [ ] Documentation explains that acceptance criteria are bootstrapped from issue text once and then become harness-owned state.
+  - [ ] Documentation explains that implementation and review interact with acceptance state through Jeeves-provided MCP tools.
+  - [ ] Documentation explains that provider-backed workfile markdown is not the authoritative source of truth after bootstrap.
+  - [ ] Documentation explains `max_issue_cycles`, including that the first full pass counts as cycle `1`.
+  - [ ] Documentation explains what happens when the cycle cap is reached and unresolved criteria remain.
+  - [ ] Documentation explains why Jeeves uses a remote localhost HTTP MCP server injected through runtime config instead of repo-installed custom tools.
+  - [ ] `poetry run python jeeves.py --help` output matches documented runtime/config examples if help text changes.
+  - [ ] `poetry run pytest` passes if docs-related tests change.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not document a full general-purpose harness tool API yet. Do not turn README into a complete MCP internals manual.
