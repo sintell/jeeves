@@ -1108,6 +1108,46 @@ def infer_resume_target(
     )
 
 
+def infer_missing_post_review_intent(
+    issue_entry: dict[str, object],
+    *,
+    open_acceptance_count: int,
+) -> tuple[PostReviewAction, int | None] | None:
+    if issue_entry.get("current_state") != "review_done":
+        return None
+    post_review_action = issue_entry.get("post_review_action")
+    if isinstance(post_review_action, str) and post_review_action:
+        return None
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list) or not stages:
+        return None
+    last_stage = stages[-1]
+    if (
+        not isinstance(last_stage, dict)
+        or last_stage.get("stage_name") != "review"
+        or last_stage.get("status") != "completed"
+    ):
+        return None
+    if open_acceptance_count == 0:
+        return "publish_result", None
+
+    current_cycle_value = issue_entry.get("current_issue_cycle", 1)
+    if isinstance(current_cycle_value, (int, float, str)):
+        current_cycle = int(current_cycle_value)
+    else:
+        current_cycle = 1
+    last_review_cycle_value = last_stage.get("cycle_number", current_cycle)
+    last_review_cycle = (
+        int(last_review_cycle_value)
+        if isinstance(last_review_cycle_value, (int, float, str))
+        else current_cycle
+    )
+    target_cycle = (
+        current_cycle if current_cycle > last_review_cycle else last_review_cycle + 1
+    )
+    return "advance_cycle", target_cycle
+
+
 def validate_resume_plan(
     config: Config,
     manifest: RunManifest,
@@ -1156,10 +1196,24 @@ def validate_resume_plan(
         )
     issue_index = len(manifest.selected_issues) - 1
     post_review_action = manifest.issue_post_review_action(issue_index)
+    post_review_target_cycle = manifest.issue_post_review_target_cycle(issue_index)
     current_state = issue_entry.get("current_state")
+    open_acceptance_count = issue_open_acceptance_count(manifest, issue_index)
+    if current_state == "review_done" and post_review_action is None:
+        inferred_intent = infer_missing_post_review_intent(
+            issue_entry,
+            open_acceptance_count=open_acceptance_count,
+        )
+        if inferred_intent is not None:
+            post_review_action, post_review_target_cycle = inferred_intent
+            manifest.record_post_review_action(
+                issue_index,
+                action=post_review_action,
+                target_cycle=post_review_target_cycle,
+            )
     if (
         current_state == "review_done"
-        and issue_open_acceptance_count(manifest, issue_index) == 0
+        and open_acceptance_count == 0
         and post_review_action not in FINALIZATION_POST_REVIEW_ACTIONS
     ):
         raise ResumeValidationError(
