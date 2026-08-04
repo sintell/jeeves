@@ -1482,6 +1482,93 @@ def test_hydrate_from_manifest_reads_structured_acceptance_state_without_snapsho
     assert task.acceptance_total == 1
 
 
+def test_hydrate_from_manifest_keeps_dropped_only_structured_acceptance_state(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "056-dropped.md"
+    issue_file.write_text(
+        "# Issue 56: Structured acceptance hydration\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Issue file fallback should stay unused\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-dropped-only",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Structured acceptance hydration",
+                    "issue_heading": "# Issue 56: Structured acceptance hydration",
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "acceptance_state": [
+                        {
+                            "id": "ac-0001",
+                            "text": "Dropped note",
+                            "checked": False,
+                            "kind": "review_note",
+                            "origin": "model_update",
+                            "state": "dropped",
+                        }
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == ()
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 0
+
+
+def test_hydrate_from_manifest_keeps_intentionally_empty_structured_acceptance_state(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "056-empty.md"
+    issue_file.write_text(
+        "# Issue 56: Structured acceptance hydration\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Issue file fallback should stay unused\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-empty-structured",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Structured acceptance hydration",
+                    "issue_heading": "# Issue 56: Structured acceptance hydration",
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "acceptance_state": [],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == ()
+    assert task.acceptance_completed == 0
+    assert task.acceptance_total == 0
+
+
 def test_completed_stage_refreshes_acceptance_items_from_issue_file(
     tmp_path: Path,
 ) -> None:

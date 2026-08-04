@@ -239,6 +239,13 @@ def _acceptance_items_from_mapping_list(
     )
 
 
+def _has_persisted_acceptance_state(issue_entry: object) -> bool:
+    if not isinstance(issue_entry, dict):
+        return False
+    acceptance_state = issue_entry.get("acceptance_state")
+    return isinstance(acceptance_state, list)
+
+
 def _acceptance_counts(
     items: tuple[AcceptanceCriterionItem, ...],
 ) -> tuple[int, int]:
@@ -800,10 +807,14 @@ class TuiSessionStateStore:
                     ),
                     last_updated_at=terminal_recorded_at,
                 )
-                if not task.acceptance_criteria_items and task.status in {
-                    "in_progress",
-                    "completed",
-                }:
+                if (
+                    not task.acceptance_criteria_items
+                    and not _has_persisted_acceptance_state(issue_entry)
+                    and task.status in {
+                        "in_progress",
+                        "completed",
+                    }
+                ):
                     self._refresh_task_acceptance_from_issue_file(
                         task,
                         issue_files=manifest_issue_file_candidates,
