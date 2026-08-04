@@ -558,6 +558,7 @@ def load_issue_source_from_json_config(
 @dataclass(frozen=True)
 class RuntimeConfig:
     iterations: int | None = None
+    max_issue_cycles: int = 1
     debug: bool = False
     keep_temp: bool = False
     display_mode: DisplayMode = "auto"
@@ -571,6 +572,8 @@ class RuntimeConfig:
 
     def __post_init__(self) -> None:
         validate_display_mode(self.display_mode)
+        if self.max_issue_cycles < 1:
+            raise ValueError("max_issue_cycles must be at least 1")
 
     def resolved_display_mode(
         self, *, stdout_isatty: bool | None = None
@@ -617,6 +620,7 @@ class Config:
         redaction_patterns: tuple[str, ...] = (),
         worktree_dir: Path | None = None,
         cleanup_worktree: bool = False,
+        max_issue_cycles: int = 1,
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -631,6 +635,7 @@ class Config:
                 issues_file is not None
                 or issues_dir is not None
                 or iterations is not None
+                or max_issue_cycles != 1
                 or model is not None
                 or debug
                 or keep_temp
@@ -656,6 +661,7 @@ class Config:
             )
             runtime = RuntimeConfig(
                 iterations=iterations,
+                max_issue_cycles=max_issue_cycles,
                 debug=debug,
                 keep_temp=keep_temp,
                 display_mode=display_mode,

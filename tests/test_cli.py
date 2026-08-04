@@ -113,6 +113,7 @@ def make_config(
     issues_file: Path | None,
     issues_dir: Path | None,
     iterations: int | None = None,
+    max_issue_cycles: int = 1,
     model: str = "openai/gpt-5.4",
     debug: bool = False,
     keep_temp: bool = False,
@@ -131,6 +132,7 @@ def make_config(
         ),
         runtime=RuntimeConfig(
             iterations=iterations,
+            max_issue_cycles=max_issue_cycles,
             debug=debug,
             keep_temp=keep_temp,
             display_mode=cast(Any, display_mode),
@@ -508,6 +510,20 @@ def test_parse_args_supports_legacy_positional_form(
         quality_gates=(),
     )
     assert config.opencode == OpenCodeConfig(model="openai/gpt-5.4")
+
+
+def test_parse_args_reads_max_issue_cycles_separately_from_iterations() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--max-issue-cycles",
+            "4",
+        ]
+    )
+
+    assert config.runtime.iterations is None
+    assert config.runtime.max_issue_cycles == 4
 
 
 def test_public_config_supports_flat_constructor_without_iterations() -> None:
@@ -3228,6 +3244,7 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
                         ]
                     ),
                 ],
+                on_run=lambda: mark_first_acceptance_completed(issue_file),
             )
 
         def __enter__(self) -> FakeBackend:
@@ -4022,6 +4039,32 @@ class FakeBackend:
         )
 
 
+def implementation_report_text(
+    title: str, *, branch: str = "issue-109-cycles", commit: str = "abc123"
+) -> str:
+    return "\n".join(
+        [
+            f"Implemented issue: {title}",
+            f"Branch: {branch}",
+            f"Commit: {commit}",
+            "Quality gates: none",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+
+
+def review_report_text(title: str, *, commit: str = "abc123") -> str:
+    return "\n".join(
+        [
+            f"Reviewed issue: {title}",
+            f"Commit: {commit}",
+            "Findings: none",
+            "Review notes: none",
+        ]
+    )
+
+
 def mark_first_acceptance_completed(issue_file: Path) -> None:
     issue_text = issue_file.read_text(encoding="utf-8")
     if "- [ ]" in issue_text:
@@ -4038,6 +4081,24 @@ def mark_first_acceptance_completed(issue_file: Path) -> None:
             + "- **Acceptance criteria**:\n"
             + "  - [x] Synthetic completion for test\n"
         )
+    issue_file.write_text(updated_text, encoding="utf-8")
+
+
+def add_open_review_note(issue_file: Path, text: str) -> None:
+    issue_text = issue_file.read_text(encoding="utf-8")
+    if text in issue_text:
+        return
+    marker = "- **Acceptance criteria**:\n"
+    if marker in issue_text:
+        updated_text = issue_text.replace(
+            marker,
+            marker + f"  - [ ] [Review note] {text}\n",
+            1,
+        )
+    else:
+        if not issue_text.endswith("\n"):
+            issue_text += "\n"
+        updated_text = issue_text + marker + f"  - [ ] [Review note] {text}\n"
     issue_file.write_text(updated_text, encoding="utf-8")
 
 
@@ -4853,6 +4914,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "cycle_number": 1,
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
@@ -4884,6 +4946,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         },
         {
             "stage_name": "review",
+            "cycle_number": 1,
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-review.prompt.md",
             "raw_output_path": "iteration-001-review.output",
@@ -5199,6 +5262,7 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     issue_ref = make_provider_ref(
@@ -5953,6 +6017,224 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
     assert run_cost_checks[-1]["observed"] == pytest.approx(0.000012)
 
 
+def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda: "issue-109-cycles"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    issue_file = tmp_path / "109-issue.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Repeat until review notes are closed",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Finish the task",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=2,
+    )
+    requests: list[AgentRequest] = []
+    run_count = 0
+
+    def on_run() -> None:
+        nonlocal run_count
+        run_count += 1
+        if run_count == 1:
+            mark_first_acceptance_completed(issue_file)
+        elif run_count == 2:
+            add_open_review_note(issue_file, "Address reviewer follow-up")
+        elif run_count == 3:
+            mark_first_acceptance_completed(issue_file)
+
+    backend = FakeBackend(
+        requests,
+        reports=[
+            implementation_report_text("Repeat until review notes are closed"),
+            review_report_text("Repeat until review notes are closed"),
+            implementation_report_text("Repeat until review notes are closed"),
+            review_report_text("Repeat until review notes are closed"),
+        ],
+        on_run=on_run,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(config, log, tmp_path, backend, 1, issue_file, issue_text)
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert len(requests) == 4
+    assert issue_entry["current_issue_cycle"] == 2
+    assert issue_entry["max_issue_cycles"] == 2
+    assert issue_entry["remaining_issue_cycles"] == 0
+    assert issue_entry["current_state"] == "review_done"
+    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 2, 2]
+
+
+def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "issue-109-cap")
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    issue_file = tmp_path / "109-cap.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Stop when cycle budget runs out",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Stay unresolved",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=1,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report_text(
+                "Stop when cycle budget runs out",
+                branch="issue-109-cap",
+            ),
+            review_report_text("Stop when cycle budget runs out"),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(config, log, tmp_path, backend, 1, issue_file, issue_text)
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["failure_category"] == "issue_cycle_limit_reached"
+    assert issue_entry["current_state"] == "failed"
+    assert issue_entry["current_issue_cycle"] == 1
+    assert issue_entry["remaining_issue_cycles"] == 0
+    assert "Jeeves completion report" not in issue_file.read_text(encoding="utf-8")
+
+
+def test_validate_resume_plan_keeps_next_issue_cycle_after_review_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume another cycle",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Original task",
+            "  - [ ] [Review note] Follow up in another cycle",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume another cycle",
+        issue_heading="# Issue 109: Resume another cycle",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=3,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    prompt_path = tmp_path / "iteration-001-implement.prompt.md"
+    output_path = tmp_path / "iteration-001-implement.output"
+    prompt_path.write_text("prompt", encoding="utf-8")
+    output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=prompt_path,
+        raw_output=output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume another cycle",
+                branch="issue-109-resume",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt_path = tmp_path / "iteration-001-review.prompt.md"
+    review_output_path = tmp_path / "iteration-001-review.output"
+    review_prompt_path.write_text("prompt", encoding="utf-8")
+    review_output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt_path,
+        raw_output=review_output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume another cycle")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.advance_issue_cycle(issue_index)
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=3,
+        resume_manifest=manifest.path,
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.resume_state == "review_done"
+    assert plan.start_stage_index == loop_module.stage_index_by_name("implementation")
+    assert manifest.issue_current_cycle(issue_index) == 2
+    assert manifest.issue_remaining_cycles(issue_index) == 1
+
+
 def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6009,6 +6291,7 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "cycle_number": 1,
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
@@ -6058,6 +6341,7 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
         "jeeves_core.loop.parse_implementation_report",
@@ -6654,6 +6938,7 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "cycle_number": 1,
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
@@ -6711,6 +6996,12 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                 if request.output_file.name.startswith("iteration-002")
                 else "Extract loop and CLI entrypoint"
             )
+            if stage == "Implemented issue":
+                mark_first_acceptance_completed(
+                    second_issue_file
+                    if request.output_file.name.startswith("iteration-002")
+                    else first_issue_file
+                )
             return AgentResult(
                 returncode=0,
                 report=(
@@ -9439,6 +9730,7 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
                 ]
             ),
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     issue_ref = make_provider_ref(
         provider_name="github",
@@ -9781,6 +10073,7 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
                 ]
             )
         ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     complete_calls = 0
 
@@ -10768,7 +11061,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 ]
             ),
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
+        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -10888,7 +11181,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 ]
             ),
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
+        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -11008,7 +11301,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 ]
             ),
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
+        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -12475,6 +12768,7 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
     assert issue_entry["stages"] == [
         {
             "stage_name": "implementation",
+            "cycle_number": 1,
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
@@ -13430,6 +13724,8 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     class Backend:
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                mark_first_acceptance_completed(workfile_path)
             report = (
                 "\n".join(
                     [

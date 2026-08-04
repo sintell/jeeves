@@ -90,6 +90,21 @@ def mark_first_acceptance_completed(issue_file: Path) -> None:
     issue_file.write_text(issue_text.replace("- [ ]", "- [x]", 1), encoding="utf-8")
 
 
+def add_open_review_note(issue_file: Path, text: str) -> None:
+    issue_text = issue_file.read_text(encoding="utf-8")
+    if text in issue_text:
+        return
+    issue_file.write_text(
+        issue_text.replace(
+            "- **Acceptance criteria**:\n",
+            "- **Acceptance criteria**:\n"
+            + f"  - [ ] [Review note] {text}\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+
 def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "jeeves_core.loop.wait_for_issue_source_poll",
@@ -461,6 +476,7 @@ def build_provider_case(
     dry_run: bool = False,
     resume_manifest: Path | None = None,
     publish_result: bool = False,
+    max_issue_cycles: int = 1,
 ) -> ProviderCase:
     transport: Any
     if provider_name == "github":
@@ -484,6 +500,7 @@ def build_provider_case(
             ),
             runtime=RuntimeConfig(
                 iterations=1,
+                max_issue_cycles=max_issue_cycles,
                 keep_temp=True,
                 dry_run=dry_run,
                 resume_manifest=resume_manifest,
@@ -512,6 +529,7 @@ def build_provider_case(
             ),
             runtime=RuntimeConfig(
                 iterations=1,
+                max_issue_cycles=max_issue_cycles,
                 keep_temp=True,
                 dry_run=dry_run,
                 resume_manifest=resume_manifest,
@@ -540,6 +558,7 @@ def build_provider_case(
             ),
             runtime=RuntimeConfig(
                 iterations=1,
+                max_issue_cycles=max_issue_cycles,
                 keep_temp=True,
                 dry_run=dry_run,
                 resume_manifest=resume_manifest,
@@ -852,6 +871,120 @@ def test_remote_provider_matrix_skips_duplicate_completion_comment(
         )
 
     assert case.transport.comments == [completion_publication_marker("abc123")]
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+def test_remote_provider_matrix_repeats_issue_cycles_until_review_notes_close(
+    provider_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(
+        provider_name,
+        tmp_path,
+        monkeypatch,
+        publish_result=True,
+        max_issue_cycles=2,
+    )
+    workfile = cast(Path, case.selection.work_context.workfile_path)
+    run_count = 0
+    requests: list[AgentRequest] = []
+
+    def on_run() -> None:
+        nonlocal run_count
+        run_count += 1
+        if run_count == 1:
+            mark_first_acceptance_completed(workfile)
+        elif run_count == 2:
+            add_open_review_note(workfile, "Handle follow-up review work")
+        elif run_count == 3:
+            mark_first_acceptance_completed(workfile)
+
+    backend = FakeBackend(
+        requests,
+        reports=[
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+        ],
+        on_run=on_run,
+    )
+
+    with LogWriter(tmp_path / f"cycles-{provider_name}.log") as log:
+        assert run_iteration(
+            case.config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            case.selection.issue_file,
+            case.selection.text,
+            issue_ref=case.selection.issue_ref,
+            source_url=case.selection.source_url,
+            provider_name=case.selection.provider_name,
+            provider_issue_id=case.selection.provider_issue_id,
+            provider_issue_ref=case.selection.provider_issue_ref,
+            source_label=case.selection.source_label,
+            workfile_path=case.selection.workfile_path,
+            issue_work_context=case.selection.work_context,
+            issue_lifecycle=case.selection.lifecycle,
+        )
+
+    assert len(requests) == 4
+    assert len(case.transport.comments) == 1
+    if provider_name == "jira":
+        assert case.transport.mutations == ["add:claimed", "remove:claimed", "add:done"]
+    else:
+        assert case.transport.mutations == ["add:claimed", "add:done", "remove:claimed"]
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+def test_remote_provider_matrix_cycle_cap_failure_keeps_claim_and_skips_done_label(
+    provider_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(
+        provider_name,
+        tmp_path,
+        monkeypatch,
+        publish_result=True,
+        max_issue_cycles=1,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+        ],
+    )
+
+    with pytest.raises(SystemExit):
+        with LogWriter(tmp_path / f"cycle-cap-{provider_name}.log") as log:
+            run_iteration(
+                case.config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                case.selection.issue_file,
+                case.selection.text,
+                issue_ref=case.selection.issue_ref,
+                source_url=case.selection.source_url,
+                provider_name=case.selection.provider_name,
+                provider_issue_id=case.selection.provider_issue_id,
+                provider_issue_ref=case.selection.provider_issue_ref,
+                source_label=case.selection.source_label,
+                workfile_path=case.selection.workfile_path,
+                issue_work_context=case.selection.work_context,
+                issue_lifecycle=case.selection.lifecycle,
+            )
+
+    assert case.transport.mutations == ["add:claimed"]
+    assert case.transport.comments == []
+    assert "claimed" in case.transport.labels
+    assert "done" not in case.transport.labels
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])

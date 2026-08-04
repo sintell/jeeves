@@ -9,17 +9,17 @@
 - **What to build**: Rework the selected-issue loop so one issue can go through multiple implementation/review cycles inside a single Jeeves run. After each review, inspect harness-owned persisted acceptance state. If unresolved criteria remain, start another implementation cycle automatically. Only publish completion results and apply provider done labeling when no open criteria remain.
 - **Configuration**: Add a dedicated config value such as `max_issue_cycles` for the maximum number of full implementation/review cycles allowed for one issue. Count the first implementation/review pass as cycle `1`. If unresolved criteria remain after the configured limit is reached, stop with a clear failure instead of looping forever. Keep this separate from the old run-level `iterations` concept.
 - **Nuances**: Cycle counting must be persisted in the manifest so resume and startup recovery continue with the correct remaining budget. Cap exhaustion is a harness failure condition, not successful completion, and must not apply provider done labeling or final result publication. Preserve claim/in-progress state when the loop stops due to unresolved criteria or cycle-cap failure. Provider publication from Issue 104 must happen only once, after the final successful review with zero unresolved criteria. Review should be able to resolve earlier review-note criteria as well as create new ones across later cycles.
-- **Action plan**: Add `max_issue_cycles` to runtime config plus persisted per-issue cycle counters/budget in the manifest; restructure selected-issue execution and resume so one issue can loop implementation, quality gates, and review until persisted acceptance criteria are fully resolved or the cycle cap fails the run; keep provider publication and done-label completion on the final zero-open cycle only while preserving claim ownership on non-terminal stops; add regression coverage for fresh runs, resume/recovery, and cap exhaustion across local and remote lifecycle paths; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**:
+- **Action plan**: Add a dedicated `max_issue_cycles` runtime setting and persist per-issue cycle state in the manifest; rework selected-issue execution and resume so completed reviews either finalize on zero open criteria or automatically advance the same selected issue into the next implementation cycle until the cap is reached; keep provider publication and done-label completion only on the final zero-open cycle while preserving claim ownership on unresolved or failed stops; add regression coverage for fresh runs, resume/recovery, and cycle-cap failure across local and remote lifecycle paths; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added a dedicated `max_issue_cycles` runtime/CLI setting with persisted per-issue cycle state in the manifest; reworked selected-issue execution and resume so review completion now either finalizes on zero open acceptance criteria or advances the same selected issue into the next implementation cycle until the cap is reached; limited provider publication and done-label completion to the final zero-open cycle while preserving claims on failures and cap exhaustion; added regression coverage for local and remote multi-cycle, resume, worktree, and cap-failure paths; passed `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py tests/test_tui_state.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Jeeves automatically starts another implementation/review cycle for the same selected issue when persisted acceptance state remains unresolved after review.
-  - [ ] The first implementation/review pass counts as cycle `1` for `max_issue_cycles`.
-  - [ ] `max_issue_cycles` is configurable separately from any run-level iteration limit semantics.
-  - [ ] Cycle count and remaining budget survive resume and startup recovery.
-  - [ ] Provider publication and done-label completion run only after the final cycle with zero unresolved criteria.
-  - [ ] Cycle-cap exhaustion stops the run with a clear failure classification and does not mark the provider issue done.
-  - [ ] Existing claim/in-progress ownership remains safe when unresolved work or cap exhaustion stops progress.
-  - [ ] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py tests/test_tui_state.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Jeeves automatically starts another implementation/review cycle for the same selected issue when persisted acceptance state remains unresolved after review.
+  - [x] The first implementation/review pass counts as cycle `1` for `max_issue_cycles`.
+  - [x] `max_issue_cycles` is configurable separately from any run-level iteration limit semantics.
+  - [x] Cycle count and remaining budget survive resume and startup recovery.
+  - [x] Provider publication and done-label completion run only after the final cycle with zero unresolved criteria.
+  - [x] Cycle-cap exhaustion stops the run with a clear failure classification and does not mark the provider issue done.
+  - [x] Existing claim/in-progress ownership remains safe when unresolved work or cap exhaustion stops progress.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py tests/test_tui_state.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not migrate non-acceptance harness interactions to MCP tools in this issue. Do not change provider eligibility-label semantics.

@@ -422,6 +422,7 @@ class RunManifest:
         initial_state: str,
         selected_branch: str,
         selected_commit: str,
+        max_issue_cycles: int = 1,
         issue_lock: IssueLockLease | None = None,
         worktree_branch: str | None = None,
         worktree_path: Path | None = None,
@@ -477,6 +478,9 @@ class RunManifest:
             ),
             "selected_branch": selected_branch,
             "selected_commit": selected_commit,
+            "current_issue_cycle": 1,
+            "max_issue_cycles": max_issue_cycles,
+            "remaining_issue_cycles": max_issue_cycles - 1,
             "worktree_branch": worktree_branch,
             "worktree_path": (
                 None if worktree_path is None else self._relative_path(worktree_path)
@@ -705,12 +709,59 @@ class RunManifest:
         )
         if state in {"review_done", "failed", "interrupted"}:
             issue_entry["final_state"] = state
+        else:
+            issue_entry["final_state"] = None
         self.emit_timeline_event(
             event_type="issue_state",
             payload={"state": state},
             issue_index=issue_index,
         )
         self._write()
+
+    def issue_current_cycle(self, issue_index: int) -> int:
+        value = self._issue_entry(issue_index).get("current_issue_cycle", 1)
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+        return 1
+
+    def issue_max_cycles(self, issue_index: int) -> int:
+        value = self._issue_entry(issue_index).get("max_issue_cycles", 1)
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+        return 1
+
+    def issue_remaining_cycles(self, issue_index: int) -> int:
+        value = self._issue_entry(issue_index).get("remaining_issue_cycles")
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+        return max(
+            self.issue_max_cycles(issue_index) - self.issue_current_cycle(issue_index),
+            0,
+        )
+
+    def advance_issue_cycle(self, issue_index: int) -> int:
+        issue_entry = self._issue_entry(issue_index)
+        next_cycle = self.issue_current_cycle(issue_index) + 1
+        max_cycles = self.issue_max_cycles(issue_index)
+        issue_entry["current_issue_cycle"] = next_cycle
+        issue_entry["remaining_issue_cycles"] = max(max_cycles - next_cycle, 0)
+        self.emit_timeline_event(
+            event_type="issue_cycle",
+            payload={
+                "current_issue_cycle": next_cycle,
+                "max_issue_cycles": max_cycles,
+                "remaining_issue_cycles": max(max_cycles - next_cycle, 0),
+            },
+            issue_index=issue_index,
+        )
+        self._write()
+        return next_cycle
 
     def record_issue_failure(
         self,
@@ -771,6 +822,7 @@ class RunManifest:
         self,
         issue_index: int,
         *,
+        cycle_number: int = 1,
         command: str,
         stdout_path: Path,
         stderr_path: Path,
@@ -780,6 +832,7 @@ class RunManifest:
     ) -> None:
         self.quality_gate_results(issue_index).append(
             {
+                "cycle_number": cycle_number,
                 "command": command,
                 "stdout_path": self._relative_path(stdout_path),
                 "stderr_path": self._relative_path(stderr_path),
@@ -792,6 +845,7 @@ class RunManifest:
             event_type="validation",
             payload={
                 "validator": "quality_gate",
+                "cycle_number": cycle_number,
                 "command": command,
                 "stdout_path": self._relative_path(stdout_path),
                 "stderr_path": self._relative_path(stderr_path),
@@ -821,6 +875,7 @@ class RunManifest:
         issue_index: int,
         *,
         stage_name: str,
+        cycle_number: int = 1,
         prompt_snapshot: Path,
         raw_output: Path,
         attempt_number: int = 1,
@@ -828,6 +883,7 @@ class RunManifest:
         self._stage_entries(issue_index).append(
             {
                 "stage_name": stage_name,
+                "cycle_number": cycle_number,
                 "attempt_number": attempt_number,
                 "prompt_snapshot_path": self._relative_path(prompt_snapshot),
                 "raw_output_path": self._relative_path(raw_output),
@@ -846,6 +902,7 @@ class RunManifest:
             event_type="stage_start",
             payload={
                 "attempt_number": attempt_number,
+                "cycle_number": cycle_number,
                 "prompt_snapshot_path": self._relative_path(prompt_snapshot),
                 "raw_output_path": self._relative_path(raw_output),
             },
