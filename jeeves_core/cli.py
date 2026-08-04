@@ -44,9 +44,11 @@ from jeeves_core.issue_locks import (
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
     IssueLifecycle,
+    active_acceptance_criteria_items,
     build_local_issue_work_context,
     find_next_issue_for_planning,
     issue_source_description,
+    manifest_acceptance_criteria_records,
     planned_issue_snapshot,
 )
 from jeeves_core.loop import (
@@ -232,19 +234,22 @@ def _acceptance_items_from_manifest_entry(
 ) -> tuple[AcceptanceCriterionItem, ...]:
     if not isinstance(issue_entry, dict):
         return ()
-    raw_items = issue_entry.get("acceptance_criteria_items")
-    if not isinstance(raw_items, list):
-        return ()
-    items: list[AcceptanceCriterionItem] = []
-    for raw_item in raw_items:
-        if not isinstance(raw_item, dict):
-            continue
-        text = raw_item.get("text")
-        checked = raw_item.get("checked")
-        if not isinstance(text, str) or not isinstance(checked, bool):
-            continue
-        items.append(AcceptanceCriterionItem(text=text, checked=checked))
-    return tuple(items)
+    return active_acceptance_criteria_items(
+        manifest_acceptance_criteria_records(
+            issue_entry.get("acceptance_state"),
+            compatibility_items=issue_entry.get("acceptance_criteria_items"),
+            issue_provider_type=(
+                issue_entry.get("issue_provider_type")
+                if isinstance(issue_entry.get("issue_provider_type"), str)
+                else None
+            ),
+            issue_status=(
+                issue_entry.get("acceptance_issue_status")
+                if isinstance(issue_entry.get("acceptance_issue_status"), str)
+                else None
+            ),
+        )
+    )
 
 
 def _startup_recovery_issue_file(

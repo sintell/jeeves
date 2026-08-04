@@ -16,7 +16,15 @@ from jeeves_core.issue_identity import (
     issue_provider_ref_to_dict,
 )
 from jeeves_core.issue_locks import IssueLockLease
-from jeeves_core.issues import AcceptanceCriterionItem
+from jeeves_core.issues import (
+    AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
+    acceptance_origin_for_provider_type,
+    active_acceptance_criteria_items,
+    bootstrap_acceptance_criteria_records,
+    manifest_acceptance_criteria_records,
+    reconcile_acceptance_criteria_records,
+)
 from jeeves_core.redaction import Redactor, build_redactor
 from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.timeline import TimelineWriter
@@ -45,6 +53,12 @@ def _serialize_acceptance_criteria_items(
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
 ) -> list[dict[str, object]]:
     return [asdict(item) for item in acceptance_criteria_items]
+
+
+def _serialize_acceptance_records(
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...],
+) -> list[dict[str, object]]:
+    return [asdict(record) for record in acceptance_records]
 
 
 def _json_safe_value(value: object) -> object:
@@ -412,8 +426,16 @@ class RunManifest:
         worktree_branch: str | None = None,
         worktree_path: Path | None = None,
         acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = (),
+        acceptance_records: tuple[AcceptanceCriterionRecord, ...] = (),
+        acceptance_issue_status: str | None = None,
     ) -> int:
         issues = self._issues()
+        if not acceptance_records and acceptance_criteria_items:
+            acceptance_records = bootstrap_acceptance_criteria_records(
+                acceptance_criteria_items,
+                origin=acceptance_origin_for_provider_type(issue_provider_type),
+                issue_status=acceptance_issue_status,
+            )
         issue_id = issue_identity_key(
             issue_file,
             issue_title,
@@ -459,9 +481,13 @@ class RunManifest:
             "worktree_path": (
                 None if worktree_path is None else self._relative_path(worktree_path)
             ),
+            "acceptance_state": _serialize_acceptance_records(acceptance_records),
             "acceptance_criteria_items": _serialize_acceptance_criteria_items(
-                acceptance_criteria_items
+                active_acceptance_criteria_items(acceptance_records)
+                if acceptance_records
+                else acceptance_criteria_items
             ),
+            "acceptance_issue_status": acceptance_issue_status,
             "implementation_branch": None,
             "implementation_commit": None,
             "review_commit": None,
@@ -551,12 +577,43 @@ class RunManifest:
         issue_index: int,
         *,
         acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
+        acceptance_issue_status: str | None = None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
-            acceptance_criteria_items
+        acceptance_records = reconcile_acceptance_criteria_records(
+            self.issue_acceptance_records(issue_index),
+            acceptance_criteria_items,
+            issue_status=acceptance_issue_status,
         )
+        issue_entry["acceptance_state"] = _serialize_acceptance_records(
+            acceptance_records
+        )
+        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
+            active_acceptance_criteria_items(acceptance_records)
+        )
+        issue_entry["acceptance_issue_status"] = acceptance_issue_status
         self._write()
+
+    def issue_acceptance_records(
+        self, issue_index: int
+    ) -> tuple[AcceptanceCriterionRecord, ...]:
+        issue_entry = self._issue_entry(issue_index)
+        issue_provider_type = issue_entry.get("issue_provider_type")
+        acceptance_issue_status = issue_entry.get("acceptance_issue_status")
+        return manifest_acceptance_criteria_records(
+            issue_entry.get("acceptance_state"),
+            compatibility_items=issue_entry.get("acceptance_criteria_items"),
+            issue_provider_type=(
+                issue_provider_type
+                if isinstance(issue_provider_type, str)
+                else None
+            ),
+            issue_status=(
+                acceptance_issue_status
+                if isinstance(acceptance_issue_status, str)
+                else None
+            ),
+        )
 
     def emit_timeline_event(
         self,

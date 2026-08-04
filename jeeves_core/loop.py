@@ -40,6 +40,8 @@ from jeeves_core.issues import (
     IssueSection,
     IssueSelection,
     PlannedIssueEntry,
+    acceptance_origin_for_provider_type,
+    bootstrap_acceptance_criteria_records,
     extract_issue_by_title,
     find_issue_section_by_heading_in_text,
     find_next_issue_with_lock,
@@ -1629,9 +1631,11 @@ def refresh_manifest_issue_acceptance_criteria(
     )
     if issue_text is None:
         return
-    acceptance_items = parse_issue_text(issue_text).acceptance_criteria_items
+    parsed_issue = parse_issue_text(issue_text)
     manifest.record_issue_acceptance_criteria(
-        issue_index, acceptance_criteria_items=acceptance_items
+        issue_index,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
     )
 
 
@@ -2726,6 +2730,14 @@ def run_iteration(
         str,
         _invoke_git_reader(current_git_commit, worktree_execution.execution_cwd),
     )
+    parsed_issue = parse_issue_text(issue_text)
+    acceptance_records = bootstrap_acceptance_criteria_records(
+        parsed_issue.acceptance_criteria_items,
+        origin=acceptance_origin_for_provider_type(
+            selected_issue_work_context.provider_type
+        ),
+        issue_status=parsed_issue.status,
+    )
     issue_index = manifest.record_issue_selection(
         issue_file=issue_file,
         original_issue_file=recorded_original_issue_file,
@@ -2747,9 +2759,9 @@ def run_iteration(
         issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,
         worktree_path=worktree_execution.worktree_path,
-        acceptance_criteria_items=parse_issue_text(
-            issue_text
-        ).acceptance_criteria_items,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_records=acceptance_records,
+        acceptance_issue_status=parsed_issue.status,
     )
     emit_observer_event(
         observer,

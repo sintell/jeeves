@@ -3613,6 +3613,145 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
     assert snapshot["workfile_path"] == workfile
 
 
+def test_run_with_tui_prehydrates_startup_recovery_from_structured_acceptance_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    issue_ref = make_provider_ref(
+        provider_name="github",
+        provider_source="acme/widgets",
+        native_issue_id="100",
+        display_ref="acme/widgets#100",
+    )
+    issue_text = "\n".join(
+        [
+            "# Issue acme/widgets#100: Structured startup recovery",
+            "",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] Workfile text should not win on recovery",
+            "",
+        ]
+    )
+    manifest, issue_index, workfile = create_remote_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "provider-structured-tui-run",
+        issue_ref=issue_ref,
+        issue_text=issue_text,
+    )
+    selected_issue = cast(list[dict[str, Any]], manifest.data["selected_issues"])[
+        issue_index
+    ]
+    selected_issue["acceptance_criteria_items"] = []
+    selected_issue["acceptance_state"] = [
+        {
+            "id": "ac-0001",
+            "text": "Persisted recovery item",
+            "checked": True,
+            "kind": "implementation",
+            "origin": "provider_materialized",
+            "state": "active",
+        },
+        {
+            "id": "ac-0002",
+            "text": "Dropped recovery item",
+            "checked": False,
+            "kind": "review_note",
+            "origin": "model_update",
+            "state": "dropped",
+        },
+    ]
+    manifest.path.write_text(
+        json.dumps(manifest.data, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    workfile.write_text(
+        issue_text.replace(
+            "Workfile text should not win on recovery", "Changed local workfile text"
+        ),
+        encoding="utf-8",
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    owner = IssueLockOwner.for_run(run_id=manifest.run_id, artifact_path=manifest.path)
+    lease = manager.acquire(
+        issue_file=workfile,
+        issue_title="Structured startup recovery",
+        owner=owner,
+        issue_ref=issue_ref,
+    )
+    payload = json.loads(lease.lock_path.read_text(encoding="utf-8"))
+    payload["process_id"] = 999999
+    lease.lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    config = make_config(
+        issues_file=workfile,
+        issues_dir=None,
+        iterations=1,
+        display_mode="tui",
+    )
+    finished = threading.Event()
+    snapshot: dict[str, object] = {}
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        assert state_store is not None
+        snapshot["acceptance"] = state_store.state.tasks[0].acceptance_criteria_items
+
+        def run_until_finished(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            assert finished.wait(timeout=5)
+            app.request_quit()
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_until_finished,
+        )
+
+    def fake_run_configured_main(
+        _config: Config,
+        *,
+        observer: object,
+        command_line_inputs: list[str] | None = None,
+        cancellation_handle: object = None,
+    ) -> int:
+        del _config, command_line_inputs, cancellation_handle
+        cast(Any, observer).on_event(
+            HarnessEvent(
+                event_type="session_finished",
+                timestamp=utc_timestamp(),
+                run_id=manifest.run_id,
+                status="completed",
+            )
+        )
+        finished.set()
+        return 0
+
+    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli._run_configured_main",
+        fake_run_configured_main,
+    )
+
+    assert (
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["ignored"],
+        )
+        == 0
+    )
+    assert snapshot["acceptance"] == (
+        AcceptanceCriterionItem(text="Persisted recovery item", checked=True),
+    )
+
+
 def test_validate_runtime_issue_source_support_allows_forgejo_provider(
     tmp_path: Path,
 ) -> None:

@@ -1,0 +1,23 @@
+# Issue 105: Persist harness-owned acceptance state
+
+- **Type**: Harness state
+- **Status**: Done
+- **Priority**: Next
+- **Blocked by**: Issue 95, Issue 102
+- **Related issues**: Fixes the provider-backed acceptance-state gap exposed after Issue 92, Issue 93, Issue 95, and Issue 104. Prepares MCP-backed model interaction follow-ups that should not depend on reparsing mutable workfiles.
+- **Problem**: Jeeves currently treats acceptance criteria as text parsed from the selected issue section or provider-backed workfile. That makes the TUI and manifest reflect whatever the last parsed markdown said, but it does not give the harness an authoritative acceptance-state model. Review can add new unchecked criteria in a local workfile, fresh remote selections can overwrite those local-only notes from provider text, and completion logic has no durable acceptance state to trust across retry, resume, or startup recovery.
+- **What to build**: Add harness-owned structured acceptance state to the manifest and lock-backed run state. On a fresh issue selection, bootstrap acceptance items from the selected issue text or provider materialization once, then persist them as structured records owned by the harness. On resume or startup recovery, reload that persisted state and treat it as the only source of truth for loop decisions instead of reparsing provider or workfile markdown.
+- **Configuration**: No user-facing configuration in this issue. Keep the new state internal to the harness and resume artifacts.
+- **Nuances**: Acceptance records need stable ids so implementation, review, resume, and UI can refer to the same criterion across multiple cycles. The model may later create criteria that did not exist in the source issue, so the schema must preserve origin and kind metadata instead of assuming every criterion came from issue markdown. Persist enough information to distinguish implementation criteria, review-note criteria, closeout criteria, and dropped criteria. Bootstrap from provider/workfile text only on a new run; once persisted state exists for the selected issue, do not silently merge provider text back in during resume. Preserve compatibility with existing manifests where acceptance criteria only exist as markdown-derived snapshots.
+- **Action plan**: Add structured acceptance-state models plus manifest serializers with stable ids, kind, and origin; bootstrap them once from parsed issue/provider acceptance on new selection; rehydrate that persisted state for resume, lock recovery, and TUI reads with compatibility fallback for old manifests; cover fresh-selection and resume paths in tests; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_tui_state.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added harness-owned structured acceptance records with stable ids, origin/kind/state metadata, manifest persistence, and reconciliation from live workfile edits. Fresh selections now bootstrap structured acceptance state, resume/startup recovery now hydrate from persisted state with legacy-manifest fallback, and TUI/startup recovery readers prefer persisted structured state over reparsing mutable workfiles. Passed `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_tui_state.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] The harness persists acceptance criteria as structured records instead of relying only on parsed markdown snapshots.
+  - [x] Fresh issue selection bootstraps persisted acceptance state from the selected issue text or provider materialization.
+  - [x] Resume and startup recovery reload persisted acceptance state and do not require reparsing provider text as the source of truth.
+  - [x] Acceptance records preserve stable ids plus metadata needed for origin and kind.
+  - [x] Existing manifests created before this change remain resumable through a compatibility path.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_tui_state.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not introduce MCP transport in this issue. Do not change the model prompts yet. Do not add automatic rework loops yet.

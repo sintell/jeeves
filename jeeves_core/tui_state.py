@@ -10,8 +10,10 @@ from typing import Any
 from jeeves_core.issue_identity import normalized_issue_file
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    active_acceptance_criteria_items,
     find_issue_section_by_heading,
     find_unique_issue_section_by_display_title,
+    manifest_acceptance_criteria_records,
 )
 from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.prompts import (
@@ -215,20 +217,26 @@ def _task_status_for_issue_state(state: str | None) -> TaskStatus | None:
 
 
 def _acceptance_items_from_mapping_list(
-    value: object,
+    issue_entry: object,
 ) -> tuple[AcceptanceCriterionItem, ...]:
-    if not isinstance(value, list):
+    if not isinstance(issue_entry, dict):
         return ()
-    items: list[AcceptanceCriterionItem] = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        text = item.get("text")
-        checked = item.get("checked")
-        if not isinstance(text, str) or not isinstance(checked, bool):
-            continue
-        items.append(AcceptanceCriterionItem(text=text, checked=checked))
-    return tuple(items)
+    return active_acceptance_criteria_items(
+        manifest_acceptance_criteria_records(
+            issue_entry.get("acceptance_state"),
+            compatibility_items=issue_entry.get("acceptance_criteria_items"),
+            issue_provider_type=(
+                issue_entry.get("issue_provider_type")
+                if isinstance(issue_entry.get("issue_provider_type"), str)
+                else None
+            ),
+            issue_status=(
+                issue_entry.get("acceptance_issue_status")
+                if isinstance(issue_entry.get("acceptance_issue_status"), str)
+                else None
+            ),
+        )
+    )
 
 
 def _acceptance_counts(
@@ -720,7 +728,7 @@ class TuiSessionStateStore:
                     issue_entry.get("status_history")
                 )
                 acceptance_criteria_items = _acceptance_items_from_mapping_list(
-                    issue_entry.get("acceptance_criteria_items")
+                    issue_entry
                 )
                 acceptance_completed, acceptance_total = _acceptance_counts(
                     acceptance_criteria_items

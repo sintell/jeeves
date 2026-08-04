@@ -23,8 +23,11 @@ from jeeves_core.issues import (
     RESULTS_BLOCK_START,
     SYNTHETIC_ACCEPTANCE_TEXT,
     AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
     CompletionPublication,
     IssueRef,
+    active_acceptance_criteria_items,
+    bootstrap_acceptance_criteria_records,
     ensure_local_issue_file_acceptance,
     extract_issue_by_title,
     extract_next_issue,
@@ -33,11 +36,13 @@ from jeeves_core.issues import (
     issue_source_description,
     local_issue_ref,
     local_markdown_issue_provider,
+    manifest_acceptance_criteria_records,
     materialize_remote_issue_work_context,
     parse_issue_sections,
     parse_issue_sections_text,
     planned_issue_snapshot,
     publish_local_issue_result,
+    reconcile_acceptance_criteria_records,
     remote_issue_matches_labels,
     synthesize_issue_document_acceptance,
     update_issue_results_block,
@@ -359,6 +364,115 @@ def test_parse_issue_sections_marks_terminal_review_note_as_open(
     assert sections[0].status == "Closed pending note"
     assert sections[0].has_open_acceptance is True
     assert sections[0].has_open_review_acceptance is True
+
+
+def test_bootstrap_acceptance_records_preserves_ids_origin_and_kind() -> None:
+    records = bootstrap_acceptance_criteria_records(
+        (
+            AcceptanceCriterionItem(text="Ship feature", checked=False),
+            AcceptanceCriterionItem(text="[Review note] Follow-up fix", checked=True),
+        ),
+        origin="provider_materialized",
+        issue_status="Open",
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Ship feature",
+            checked=False,
+            kind="implementation",
+            origin="provider_materialized",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="[Review note] Follow-up fix",
+            checked=True,
+            kind="review_note",
+            origin="provider_materialized",
+            state="active",
+        ),
+    )
+
+
+def test_reconcile_acceptance_records_keeps_ids_and_marks_dropped_items() -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Original task",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Remove me",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (
+            AcceptanceCriterionItem(text="Original task", checked=True),
+            AcceptanceCriterionItem(text="[Review note] Add note", checked=False),
+        ),
+        issue_status="Closed",
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Original task",
+            checked=True,
+            kind="closeout",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="[Review note] Add note",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Remove me",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+    )
+    assert active_acceptance_criteria_items(records) == (
+        AcceptanceCriterionItem(text="Original task", checked=True),
+        AcceptanceCriterionItem(text="[Review note] Add note", checked=False),
+    )
+
+
+def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
+    records = manifest_acceptance_criteria_records(
+        None,
+        compatibility_items=[{"text": "Legacy item", "checked": False}],
+        issue_provider_type="local",
+        issue_status="Open",
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Legacy item",
+            checked=False,
+            kind="implementation",
+            origin="legacy_manifest",
+            state="active",
+        ),
+    )
 
 
 def test_extract_issue_by_title_requires_exact_heading_match(tmp_path: Path) -> None:

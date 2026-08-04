@@ -1426,6 +1426,62 @@ def test_hydrate_from_manifest_preserves_non_empty_acceptance_items(
     assert task.acceptance_total == 1
 
 
+def test_hydrate_from_manifest_reads_structured_acceptance_state_without_snapshot(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "056-structured.md"
+    issue_file.write_text(
+        "# Issue 56: Structured acceptance hydration\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-structured",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Structured acceptance hydration",
+                    "issue_heading": "# Issue 56: Structured acceptance hydration",
+                    "issue_provider_type": "github",
+                    "iteration_number": 1,
+                    "current_state": "implementation_running",
+                    "acceptance_state": [
+                        {
+                            "id": "ac-0001",
+                            "text": "Persist structured state",
+                            "checked": True,
+                            "kind": "implementation",
+                            "origin": "provider_materialized",
+                            "state": "active",
+                        },
+                        {
+                            "id": "ac-0002",
+                            "text": "Dropped note",
+                            "checked": False,
+                            "kind": "review_note",
+                            "origin": "model_update",
+                            "state": "dropped",
+                        },
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Persist structured state", checked=True),
+    )
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 1
+
+
 def test_completed_stage_refreshes_acceptance_items_from_issue_file(
     tmp_path: Path,
 ) -> None:
