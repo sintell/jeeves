@@ -1112,6 +1112,7 @@ def infer_missing_post_review_intent(
     issue_entry: dict[str, object],
     *,
     open_acceptance_count: int,
+    max_issue_cycles: int,
 ) -> tuple[PostReviewAction, int | None] | None:
     if issue_entry.get("current_state") != "review_done":
         return None
@@ -1145,7 +1146,45 @@ def infer_missing_post_review_intent(
     target_cycle = (
         current_cycle if current_cycle > last_review_cycle else last_review_cycle + 1
     )
+    if target_cycle > max_issue_cycles:
+        return None
     return "advance_cycle", target_cycle
+
+
+def review_done_gap_reached_issue_cycle_cap(
+    issue_entry: dict[str, object],
+    *,
+    open_acceptance_count: int,
+    max_issue_cycles: int,
+) -> bool:
+    if issue_entry.get("current_state") != "review_done" or open_acceptance_count <= 0:
+        return False
+    post_review_action = issue_entry.get("post_review_action")
+    if isinstance(post_review_action, str) and post_review_action:
+        return False
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list) or not stages:
+        return False
+    last_stage = stages[-1]
+    if (
+        not isinstance(last_stage, dict)
+        or last_stage.get("stage_name") != "review"
+        or last_stage.get("status") != "completed"
+    ):
+        return False
+    current_cycle_value = issue_entry.get("current_issue_cycle", 1)
+    if isinstance(current_cycle_value, (int, float, str)):
+        current_cycle = int(current_cycle_value)
+    else:
+        current_cycle = 1
+    last_review_cycle_value = last_stage.get("cycle_number", current_cycle)
+    last_review_cycle = (
+        int(last_review_cycle_value)
+        if isinstance(last_review_cycle_value, (int, float, str))
+        else current_cycle
+    )
+    effective_cycle = max(current_cycle, last_review_cycle)
+    return effective_cycle >= max_issue_cycles
 
 
 def validate_resume_plan(
@@ -1199,10 +1238,12 @@ def validate_resume_plan(
     post_review_target_cycle = manifest.issue_post_review_target_cycle(issue_index)
     current_state = issue_entry.get("current_state")
     open_acceptance_count = issue_open_acceptance_count(manifest, issue_index)
+    max_issue_cycles = manifest.issue_max_cycles(issue_index)
     if current_state == "review_done" and post_review_action is None:
         inferred_intent = infer_missing_post_review_intent(
             issue_entry,
             open_acceptance_count=open_acceptance_count,
+            max_issue_cycles=max_issue_cycles,
         )
         if inferred_intent is not None:
             post_review_action, post_review_target_cycle = inferred_intent
@@ -1211,6 +1252,26 @@ def validate_resume_plan(
                 action=post_review_action,
                 target_cycle=post_review_target_cycle,
             )
+        elif review_done_gap_reached_issue_cycle_cap(
+            issue_entry,
+            open_acceptance_count=open_acceptance_count,
+            max_issue_cycles=max_issue_cycles,
+        ):
+            cycle_number = manifest.issue_current_cycle(issue_index)
+            failure_message = issue_cycle_exhaustion_message(
+                issue_title=str(issue_entry.get("issue_title") or ""),
+                cycle_number=cycle_number,
+                max_issue_cycles=max_issue_cycles,
+                open_count=open_acceptance_count,
+            )
+            record_issue_failure(
+                manifest,
+                issue_index,
+                failure_category="issue_cycle_limit_reached",
+                failure_message=failure_message,
+            )
+            manifest.record_issue_state(issue_index, "failed")
+            raise ResumeValidationError("issue_cycle_limit_reached", failure_message)
     if (
         current_state == "review_done"
         and open_acceptance_count == 0

@@ -6347,6 +6347,120 @@ def test_validate_resume_plan_derives_pending_cycle_advance_after_review_done_ga
     assert manifest.issue_post_review_target_cycle(issue_index) == 2
 
 
+def test_validate_resume_plan_fails_when_review_done_gap_hit_cycle_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-cap-gap"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume-cap-gap.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume cycle cap gap",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] [Review note] Follow up still open",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume cycle cap gap",
+        issue_heading="# Issue 109: Resume cycle cap gap",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=1,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    prompt_path = tmp_path / "iteration-001-implement.prompt.md"
+    output_path = tmp_path / "iteration-001-implement.output"
+    prompt_path.write_text("prompt", encoding="utf-8")
+    output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=prompt_path,
+        raw_output=output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume cycle cap gap",
+                branch="issue-109-cap-gap",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt_path = tmp_path / "iteration-001-review.prompt.md"
+    review_output_path = tmp_path / "iteration-001-review.output"
+    review_prompt_path.write_text("prompt", encoding="utf-8")
+    review_output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt_path,
+        raw_output=review_output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume cycle cap gap")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=1,
+        resume_manifest=manifest.path,
+    )
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "issue_cycle_limit_reached"
+    assert manifest.issue_post_review_action(issue_index) is None
+    assert manifest.issue_current_cycle(issue_index) == 1
+    assert (
+        manifest.selected_issues[0]["failure_category"]
+        == "issue_cycle_limit_reached"
+    )
+    assert manifest.selected_issues[0]["current_state"] == "failed"
+
+
 def test_validate_resume_plan_preserves_pending_post_review_cycle_advance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
