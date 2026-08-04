@@ -581,6 +581,7 @@ def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
                     "eligibility_labels": ["ready", "backend"],
                     "claim_label": "custom/claim",
                     "done_label": "custom/done",
+                    "publish_result": True,
                     "token_env": "ACME_GITHUB_TOKEN",
                 }
             }
@@ -597,6 +598,7 @@ def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
             eligibility_labels=("ready", "backend"),
             claim_label="custom/claim",
             done_label="custom/done",
+            publish_result=True,
             token_env="ACME_GITHUB_TOKEN",
         ),
     )
@@ -612,6 +614,7 @@ def test_parse_args_supports_forgejo_provider_from_config(tmp_path: Path) -> Non
                     "base_url": "https://forgejo.example.com",
                     "repo": "acme/widgets",
                     "eligibility_labels": ["ready", "ops"],
+                    "publish_result": True,
                 }
             }
         },
@@ -626,6 +629,7 @@ def test_parse_args_supports_forgejo_provider_from_config(tmp_path: Path) -> Non
             base_url="https://forgejo.example.com",
             repo="acme/widgets",
             eligibility_labels=("ready", "ops"),
+            publish_result=True,
         ),
     )
 
@@ -640,6 +644,7 @@ def test_parse_args_supports_jira_provider_from_config(tmp_path: Path) -> None:
                     "base_url": "https://jira.example.com",
                     "jql": "project = APP AND status = 'Ready'",
                     "eligibility_labels": ["backend", "ready"],
+                    "publish_result": True,
                     "username_env": "JIRA_USER",
                     "token_env": "JIRA_SECRET",
                 }
@@ -656,6 +661,7 @@ def test_parse_args_supports_jira_provider_from_config(tmp_path: Path) -> None:
             base_url="https://jira.example.com",
             jql="project = APP AND status = 'Ready'",
             eligibility_labels=("backend", "ready"),
+            publish_result=True,
             username_env="JIRA_USER",
             token_env="JIRA_SECRET",
         ),
@@ -667,7 +673,11 @@ def test_parse_args_supports_local_providers_from_config(tmp_path: Path) -> None
         tmp_path,
         {
             "providers": {
-                "file-main": {"kind": "local_file", "issues_file": "docs/issue.md"},
+                "file-main": {
+                    "kind": "local_file",
+                    "issues_file": "docs/issue.md",
+                    "publish_result": True,
+                },
                 "dir-main": {"kind": "local_dir", "issues_dir": "docs/issues"},
             }
         },
@@ -679,6 +689,7 @@ def test_parse_args_supports_local_providers_from_config(tmp_path: Path) -> None
     assert file_config.issue_source == IssueSourceConfig(
         issues_file=(tmp_path / "docs" / "issue.md").resolve(),
         issues_dir=None,
+        publish_result=True,
     )
     assert dir_config.issue_source == IssueSourceConfig(
         issues_file=None,

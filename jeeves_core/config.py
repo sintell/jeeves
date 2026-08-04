@@ -48,6 +48,7 @@ class GitHubIssueSourceConfig:
     eligibility_labels: tuple[str, ...] = ()
     claim_label: str = "jeeves/in-progress"
     done_label: str = "jeeves/done"
+    publish_result: bool = False
     token_env: str = "GITHUB_TOKEN"
     api_base_url: str = "https://api.github.com"
 
@@ -59,6 +60,7 @@ class ForgejoIssueSourceConfig:
     eligibility_labels: tuple[str, ...] = ()
     claim_label: str = "jeeves/in-progress"
     done_label: str = "jeeves/done"
+    publish_result: bool = False
     token_env: str = "FORGEJO_TOKEN"
 
 
@@ -69,6 +71,7 @@ class JiraIssueSourceConfig:
     eligibility_labels: tuple[str, ...] = ()
     claim_label: str = "jeeves-in-progress"
     done_label: str = "jeeves-done"
+    publish_result: bool = False
     bearer_token_env: str = "JIRA_BEARER_TOKEN"
     username_env: str = "JIRA_EMAIL"
     token_env: str = "JIRA_TOKEN"
@@ -118,6 +121,7 @@ def provider_registry() -> dict[ProviderKind, IssueProviderDefinition]:
 class IssueSourceConfig:
     issues_file: Path | None
     issues_dir: Path | None
+    publish_result: bool = False
     github: GitHubIssueSourceConfig | None = None
     forgejo: ForgejoIssueSourceConfig | None = None
     jira: JiraIssueSourceConfig | None = None
@@ -155,6 +159,16 @@ class IssueSourceConfig:
         if self.jira is not None:
             names.append("jira")
         return tuple(names)
+
+    @property
+    def publish_result_enabled(self) -> bool:
+        if self.github is not None:
+            return self.github.publish_result
+        if self.forgejo is not None:
+            return self.forgejo.publish_result
+        if self.jira is not None:
+            return self.jira.publish_result
+        return self.publish_result
 
     def issue_files(self) -> list[Path]:
         if not self.is_local:
@@ -265,6 +279,23 @@ def _optional_string_list(
     return tuple(value)
 
 
+def _optional_bool(
+    provider_name: str,
+    data: dict[str, object],
+    field_name: str,
+    *,
+    path: Path,
+    default: bool,
+) -> bool:
+    value = data.get(field_name, default)
+    if not isinstance(value, bool):
+        raise _config_error(
+            path,
+            f"provider {provider_name!r} field {field_name!r} must be a boolean",
+        )
+    return value
+
+
 def _resolve_provider_path(
     provider_name: str,
     data: dict[str, object],
@@ -292,6 +323,13 @@ def _issue_source_from_provider_entry(
                 provider_name, data, "issues_file", path=path
             ),
             issues_dir=None,
+            publish_result=_optional_bool(
+                provider_name,
+                data,
+                "publish_result",
+                path=path,
+                default=False,
+            ),
         )
     if kind == "local_dir":
         return IssueSourceConfig(
@@ -301,6 +339,13 @@ def _issue_source_from_provider_entry(
                 data,
                 "issues_dir",
                 path=path,
+            ),
+            publish_result=_optional_bool(
+                provider_name,
+                data,
+                "publish_result",
+                path=path,
+                default=False,
             ),
         )
     if kind == "github":
@@ -325,6 +370,13 @@ def _issue_source_from_provider_entry(
                     "done_label",
                     path=path,
                     default="jeeves/done",
+                ),
+                publish_result=_optional_bool(
+                    provider_name,
+                    data,
+                    "publish_result",
+                    path=path,
+                    default=False,
                 ),
                 token_env=_optional_string(
                     provider_name,
@@ -366,6 +418,13 @@ def _issue_source_from_provider_entry(
                     path=path,
                     default="jeeves/done",
                 ),
+                publish_result=_optional_bool(
+                    provider_name,
+                    data,
+                    "publish_result",
+                    path=path,
+                    default=False,
+                ),
                 token_env=_optional_string(
                     provider_name,
                     data,
@@ -398,6 +457,13 @@ def _issue_source_from_provider_entry(
                     "done_label",
                     path=path,
                     default="jeeves-done",
+                ),
+                publish_result=_optional_bool(
+                    provider_name,
+                    data,
+                    "publish_result",
+                    path=path,
+                    default=False,
                 ),
                 bearer_token_env=_optional_string(
                     provider_name,

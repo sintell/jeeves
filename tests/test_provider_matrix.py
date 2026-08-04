@@ -23,6 +23,7 @@ from jeeves_core.forgejo_issues import forgejo_provider_error_message
 from jeeves_core.github_issues import github_provider_error_message
 from jeeves_core.issues import (
     SYNTHETIC_ACCEPTANCE_TEXT,
+    completion_publication_marker,
     find_next_issue,
     parse_issue_text,
     planned_issue_snapshot,
@@ -138,6 +139,8 @@ class GitHubMatrixTransport:
         self.claim_label = "claimed"
         self.done_label = "done"
         self.mutations: list[str] = []
+        self.comments: list[str] = []
+        self.fail_comment_post = False
 
     def _issue_payload(self) -> dict[str, object]:
         return {
@@ -165,6 +168,14 @@ class GitHubMatrixTransport:
                 "labels": "ready,ops",
             }
             return JsonResponse(200, self.url, {}, [self._issue_payload()])
+        if path_segments == ("repos", "acme/widgets", "issues", "101", "comments"):
+            assert query in ({"per_page": 100, "page": 1}, None)
+            return JsonResponse(
+                200,
+                self.url,
+                {},
+                [{"body": body} for body in self.comments],
+            )
         assert path_segments == ("repos", "acme/widgets", "issues", "101")
         return JsonResponse(200, self.url, {}, self._issue_payload())
 
@@ -177,6 +188,17 @@ class GitHubMatrixTransport:
     ) -> JsonResponse:
         del bearer_token, require_auth
         assert body is not None
+        if path_segments == ("repos", "acme/widgets", "issues", "101", "comments"):
+            if self.fail_comment_post:
+                raise ProviderHttpError(
+                    classification="request_failed",
+                    message="GitHub request failed with HTTP 500",
+                    method="POST",
+                    url=f"{self.url}/comments",
+                    status_code=500,
+                )
+            self.comments.append(cast(str, cast(dict[str, object], body)["body"]))
+            return JsonResponse(200, self.url, {}, {"ok": True})
         labels = cast(list[str], cast(dict[str, object], body)["labels"])
         assert path_segments == ("repos", "acme/widgets", "issues", "101", "labels")
         for label in labels:
@@ -208,6 +230,8 @@ class ForgejoMatrixTransport:
         self.labels = {"ready", "ops"}
         self.label_ids = {"ready": 1, "ops": 2, "claimed": 7, "done": 9}
         self.mutations: list[str] = []
+        self.comments: list[str] = []
+        self.fail_comment_post = False
 
     def _issue_payload(self) -> dict[str, object]:
         return {
@@ -250,6 +274,13 @@ class ForgejoMatrixTransport:
                     for label, label_id in self.label_ids.items()
                 ],
             )
+        if path_segments == ("repos", "acme", "widgets", "issues", "101", "comments"):
+            return JsonResponse(
+                200,
+                self.url,
+                {},
+                [{"body": body} for body in self.comments],
+            )
         assert path_segments == ("repos", "acme", "widgets", "issues", "101")
         return JsonResponse(200, self.url, {}, self._issue_payload())
 
@@ -261,6 +292,17 @@ class ForgejoMatrixTransport:
         require_auth: bool = False,
     ) -> JsonResponse:
         del bearer_token, require_auth
+        if path_segments == ("repos", "acme", "widgets", "issues", "101", "comments"):
+            if self.fail_comment_post:
+                raise ProviderHttpError(
+                    classification="request_failed",
+                    message="Forgejo request failed with HTTP 500",
+                    method="POST",
+                    url=f"{self.url}/comments",
+                    status_code=500,
+                )
+            self.comments.append(cast(str, cast(dict[str, object], body)["body"]))
+            return JsonResponse(200, self.url, {}, {"ok": True})
         assert path_segments == ("repos", "acme", "widgets", "issues", "101", "labels")
         label_ids = cast(list[int], cast(dict[str, object], body)["labels"])
         for label, label_id in self.label_ids.items():
@@ -291,6 +333,8 @@ class JiraMatrixTransport:
         self.title = "Shared remote lifecycle"
         self.labels = {"ready", "ops"}
         self.mutations: list[str] = []
+        self.comments: list[str] = []
+        self.fail_comment_post = False
 
     def _issue_payload(self) -> dict[str, object]:
         return {
@@ -331,6 +375,19 @@ class JiraMatrixTransport:
                     "issues": [self._issue_payload()],
                 },
             )
+        if path_segments == ("rest", "api", "2", "issue", self.key, "comment"):
+            assert query == {"startAt": 0, "maxResults": 50}
+            return JsonResponse(
+                200,
+                f"https://jira.example.com/rest/api/2/issue/{self.key}/comment",
+                {},
+                {
+                    "startAt": 0,
+                    "maxResults": 50,
+                    "total": len(self.comments),
+                    "comments": [{"body": body} for body in self.comments],
+                },
+            )
         assert path_segments == ("rest", "api", "2", "issue", self.key)
         return JsonResponse(
             200,
@@ -368,6 +425,33 @@ class JiraMatrixTransport:
             {},
         )
 
+    def post_json(
+        self,
+        *path_segments: str,
+        body: object | None = None,
+        query: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del query, headers, bearer_token, require_auth
+        assert path_segments == ("rest", "api", "2", "issue", self.key, "comment")
+        if self.fail_comment_post:
+            raise ProviderHttpError(
+                classification="request_failed",
+                message="JIRA request failed with HTTP 500",
+                method="POST",
+                url=f"https://jira.example.com/rest/api/2/issue/{self.key}/comment",
+                status_code=500,
+            )
+        self.comments.append(cast(str, cast(dict[str, object], body)["body"]))
+        return JsonResponse(
+            200,
+            f"https://jira.example.com/rest/api/2/issue/{self.key}/comment",
+            {},
+            {},
+        )
+
 
 def build_provider_case(
     provider_name: str,
@@ -376,6 +460,7 @@ def build_provider_case(
     *,
     dry_run: bool = False,
     resume_manifest: Path | None = None,
+    publish_result: bool = False,
 ) -> ProviderCase:
     transport: Any
     if provider_name == "github":
@@ -393,6 +478,7 @@ def build_provider_case(
                     eligibility_labels=("ready", "ops"),
                     claim_label="claimed",
                     done_label="done",
+                    publish_result=publish_result,
                     token_env="JEEVES_TEST_GITHUB_TOKEN",
                 ),
             ),
@@ -420,6 +506,7 @@ def build_provider_case(
                     eligibility_labels=("ready", "ops"),
                     claim_label="claimed",
                     done_label="done",
+                    publish_result=publish_result,
                     token_env="JEEVES_TEST_FORGEJO_TOKEN",
                 ),
             ),
@@ -447,6 +534,7 @@ def build_provider_case(
                     eligibility_labels=("ready", "ops"),
                     claim_label="claimed",
                     done_label="done",
+                    publish_result=publish_result,
                     bearer_token_env="JEEVES_TEST_JIRA_BEARER",
                 ),
             ),
@@ -561,6 +649,58 @@ def test_local_provider_matrix_covers_file_dir_and_synthesized_acceptance(
     assert dir_planned[0].acceptance_criteria.items[0].text == SYNTHETIC_ACCEPTANCE_TEXT
 
 
+def test_local_provider_matrix_publishes_results_block_when_enabled(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "issue.md"
+    issue_file.write_text(
+        "# Issue 1: Local publish\n\n"
+        "- **Status**: Open\n"
+        "- **Results**: Human note.\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Publish summary\n",
+        encoding="utf-8",
+    )
+    config = Config(
+        issue_source=IssueSourceConfig(
+            issues_file=issue_file,
+            issues_dir=None,
+            publish_result=True,
+        ),
+        runtime=RuntimeConfig(iterations=1, keep_temp=True),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    selection = find_next_issue(config.issue_source)
+    assert selection is not None
+    assert selection.task is not None
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report(selection.task.title),
+            review_report(selection.task.title),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
+    )
+
+    with LogWriter(tmp_path / "local-publish.log") as log:
+        assert run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            selection.issue_file,
+            selection.text,
+            issue_work_context=selection.work_context,
+            issue_lifecycle=selection.lifecycle,
+        )
+
+    updated = issue_file.read_text(encoding="utf-8")
+    assert "Human note." in updated
+    assert "Implementation commit: `abc123`" in updated
+    assert updated.count("<!-- jeeves:completion-report:start -->") == 1
+
+
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
 def test_remote_provider_matrix_success_path_claims_before_backend_and_completes(
     provider_name: str,
@@ -611,9 +751,158 @@ def test_remote_provider_matrix_success_path_claims_before_backend_and_completes
         assert case.transport.mutations == ["add:claimed", "remove:claimed", "add:done"]
     else:
         assert case.transport.mutations == ["add:claimed", "add:done", "remove:claimed"]
+    assert case.transport.comments == []
     assert "done" in case.transport.labels
     assert "claimed" not in case.transport.labels
     assert len(requests) == 2
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+def test_remote_provider_matrix_publishes_one_completion_comment_when_enabled(
+    provider_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(
+        provider_name,
+        tmp_path,
+        monkeypatch,
+        publish_result=True,
+    )
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(
+            cast(Path, case.selection.work_context.workfile_path)
+        ),
+    )
+
+    with LogWriter(tmp_path / f"publish-{provider_name}.log") as log:
+        assert run_iteration(
+            case.config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            case.selection.issue_file,
+            case.selection.text,
+            issue_ref=case.selection.issue_ref,
+            source_url=case.selection.source_url,
+            provider_name=case.selection.provider_name,
+            provider_issue_id=case.selection.provider_issue_id,
+            provider_issue_ref=case.selection.provider_issue_ref,
+            source_label=case.selection.source_label,
+            workfile_path=case.selection.workfile_path,
+            issue_work_context=case.selection.work_context,
+            issue_lifecycle=case.selection.lifecycle,
+        )
+
+    assert len(case.transport.comments) == 1
+    assert completion_publication_marker("abc123") in case.transport.comments[0]
+    assert "Implementation commit: `abc123`" in case.transport.comments[0]
+    assert "Quality gates: none" in case.transport.comments[0]
+    assert "Review findings: none" in case.transport.comments[0]
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+def test_remote_provider_matrix_skips_duplicate_completion_comment(
+    provider_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(
+        provider_name,
+        tmp_path,
+        monkeypatch,
+        publish_result=True,
+    )
+    case.transport.comments.append(completion_publication_marker("abc123"))
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(
+            cast(Path, case.selection.work_context.workfile_path)
+        ),
+    )
+
+    with LogWriter(tmp_path / f"publish-skip-{provider_name}.log") as log:
+        assert run_iteration(
+            case.config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            case.selection.issue_file,
+            case.selection.text,
+            issue_ref=case.selection.issue_ref,
+            source_url=case.selection.source_url,
+            provider_name=case.selection.provider_name,
+            provider_issue_id=case.selection.provider_issue_id,
+            provider_issue_ref=case.selection.provider_issue_ref,
+            source_label=case.selection.source_label,
+            workfile_path=case.selection.workfile_path,
+            issue_work_context=case.selection.work_context,
+            issue_lifecycle=case.selection.lifecycle,
+        )
+
+    assert case.transport.comments == [completion_publication_marker("abc123")]
+
+
+@pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
+def test_remote_provider_matrix_publish_failure_blocks_done_label(
+    provider_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = build_provider_case(
+        provider_name,
+        tmp_path,
+        monkeypatch,
+        publish_result=True,
+    )
+    case.transport.fail_comment_post = True
+    backend = FakeBackend(
+        [],
+        reports=[
+            implementation_report(case.selection.task.title),
+            review_report(case.selection.task.title),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(
+            cast(Path, case.selection.work_context.workfile_path)
+        ),
+    )
+
+    with pytest.raises(SystemExit):
+        with LogWriter(tmp_path / f"publish-fail-{provider_name}.log") as log:
+            run_iteration(
+                case.config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                case.selection.issue_file,
+                case.selection.text,
+                issue_ref=case.selection.issue_ref,
+                source_url=case.selection.source_url,
+                provider_name=case.selection.provider_name,
+                provider_issue_id=case.selection.provider_issue_id,
+                provider_issue_ref=case.selection.provider_issue_ref,
+                source_label=case.selection.source_label,
+                workfile_path=case.selection.workfile_path,
+                issue_work_context=case.selection.work_context,
+                issue_lifecycle=case.selection.lifecycle,
+            )
+
+    assert case.transport.mutations == ["add:claimed"]
+    assert case.transport.comments == []
+    assert "claimed" in case.transport.labels
+    assert "done" not in case.transport.labels
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])

@@ -7,7 +7,11 @@ from typing import Any, Protocol
 
 from jeeves_core.config import IssueSourceConfig
 from jeeves_core.issue_identity import IssueProviderRef
-from jeeves_core.issues import IssueLifecycleError
+from jeeves_core.issues import (
+    CompletionPublication,
+    IssueLifecycleError,
+    render_completion_publication,
+)
 from jeeves_core.provider_http import (
     JsonResponse,
     ProviderHttpClient,
@@ -213,6 +217,25 @@ class GitHubIssueProvider:
     def get_issue(self, issue_ref: IssueProviderRef) -> GitHubIssue:
         return self._fetch_issue(issue_ref)
 
+    def publish_result(
+        self, issue_ref: IssueProviderRef, publication: CompletionPublication
+    ) -> None:
+        issue = self._fetch_issue(issue_ref)
+        if self._has_completion_comment(issue.number, publication.marker):
+            return
+        self._request_data(
+            self._client.post_json(
+                "repos",
+                self._repo,
+                "issues",
+                str(issue.number),
+                "comments",
+                body={"body": render_completion_publication(publication)},
+                bearer_token=self._token,
+                require_auth=True,
+            )
+        )
+
     def _fetch_issue(self, issue_ref: IssueProviderRef) -> GitHubIssue:
         if (
             issue_ref.provider_name != "github"
@@ -308,11 +331,46 @@ class GitHubIssueProvider:
     def _request_data(self, response: JsonResponse) -> Any | None:
         return response.data
 
+    def _has_completion_comment(self, issue_number: int, marker: str) -> bool:
+        page = 1
+        while True:
+            payload = self._request_data(
+                self._client.get_json(
+                    "repos",
+                    self._repo,
+                    "issues",
+                    str(issue_number),
+                    "comments",
+                    query={"per_page": 100, "page": page},
+                    bearer_token=self._token,
+                    require_auth=True,
+                )
+            )
+            if not isinstance(payload, list):
+                raise IssueLifecycleError(
+                    classification="github_invalid_response",
+                    message="GitHub comments API returned non-list payload",
+                )
+            if any(
+                self._comment_body(comment).find(marker) >= 0
+                for comment in payload
+            ):
+                return True
+            if len(payload) < 100:
+                return False
+            page += 1
+
     def _label_name(self, payload: object) -> str | None:
         if not isinstance(payload, dict):
             return None
         name = payload.get("name")
         return name if isinstance(name, str) else None
+
+    def _comment_body(self, payload: object) -> str:
+        if not isinstance(payload, dict):
+            return ""
+        body = payload.get("body")
+        return body if isinstance(body, str) else ""
 
 
 def github_provider_error_message(error: ProviderHttpError) -> str:

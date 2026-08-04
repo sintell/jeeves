@@ -10,7 +10,11 @@ from urllib import parse
 
 from jeeves_core.config import IssueSourceConfig, JiraIssueSourceConfig
 from jeeves_core.issue_identity import IssueProviderRef
-from jeeves_core.issues import IssueLifecycleError
+from jeeves_core.issues import (
+    CompletionPublication,
+    IssueLifecycleError,
+    render_completion_publication,
+)
 from jeeves_core.provider_http import (
     JsonResponse,
     ProviderHttpClient,
@@ -153,6 +157,16 @@ class JiraTransport(Protocol):
     ) -> JsonResponse: ...
 
     def put_json(
+        self,
+        *path_segments: str,
+        body: object | None = None,
+        query: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse: ...
+
+    def post_json(
         self,
         *path_segments: str,
         body: object | None = None,
@@ -306,6 +320,25 @@ class JiraIssueProvider:
             )
         return self._issue_from_api(payload)
 
+    def publish_result(
+        self, issue_ref: IssueProviderRef, publication: CompletionPublication
+    ) -> None:
+        issue = self._fetch_issue(issue_ref)
+        if self._has_completion_comment(issue.key, publication.marker):
+            return
+        self._request_data(
+            self._client.post_json(
+                "rest",
+                "api",
+                "2",
+                "issue",
+                issue.key,
+                "comment",
+                body={"body": render_completion_publication(publication)},
+                headers=self._auth.headers(),
+            )
+        )
+
     def _fetch_issue(self, issue_ref: IssueProviderRef) -> JiraIssue:
         if (
             issue_ref.provider_name != "jira"
@@ -394,8 +427,58 @@ class JiraIssueProvider:
             )
         )
 
+    def _has_completion_comment(self, issue_key: str, marker: str) -> bool:
+        start_at = 0
+        while True:
+            payload = self._request_data(
+                self._client.get_json(
+                    "rest",
+                    "api",
+                    "2",
+                    "issue",
+                    issue_key,
+                    "comment",
+                    query={"startAt": start_at, "maxResults": self._config.page_size},
+                    headers=self._auth.headers(),
+                )
+            )
+            if not isinstance(payload, Mapping):
+                raise JiraTransportError(
+                    "JIRA comments response was not an object",
+                    method="GET",
+                    url=(
+                        f"{self._config.normalized_base_url}/rest/api/2/issue/"
+                        f"{issue_key}/comment"
+                    ),
+                )
+            comments = payload.get("comments")
+            if not isinstance(comments, list):
+                raise JiraTransportError(
+                    "JIRA comments response missing comments list",
+                    method="GET",
+                    url=(
+                        f"{self._config.normalized_base_url}/rest/api/2/issue/"
+                        f"{issue_key}/comment"
+                    ),
+                )
+            if any(marker in self._comment_body(comment) for comment in comments):
+                return True
+            page_count = len(comments)
+            total = payload.get("total")
+            if not isinstance(total, int) or page_count == 0:
+                return False
+            start_at += page_count
+            if start_at >= total:
+                return False
+
     def _request_data(self, response: JsonResponse) -> object | None:
         return response.data
+
+    def _comment_body(self, payload: object) -> str:
+        if not isinstance(payload, Mapping):
+            return ""
+        body = payload.get("body")
+        return body if isinstance(body, str) else ""
 
     def _issue_from_api(self, raw_issue: object) -> JiraIssue:
         if not isinstance(raw_issue, Mapping):

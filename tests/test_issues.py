@@ -19,8 +19,11 @@ from jeeves_core.github_issues import (
 )
 from jeeves_core.issues import (
     ISSUE_WORKFILE_DIRECTORY,
+    RESULTS_BLOCK_END,
+    RESULTS_BLOCK_START,
     SYNTHETIC_ACCEPTANCE_TEXT,
     AcceptanceCriterionItem,
+    CompletionPublication,
     IssueRef,
     ensure_local_issue_file_acceptance,
     extract_issue_by_title,
@@ -34,8 +37,10 @@ from jeeves_core.issues import (
     parse_issue_sections,
     parse_issue_sections_text,
     planned_issue_snapshot,
+    publish_local_issue_result,
     remote_issue_matches_labels,
     synthesize_issue_document_acceptance,
+    update_issue_results_block,
 )
 from jeeves_core.jira import (
     JiraAuth,
@@ -846,6 +851,79 @@ def test_ensure_local_issue_file_acceptance_is_idempotent(tmp_path: Path) -> Non
     assert issues_file.read_text(encoding="utf-8") == first_text
 
 
+def test_update_issue_results_block_replaces_managed_result_and_keeps_human_notes(
+) -> None:
+    updated = update_issue_results_block(
+        textwrap.dedent(
+            """
+            # Issue 1: Publish local result
+
+            - **Status**: Open
+            - **Results**:
+              Human note stays.
+              <!-- jeeves:completion-report:start -->
+              Old managed text.
+              <!-- jeeves:completion-report:end -->
+            - **Acceptance criteria**:
+              - [ ] Ship it
+            """
+        ).lstrip("\n"),
+        issue_heading="# Issue 1: Publish local result",
+        managed_result=(
+            "<!-- jeeves:completion-report task=abc123 -->\n"
+            "New managed text."
+        ),
+    )
+
+    assert "Human note stays." in updated
+    assert "Old managed text." not in updated
+    assert "New managed text." in updated
+    assert updated.count(RESULTS_BLOCK_START) == 1
+    assert updated.count(RESULTS_BLOCK_END) == 1
+
+
+def test_publish_local_issue_result_adds_managed_results_block_once(
+    tmp_path: Path,
+) -> None:
+    issue_file = write_issue_file(
+        tmp_path / "104-local.md",
+        """
+        # Issue 104: Local publication
+
+        - **Status**: Open
+        - **Results**: Human summary.
+        - **Acceptance criteria**:
+          - [ ] Publish summary
+        """,
+    )
+    publication = CompletionPublication(
+        task_key="abc123",
+        implementation_commit="abc123",
+        quality_gates="pytest",
+        assumptions="none",
+        follow_up="none",
+        review_findings="none",
+        review_notes="none",
+    )
+
+    publish_local_issue_result(
+        issue_file,
+        issue_heading="# Issue 104: Local publication",
+        publication=publication,
+    )
+    publish_local_issue_result(
+        issue_file,
+        issue_heading="# Issue 104: Local publication",
+        publication=publication,
+    )
+
+    updated = issue_file.read_text(encoding="utf-8")
+    assert "Human summary." in updated
+    assert "Implementation commit: `abc123`" in updated
+    assert updated.count(RESULTS_BLOCK_START) == 1
+    assert updated.count(RESULTS_BLOCK_END) == 1
+
+
 def test_remote_issue_matches_labels_requires_all_eligibility_labels() -> None:
     assert (
         remote_issue_matches_labels(
@@ -1609,6 +1687,18 @@ class FakeJiraTransport:
     ) -> JsonResponse:
         del query, headers, bearer_token, require_auth
         return self._json_response("PUT", path_segments, body=body)
+
+    def post_json(
+        self,
+        *path_segments: str,
+        body: object | None = None,
+        query: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse:
+        del query, headers, bearer_token, require_auth
+        return self._json_response("POST", path_segments, body=body)
 
     def _json_response(
         self,

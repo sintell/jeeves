@@ -33,6 +33,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.issues import (
+    CompletionPublication,
     IssueClaimResult,
     IssueLifecycle,
     IssueLifecycleError,
@@ -47,6 +48,7 @@ from jeeves_core.issues import (
     parse_issue_sections,
     parse_issue_text,
     planned_issue_snapshot,
+    publish_local_issue_result,
 )
 from jeeves_core.observer import (
     NO_OP_HARNESS_OBSERVER,
@@ -784,21 +786,24 @@ def emit_session_waiting_event(
 
 def issue_source_poll_error_message(config: Config, error: ProviderHttpError) -> str:
     provider_description = issue_source_description(config.issue_source)
+    detail = provider_request_error_message(config, error)
+    return f"jeeves: waiting for actionable issues in {provider_description} ({detail})"
+
+
+def provider_request_error_message(config: Config, error: ProviderHttpError) -> str:
     if config.issue_source.github is not None:
         from jeeves_core.github_issues import github_provider_error_message
 
-        detail = github_provider_error_message(error)
+        return github_provider_error_message(error)
     elif config.issue_source.forgejo is not None:
         from jeeves_core.forgejo_issues import forgejo_provider_error_message
 
-        detail = forgejo_provider_error_message(error)
+        return forgejo_provider_error_message(error)
     elif config.issue_source.jira is not None:
         from jeeves_core.jira import jira_provider_error_message
 
-        detail = jira_provider_error_message(error)
-    else:
-        detail = error.message
-    return f"jeeves: waiting for actionable issues in {provider_description} ({detail})"
+        return jira_provider_error_message(error)
+    return error.message
 
 
 def wait_for_issue_source_poll(
@@ -1057,10 +1062,7 @@ def infer_resume_target(
 
     if stage_name == "review":
         if stage_status == "completed":
-            raise ResumeValidationError(
-                "resume_not_needed",
-                "manifest already completed review for last selected issue",
-            )
+            return "implementation_done", stage_index_by_name("review")
         return "implementation_done", stage_index_by_name("review")
 
     raise ResumeValidationError(
@@ -1294,6 +1296,12 @@ def validate_resume_plan(
             issue_ref=issue_ref,
             resume_state=resume_state,
         )
+    elif config.issue_source.publish_result_enabled:
+        issue_lifecycle = configured_local_issue_lifecycle(
+            config,
+            issue_file=issue_file,
+            issue_heading=issue_heading,
+        )
 
     return ResumePlan(
         issue_index=len(manifest.selected_issues) - 1,
@@ -1348,6 +1356,9 @@ def resume_provider_issue_lifecycle(
                 unavailable_error=GitHubIssueUnavailableError,
             ),
             complete=lambda: provider.complete(issue_ref),
+            publish_result=lambda publication: provider.publish_result(
+                issue_ref, publication
+            ),
         )
 
     if config.issue_source.forgejo is not None:
@@ -1381,6 +1392,9 @@ def resume_provider_issue_lifecycle(
                 unavailable_error=ForgejoIssueUnavailableError,
             ),
             complete=lambda: forgejo_provider.complete(issue_ref),
+            publish_result=lambda publication: forgejo_provider.publish_result(
+                issue_ref, publication
+            ),
         )
 
     if config.issue_source.jira is not None:
@@ -1406,6 +1420,9 @@ def resume_provider_issue_lifecycle(
             done_label=config.issue_source.jira.done_label,
             claim=lambda: _resume_jira_provider_claim(jira_provider, issue_ref),
             complete=lambda: jira_provider.complete(issue_ref),
+            publish_result=lambda publication: jira_provider.publish_result(
+                issue_ref, publication
+            ),
         )
 
     raise ResumeValidationError(
@@ -1447,6 +1464,7 @@ def _validated_resume_provider_lifecycle(
     done_label: str,
     claim: Callable[[], IssueClaimResult],
     complete: Callable[[], None],
+    publish_result: Callable[[CompletionPublication], None],
 ) -> IssueLifecycle:
     if done_label in labels:
         raise ResumeValidationError(
@@ -1465,8 +1483,93 @@ def _validated_resume_provider_lifecycle(
         return IssueLifecycle(
             claim=lambda: IssueClaimResult(status="claimed"),
             complete=complete,
+            publish_result=publish_result,
         )
-    return IssueLifecycle(claim=claim, complete=complete)
+    return IssueLifecycle(claim=claim, complete=complete, publish_result=publish_result)
+
+
+def configured_local_issue_lifecycle(
+    config: Config, *, issue_file: Path, issue_heading: str
+) -> IssueLifecycle:
+    if (
+        not config.issue_source.is_local
+        or not config.issue_source.publish_result_enabled
+    ):
+        return IssueLifecycle()
+    return IssueLifecycle(
+        publish_result=lambda publication: publish_local_issue_result(
+            issue_file,
+            issue_heading=issue_heading,
+            publication=publication,
+        )
+    )
+
+
+def _parsed_stage_report(
+    manifest: RunManifest, issue_index: int, stage_name: str
+) -> dict[str, object]:
+    issue_entry = manifest.selected_issues[issue_index]
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list):
+        raise RuntimeError("manifest issue stages missing for completion publication")
+    for stage_entry in reversed(stages):
+        if stage_entry.get("stage_name") != stage_name:
+            continue
+        if stage_entry.get("status") != "completed":
+            continue
+        parsed_report = stage_entry.get("parsed_report")
+        if isinstance(parsed_report, dict):
+            return cast(dict[str, object], parsed_report)
+        break
+    raise RuntimeError(f"manifest missing completed {stage_name} report")
+
+
+def build_completion_publication(
+    manifest: RunManifest, issue_index: int
+) -> CompletionPublication:
+    issue_entry = manifest.selected_issues[issue_index]
+    implementation_report = _parsed_stage_report(
+        manifest, issue_index, "implementation"
+    )
+    review_report = _parsed_stage_report(manifest, issue_index, "review")
+    implementation_commit = issue_entry.get("implementation_commit")
+    if not isinstance(implementation_commit, str) or not implementation_commit:
+        implementation_commit = implementation_report.get("commit")
+    if not isinstance(implementation_commit, str) or not implementation_commit:
+        raise RuntimeError("manifest missing implementation commit for publication")
+
+    def field_text(report: dict[str, object], field_name: str) -> str:
+        value = report.get(field_name)
+        return value if isinstance(value, str) and value else "none"
+
+    return CompletionPublication(
+        task_key=implementation_commit,
+        implementation_commit=implementation_commit,
+        quality_gates=field_text(implementation_report, "quality_gates"),
+        assumptions=field_text(implementation_report, "assumptions"),
+        follow_up=field_text(implementation_report, "follow_up"),
+        review_findings=field_text(review_report, "findings"),
+        review_notes=field_text(review_report, "review_notes"),
+    )
+
+
+def publish_issue_after_review(
+    *,
+    config: Config,
+    log: LogWriter,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_title: str,
+    lifecycle: IssueLifecycle,
+) -> None:
+    if not config.issue_source.publish_result_enabled:
+        return
+    publication = build_completion_publication(manifest, issue_index)
+    log.line(
+        "Publishing completion result: "
+        f"task_key={publication.task_key} issue_title={issue_title!r}"
+    )
+    lifecycle.publish_result(publication)
 
 
 def resolve_resume_issue_identity(
@@ -2539,7 +2642,6 @@ def run_iteration(
             execution_cwd=Path.cwd(),
             command_line_inputs=[],
         )
-    lifecycle = issue_lifecycle or IssueLifecycle()
     selected_issue_work_context = issue_work_context or work_context
     if selected_issue_work_context is None:
         selected_issue_work_context = local_issue_work_context(issue_file)
@@ -2555,6 +2657,7 @@ def run_iteration(
         provider_issue_ref = provider_issue_ref or issue_ref.display_ref
         source_label = source_label or issue_ref.display_ref
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
+    lifecycle = issue_lifecycle or IssueLifecycle()
     try:
         claim_result = claim_issue_for_execution(
             IssueSelection(issue_file=issue_file, text=issue_text, lifecycle=lifecycle)
@@ -2590,6 +2693,12 @@ def run_iteration(
         recorded_original_issue_file,
     ) = resolve_issue_work_context(selected_issue_work_context, worktree_execution)
     issue_file = selected_issue_work_context.editable_workfile
+    if issue_lifecycle is None:
+        lifecycle = configured_local_issue_lifecycle(
+            config,
+            issue_file=issue_file,
+            issue_heading=issue_heading,
+        )
     if provider_name is not None and workfile_path is None:
         workfile_path = selected_issue_work_context.workfile_path
     if (
@@ -2842,6 +2951,14 @@ def run_selected_iteration(
                 )
             if spec.name == "review":
                 try:
+                    publish_issue_after_review(
+                        config=config,
+                        log=log,
+                        manifest=manifest,
+                        issue_index=issue_index,
+                        issue_title=selected_issue_title,
+                        lifecycle=lifecycle,
+                    )
                     complete_issue_after_review(
                         IssueSelection(
                             issue_file=issue_file,
@@ -2849,15 +2966,35 @@ def run_selected_iteration(
                             lifecycle=lifecycle,
                         )
                     )
+                except ProviderHttpError as error:
+                    log.line(
+                        "Provider result publication failed: "
+                        "classification="
+                        f"{error.classification} message={error.message!r}"
+                    )
+                    die(
+                        provider_request_error_message(config, error),
+                        classification=error.classification,
+                        issue_title=selected_issue_title,
+                        stage=spec.name,
+                    )
                 except IssueLifecycleError as error:
                     log.line(
-                        "Provider completion failed: "
+                        "Provider finalization failed: "
                         "classification="
                         f"{error.classification} message={error.message!r}"
                     )
                     die(
                         error.message,
                         classification=error.classification,
+                        issue_title=selected_issue_title,
+                        stage=spec.name,
+                    )
+                except OSError as error:
+                    log.line(f"Local result publication failed: {error}")
+                    die(
+                        f"failed to publish completion result: {error}",
+                        classification="issue_publication_failed",
                         issue_title=selected_issue_title,
                         stage=spec.name,
                     )

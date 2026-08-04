@@ -1,0 +1,28 @@
+# Issue 104: Publish results through provider-defined sinks
+
+- **Type**: Provider lifecycle
+- **Status**: Done
+- **Priority**: Next
+- **Blocked by**: Issue 89, Issue 95, Issue 102
+- **Related issues**: Extends remote completion lifecycle from Issue 89 and provider-aware resume behavior from Issue 95 across local, GitHub, Forgejo, and JIRA providers. Depends on config-selected providers from Issue 102 because publication policy should live directly on each provider definition.
+- **Problem**: Jeeves currently completes work without publishing a final harness-owned result back to the source issue system. Local issues may have ad hoc `Results` edits from the agent, while remote providers only reflect success through labels. Users need one final compiled outcome per completed task in the place where the task lives, but publication policy must be configured per provider and must not duplicate on resume or retry.
+- **What to build**: Add `publish_result` directly to each provider config shape and implement a provider-generic final publication flow that runs after successful review. When enabled for the selected provider, Jeeves should compile one final result summary from the structured implementation and review reports, then publish it exactly once per completed task: local providers update the issue `Results` field, and GitHub, Forgejo, and JIRA providers post one completion comment. Existing remote claim/done label behavior should remain in place.
+- **Configuration**: Add `publish_result: bool = False` directly to each provider config shape: `local_file`, `local_dir`, `github`, `forgejo`, and `jira`. Keep it disabled by default. Do not add a global runtime flag.
+- **Nuances**: Publication must happen only after review succeeds. The published content should be a compiled final summary derived from structured report fields such as implementation commit, quality gates, assumptions, follow-up, review findings, and review notes; do not scrape logs or raw model output. Publication must happen at most once per task, including resume, retry, and startup recovery paths. Remote providers should detect an existing Jeeves completion comment for the same completed task and skip reposting. Local providers should update a harness-managed result block in `Results` rather than append indefinitely. If publication fails, surface that clearly and do not proceed to final remote completion labeling; leaving the claim label in place is the safe fallback. Preserve room for human-authored notes in local `Results` rather than blindly replacing unrelated text.
+- **Action plan**: Extend provider config dataclasses plus JSON config loading to carry `publish_result`; define structured completion-publication payload plus provider lifecycle publish hook; thread publication through successful review completion in `jeeves_core/loop.py` before remote done-label completion; implement local `Results` managed-block updates plus GitHub, Forgejo, and JIRA idempotent completion comments; allow resume to safely retry post-review finalization without duplicate publication; document provider config and publication behavior; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, `poetry run mypy`, and `poetry run python jeeves.py --help`.
+- **Results**: Added provider-level `publish_result` config on local, GitHub, Forgejo, and JIRA providers; compiled final publication payloads from structured implementation/review reports; published local results into harness-managed `Results` blocks while preserving human notes; posted one idempotent completion comment for GitHub, Forgejo, and JIRA; blocked done-label completion on publication failure; allowed resume to re-run post-review finalization safely; updated README provider docs; passed `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, `poetry run mypy`, and `poetry run python jeeves.py --help`.
+- **Acceptance criteria**:
+  - [x] Each provider config kind supports `publish_result` directly on the provider object.
+  - [x] Result publication is disabled by default unless `publish_result` is enabled for the selected provider.
+  - [x] Local providers update the issue `Results` field when `publish_result=true`.
+  - [x] GitHub, Forgejo, and JIRA providers post exactly one completion comment per completed task when `publish_result=true`.
+  - [x] Published content is a compiled final summary derived from structured implementation and review outputs.
+  - [x] Failed or interrupted runs do not publish results.
+  - [x] Resume, retry, and startup recovery paths do not duplicate publication for the same task.
+  - [x] Publication failure is surfaced clearly and blocks final remote completion labeling.
+  - [x] Existing remote claim/done label lifecycle remains correct.
+  - [x] Local result publication preserves non-managed `Results` content outside the harness-managed block.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not publish incremental stage-by-stage progress. Do not change remote issue body, state, assignee, transitions, or other non-comment fields. Do not add a global runtime flag for publication control.
