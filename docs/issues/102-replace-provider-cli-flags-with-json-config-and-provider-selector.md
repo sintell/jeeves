@@ -1,0 +1,27 @@
+# Issue 102: Replace provider CLI flags with JSON config and provider selector
+
+- **Type**: CLI configuration
+- **Status**: Done
+- **Priority**: Next
+- **Blocked by**: Issue 88
+- **Related issues**: Reworks the provider-specific CLI configuration added in Issue 88 and should preserve provider behavior from Issue 91, Issue 92, Issue 93, and resume behavior from Issue 95.
+- **Problem**: Jeeves currently exposes a large set of provider-specific CLI flags such as `--github-repo`, `--forgejo-base-url`, `--jira-jql`, repeated label flags, and multiple auth-env flags. This makes `--help` noisy, makes stored resume commands long and fragile, and forces users to remember provider-specific flag combinations instead of selecting from named provider definitions.
+- **What to build**: Add a JSON configuration file format that can define runtime defaults and multiple named issue providers, then replace the current provider-specific CLI selection flow with `--config PATH` plus a single `--provider NAME` selector. Local file and directory sources should also be expressible as named providers in the config file. Keep `--resume` working by storing the config path and selected provider name in recorded command inputs.
+- **Nuances**: The config file should store env var names or other indirections for secrets, not raw secrets. Exactly one provider should still be active for a run, but users should be able to define several named providers in one config file. The runtime still needs enough top-level CLI overrides for operational use such as `--resume`, display mode, debug, dry-run, and maybe model/budget overrides if we do not move those into the config yet. Decide explicitly whether existing provider-specific flags are removed immediately or kept temporarily as deprecated compatibility shims; do not leave that ambiguous in parser behavior. Resume, startup recovery, and dry-run must all reconstruct the same provider selection from stored arguments without depending on current shell state beyond expected env vars.
+- **Configuration**: Introduce a JSON file such as `jeeves.json` with a `providers` object keyed by provider name. Each provider entry should declare a provider `kind` such as `local_file`, `local_dir`, `github`, `forgejo`, or `jira`, plus the existing provider-specific settings. Add optional top-level runtime defaults only if they clearly reduce CLI noise without making one-off overrides harder.
+- **Action plan**: Add typed `jeeves.json` loader and named provider schema in `jeeves_core/config.py`; switch remote provider selection in `jeeves_core/cli.py` to required `--config PATH` plus `--provider NAME` and remove legacy provider-specific selection flags from parsing/help/resume replay; resolve named local and remote providers into existing `IssueSourceConfig` values, preserving env-based credential lookup; add CLI and startup-resume regression coverage for valid providers, unknown names, invalid JSON/schema, and stored config-based resume inputs; update README/help examples to show config-first usage; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, `poetry run mypy`, and `poetry run python jeeves.py --help`.
+- **Results**: Added typed `jeeves.json` loading for named local and remote providers in `jeeves_core/config.py`; switched CLI remote provider selection and stored resume inputs to `--config` plus `--provider` while removing provider-specific selection flags from parser/help; preserved existing `IssueSourceConfig` hydration and env-based auth lookup; added CLI/startup recovery regression coverage for config parsing, schema errors, local and remote named providers, legacy flag rejection, and config-based resume replay; updated README examples; passed requested pytest subset, `ruff`, `mypy`, and `python jeeves.py --help`.
+- **Acceptance criteria**:
+  - [x] CLI accepts `--config PATH` and `--provider NAME` as the primary provider-selection interface.
+  - [x] A JSON config file can define named local file, local directory, GitHub, Forgejo, and JIRA providers.
+  - [x] Existing provider implementations continue to receive equivalent `IssueSourceConfig` values after config loading.
+  - [x] CLI rejects unknown provider names and invalid or incomplete JSON config with clear errors.
+  - [x] Resume and startup recovery store and replay config-based provider selection successfully.
+  - [x] Dry-run, normal execution, TUI startup, and `--resume` all behave consistently with config-selected providers.
+  - [x] Help text and README examples no longer require provider-specific selection flags for normal usage.
+  - [x] If legacy provider-specific flags remain temporarily, they are clearly deprecated and covered by tests; otherwise they are removed cleanly from parsing, help text, and resume replay.
+  - [x] Secrets are not required to live in JSON config files; env-based credential lookup still works.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change issue-provider runtime semantics, remote label lifecycle, or materialized workfile layout. Do not add third-party config formats such as YAML or TOML in this issue. Do not support multiple active providers in one run.

@@ -67,8 +67,14 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 def test_default_instructions_require_acceptance_criteria_in_todo_list() -> None:
     from jeeves_core.instructions import DEFAULT_INSTRUCTIONS
 
-    assert "Mirror every still-open acceptance criterion into the active `todowrite`" in DEFAULT_INSTRUCTIONS
-    assert "mark them completed as soon as the corresponding criterion is" in DEFAULT_INSTRUCTIONS
+    assert (
+        "Mirror every still-open acceptance criterion into the active `todowrite`"
+        in DEFAULT_INSTRUCTIONS
+    )
+    assert (
+        "mark them completed as soon as the corresponding criterion is"
+        in DEFAULT_INSTRUCTIONS
+    )
 
 
 def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_absolute(

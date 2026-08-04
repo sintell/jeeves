@@ -47,23 +47,57 @@ Issue directory:
 ./jeeves.py --issues-dir docs/issues
 ```
 
-Remote providers:
+Named providers from `jeeves.json`:
 
 ```sh
-./jeeves.py --github-repo owner/repo --github-label ready
-./jeeves.py --forgejo-base-url https://forgejo.example.com --forgejo-repo owner/repo --forgejo-label ready
-./jeeves.py --jira-base-url https://jira.example.com --jira-jql "project = APP" --jira-label ready
+./jeeves.py --config jeeves.json --provider local-docs
+./jeeves.py --config jeeves.json --provider github-ready
+./jeeves.py --config jeeves.json --provider forgejo-ready
+./jeeves.py --config jeeves.json --provider jira-ready
 ```
 
-Remote provider flags configure issue selection and label lifecycle only. They do
-not imply editing remote issue bodies.
+Example config:
+
+```json
+{
+  "providers": {
+    "local-docs": {
+      "kind": "local_dir",
+      "issues_dir": "docs/issues"
+    },
+    "github-ready": {
+      "kind": "github",
+      "repo": "owner/repo",
+      "eligibility_labels": ["ready"],
+      "token_env": "GITHUB_TOKEN"
+    },
+    "forgejo-ready": {
+      "kind": "forgejo",
+      "base_url": "https://forgejo.example.com",
+      "repo": "owner/repo",
+      "eligibility_labels": ["ready"],
+      "token_env": "FORGEJO_TOKEN"
+    },
+    "jira-ready": {
+      "kind": "jira",
+      "base_url": "https://jira.example.com",
+      "jql": "project = APP",
+      "eligibility_labels": ["ready"],
+      "bearer_token_env": "JIRA_BEARER_TOKEN"
+    }
+  }
+}
+```
+
+Provider config controls issue selection and label lifecycle only. It does not
+imply editing remote issue bodies.
 
 Provider notes:
 
 - Local Markdown provider uses real issue file as source of truth and editable workfile.
-- GitHub requires `--github-repo`, uses repeatable `--github-label` with all-label semantics, claims with `--github-claim-label` (default `jeeves/in-progress`), marks done with `--github-done-label` (default `jeeves/done`), and reads token from `GITHUB_TOKEN` by default.
-- Forgejo requires `--forgejo-base-url` plus `--forgejo-repo`, uses repeatable `--forgejo-label` with all-label semantics, claims with `--forgejo-claim-label` (default `jeeves/in-progress`), marks done with `--forgejo-done-label` (default `jeeves/done`), and reads token from `FORGEJO_TOKEN` by default.
-- JIRA requires `--jira-base-url` plus `--jira-jql`, uses repeatable `--jira-label` with all-label semantics, claims with `--jira-claim-label` (default `jeeves-in-progress`), marks done with `--jira-done-label` (default `jeeves-done`), and reads auth from `JIRA_BEARER_TOKEN` or from `JIRA_EMAIL` plus `JIRA_TOKEN` by default.
+- GitHub provider config uses `repo`, optional `eligibility_labels`, optional `claim_label`/`done_label`, optional `token_env`, and optional `api_base_url`.
+- Forgejo provider config uses `base_url`, `repo`, optional `eligibility_labels`, optional `claim_label`/`done_label`, and optional `token_env`.
+- JIRA provider config uses `base_url`, `jql`, optional `eligibility_labels`, optional `claim_label`/`done_label`, and auth env names such as `bearer_token_env`, `username_env`, and `token_env`.
 - Remote providers are read-only except label updates. Jeeves never edits remote body, comments, description, status, assignees, transitions, or similar fields.
 - GitHub and Forgejo skip pull requests. All remote providers skip issues already carrying claim or done label.
 - If selected issue has no parseable acceptance criteria, Jeeves synthesizes local `Acceptance criteria` in workfile so loop still has checklist. Remote source ticket stays unchanged.
@@ -72,7 +106,7 @@ Provider notes:
 Common options:
 
 - `--model MODEL` to choose opencode model.
-- `--github-*`, `--forgejo-*`, and `--jira-*` to configure one remote issue provider.
+- `--config PATH --provider NAME` to select one named provider definition.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.

@@ -171,6 +171,12 @@ def read_manifest(tmp_path: Path) -> dict[str, Any]:
     return json.loads((tmp_path / "run-manifest.json").read_text(encoding="utf-8"))
 
 
+def write_provider_config(tmp_path: Path, payload: dict[str, Any]) -> Path:
+    config_path = tmp_path / "jeeves.json"
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+    return config_path
+
+
 def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "jeeves_core.loop.wait_for_issue_source_poll",
@@ -313,16 +319,23 @@ def create_remote_resume_manifest(
     artifact_dir.mkdir(parents=True, exist_ok=True)
     workfile = artifact_dir / "materialized-issue.md"
     workfile.write_text(issue_text, encoding="utf-8")
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "github-main": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "eligibility_labels": ["ready"],
+                }
+            }
+        },
+    )
     manifest = RunManifest(
         artifact_dir,
         cwd=tmp_path,
         execution_cwd=tmp_path,
-        command_line_inputs=[
-            "--github-repo",
-            "acme/widgets",
-            "--github-label",
-            "ready",
-        ],
+        command_line_inputs=["--config", str(config_path), "--provider", "github-main"],
         repository_root=tmp_path,
     )
     issue_heading, issue_title = loop_module.issue_heading_title(issue_text)
@@ -439,9 +452,9 @@ def test_help_output() -> None:
 
     assert result.returncode == 0
     assert "Run opencode against incomplete issues" in result.stdout
-    assert "--github-repo" in result.stdout
-    assert "--forgejo-base-url" in result.stdout
-    assert "--jira-base-url" in result.stdout
+    assert "--config" in result.stdout
+    assert "--provider" in result.stdout
+    assert "--github-repo" not in result.stdout
     assert "does not imply editing remote issue bodies" in result.stdout
 
 
@@ -557,23 +570,24 @@ def test_parse_args_supports_issues_dir_flag_form() -> None:
     assert config.iterations is None
 
 
-def test_parse_args_supports_github_provider_form() -> None:
-    config = parse_args(
-        [
-            "--github-repo",
-            "acme/widgets",
-            "--github-label",
-            "ready",
-            "--github-label",
-            "backend",
-            "--github-claim-label",
-            "custom/claim",
-            "--github-done-label",
-            "custom/done",
-            "--github-token-env",
-            "ACME_GITHUB_TOKEN",
-        ]
+def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "github-main": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "eligibility_labels": ["ready", "backend"],
+                    "claim_label": "custom/claim",
+                    "done_label": "custom/done",
+                    "token_env": "ACME_GITHUB_TOKEN",
+                }
+            }
+        },
     )
+
+    config = parse_args(["--config", str(config_path), "--provider", "github-main"])
 
     assert config.issue_source == IssueSourceConfig(
         issues_file=None,
@@ -588,19 +602,22 @@ def test_parse_args_supports_github_provider_form() -> None:
     )
 
 
-def test_parse_args_supports_forgejo_provider_form() -> None:
-    config = parse_args(
-        [
-            "--forgejo-base-url",
-            "https://forgejo.example.com",
-            "--forgejo-repo",
-            "acme/widgets",
-            "--forgejo-label",
-            "ready",
-            "--forgejo-label",
-            "ops",
-        ]
+def test_parse_args_supports_forgejo_provider_from_config(tmp_path: Path) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "forgejo-main": {
+                    "kind": "forgejo",
+                    "base_url": "https://forgejo.example.com",
+                    "repo": "acme/widgets",
+                    "eligibility_labels": ["ready", "ops"],
+                }
+            }
+        },
     )
+
+    config = parse_args(["--config", str(config_path), "--provider", "forgejo-main"])
 
     assert config.issue_source == IssueSourceConfig(
         issues_file=None,
@@ -613,23 +630,24 @@ def test_parse_args_supports_forgejo_provider_form() -> None:
     )
 
 
-def test_parse_args_supports_jira_provider_form() -> None:
-    config = parse_args(
-        [
-            "--jira-base-url",
-            "https://jira.example.com",
-            "--jira-jql",
-            "project = APP AND status = 'Ready'",
-            "--jira-label",
-            "backend",
-            "--jira-label",
-            "ready",
-            "--jira-username-env",
-            "JIRA_USER",
-            "--jira-token-env",
-            "JIRA_SECRET",
-        ]
+def test_parse_args_supports_jira_provider_from_config(tmp_path: Path) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "jira-main": {
+                    "kind": "jira",
+                    "base_url": "https://jira.example.com",
+                    "jql": "project = APP AND status = 'Ready'",
+                    "eligibility_labels": ["backend", "ready"],
+                    "username_env": "JIRA_USER",
+                    "token_env": "JIRA_SECRET",
+                }
+            }
+        },
     )
+
+    config = parse_args(["--config", str(config_path), "--provider", "jira-main"])
 
     assert config.issue_source == IssueSourceConfig(
         issues_file=None,
@@ -641,6 +659,30 @@ def test_parse_args_supports_jira_provider_form() -> None:
             username_env="JIRA_USER",
             token_env="JIRA_SECRET",
         ),
+    )
+
+
+def test_parse_args_supports_local_providers_from_config(tmp_path: Path) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "file-main": {"kind": "local_file", "issues_file": "docs/issue.md"},
+                "dir-main": {"kind": "local_dir", "issues_dir": "docs/issues"},
+            }
+        },
+    )
+
+    file_config = parse_args(["--config", str(config_path), "--provider", "file-main"])
+    dir_config = parse_args(["--config", str(config_path), "--provider", "dir-main"])
+
+    assert file_config.issue_source == IssueSourceConfig(
+        issues_file=(tmp_path / "docs" / "issue.md").resolve(),
+        issues_dir=None,
+    )
+    assert dir_config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=(tmp_path / "docs" / "issues").resolve(),
     )
 
 
@@ -1044,18 +1086,27 @@ def test_parse_args_resume_rejects_legacy_positional_manifest_inputs(
 
 
 def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "github-main": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "eligibility_labels": ["ready", "backend"],
+                    "token_env": "ACME_GITHUB_TOKEN",
+                }
+            }
+        },
+    )
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
-            "--github-repo",
-            "acme/widgets",
-            "--github-label",
-            "ready",
-            "--github-label",
-            "backend",
-            "--github-token-env",
-            "ACME_GITHUB_TOKEN",
+            "--config",
+            str(config_path),
+            "--provider",
+            "github-main",
         ],
         repository_root=tmp_path,
     )
@@ -1076,16 +1127,27 @@ def test_parse_args_resume_replays_remote_provider_inputs(tmp_path: Path) -> Non
 def test_parse_args_resume_dry_run_replays_remote_provider_inputs(
     tmp_path: Path,
 ) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "jira-main": {
+                    "kind": "jira",
+                    "base_url": "https://jira.example.com",
+                    "jql": "project = APP",
+                    "eligibility_labels": ["ready"],
+                }
+            }
+        },
+    )
     manifest = RunManifest(
         tmp_path,
         cwd=tmp_path,
         command_line_inputs=[
-            "--jira-base-url",
-            "https://jira.example.com",
-            "--jira-jql",
-            "project = APP",
-            "--jira-label",
-            "ready",
+            "--config",
+            str(config_path),
+            "--provider",
+            "jira-main",
         ],
         repository_root=tmp_path,
     )
@@ -1159,12 +1221,7 @@ def test_validate_config_accepts_github_provider_with_credentials(
     ("argv", "env_vars"),
     [
         (
-            [
-                "--forgejo-base-url",
-                "https://forgejo.example.com",
-                "--forgejo-repo",
-                "acme/widgets",
-            ],
+            ["--config", "jeeves.json", "--provider", "forgejo-main"],
             {"FORGEJO_TOKEN": "secret"},
         ),
     ],
@@ -1175,6 +1232,19 @@ def test_main_dry_run_allows_forgejo_provider(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "forgejo-main": {
+                    "kind": "forgejo",
+                    "base_url": "https://forgejo.example.com",
+                    "repo": "acme/widgets",
+                }
+            }
+        },
+    )
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
@@ -1193,12 +1263,7 @@ def test_main_dry_run_allows_forgejo_provider(
     ("argv", "env_vars"),
     [
         (
-            [
-                "--forgejo-base-url",
-                "https://forgejo.example.com",
-                "--forgejo-repo",
-                "acme/widgets",
-            ],
+            ["--config", "jeeves.json", "--provider", "forgejo-main"],
             {"FORGEJO_TOKEN": "secret"},
         ),
     ],
@@ -1209,6 +1274,19 @@ def test_main_allows_forgejo_provider(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "forgejo-main": {
+                    "kind": "forgejo",
+                    "base_url": "https://forgejo.example.com",
+                    "repo": "acme/widgets",
+                }
+            }
+        },
+    )
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
@@ -1384,8 +1462,10 @@ def test_parse_args_rejects_mixed_local_and_remote_provider_flags(
             [
                 "--issues-file",
                 "docs/issues.md",
-                "--github-repo",
-                "acme/widgets",
+                "--config",
+                "jeeves.json",
+                "--provider",
+                "github-main",
             ]
         )
 
@@ -1399,12 +1479,12 @@ def test_parse_args_rejects_multiple_remote_providers(
     with pytest.raises(SystemExit) as excinfo:
         parse_args(
             [
-                "--github-repo",
-                "acme/widgets",
-                "--jira-base-url",
-                "https://jira.example.com",
-                "--jira-jql",
-                "project = APP",
+                "--config",
+                "one.json",
+                "--provider",
+                "github-main",
+                "--issues-dir",
+                "docs/issues",
             ]
         )
 
@@ -1412,34 +1492,77 @@ def test_parse_args_rejects_multiple_remote_providers(
     assert "configure exactly one issue source/provider" in capsys.readouterr().err
 
 
-def test_parse_args_rejects_incomplete_github_provider_config(
+def test_parse_args_rejects_missing_provider_pair(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--github-label", "ready"])
+        parse_args(["--config", "jeeves.json"])
 
     assert excinfo.value.code == 2
-    assert "--github-repo is required" in capsys.readouterr().err
+    assert (
+        "--config and --provider must be provided together"
+        in capsys.readouterr().err
+    )
 
 
-def test_parse_args_rejects_incomplete_forgejo_provider_config(
+def test_parse_args_rejects_unknown_provider_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "local-main": {
+                    "kind": "local_file",
+                    "issues_file": "docs/issues.md",
+                }
+            }
+        },
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--config", str(config_path), "--provider", "missing"])
+
+    assert excinfo.value.code == 2
+    assert "unknown provider 'missing'" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_invalid_provider_schema(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {"providers": {"jira-main": {"kind": "jira", "base_url": "https://jira.example.com"}}},
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--config", str(config_path), "--provider", "jira-main"])
+
+    assert excinfo.value.code == 2
+    assert "field 'jql' must be a non-empty string" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_invalid_json_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_path = tmp_path / "jeeves.json"
+    config_path.write_text("{not json}\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--config", str(config_path), "--provider", "jira-main"])
+
+    assert excinfo.value.code == 2
+    assert "config file is not valid JSON" in capsys.readouterr().err
+
+
+def test_parse_args_rejects_legacy_provider_flags(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--forgejo-repo", "acme/widgets"])
+        parse_args(["--github-repo", "acme/widgets"])
 
     assert excinfo.value.code == 2
-    assert "Forgejo provider requires --forgejo-base-url" in capsys.readouterr().err
-
-
-def test_parse_args_rejects_incomplete_jira_provider_config(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        parse_args(["--jira-base-url", "https://jira.example.com"])
-
-    assert excinfo.value.code == 2
-    assert "JIRA provider requires --jira-jql" in capsys.readouterr().err
+    assert "unrecognized arguments: --github-repo" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -2427,16 +2550,28 @@ def test_auto_resume_startup_runs_forgejo_provider_manifest(
         "# Issue 70: Recover remote stale lock\n\n- **Status**: Open\n",
         encoding="utf-8",
     )
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "forgejo-main": {
+                    "kind": "forgejo",
+                    "base_url": "https://forgejo.example.com",
+                    "repo": "acme/widgets",
+                }
+            }
+        },
+    )
     manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
         artifact_dir=tmp_path / "recovery-remote",
         issue_file=issue_file,
         issue_title="Recover remote stale lock",
         command_line_inputs=[
-            "--forgejo-base-url",
-            "https://forgejo.example.com",
-            "--forgejo-repo",
-            "acme/widgets",
+            "--config",
+            str(config_path),
+            "--provider",
+            "forgejo-main",
         ],
     )
     manager = IssueLockManager(tmp_path / ".jeeves-locks")

@@ -25,13 +25,12 @@ from jeeves_core.config import (
     ISSUE_SOURCE_POLL_SECONDS,
     BudgetConfig,
     Config,
-    ForgejoIssueSourceConfig,
-    GitHubIssueSourceConfig,
     IssueSourceConfig,
-    JiraIssueSourceConfig,
+    JeevesConfigError,
     OpenCodeConfig,
     RuntimeConfig,
     WorktreeConfig,
+    load_issue_source_from_json_config,
 )
 from jeeves_core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.issue_locks import (
@@ -436,25 +435,8 @@ def _stored_resume_parser(
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--issues-file", type=Path)
     parser.add_argument("--issues-dir", type=Path)
-    parser.add_argument("--github-repo")
-    parser.add_argument("--github-label", action="append")
-    parser.add_argument("--github-claim-label")
-    parser.add_argument("--github-done-label")
-    parser.add_argument("--github-token-env")
-    parser.add_argument("--forgejo-base-url")
-    parser.add_argument("--forgejo-repo")
-    parser.add_argument("--forgejo-label", action="append")
-    parser.add_argument("--forgejo-claim-label")
-    parser.add_argument("--forgejo-done-label")
-    parser.add_argument("--forgejo-token-env")
-    parser.add_argument("--jira-base-url")
-    parser.add_argument("--jira-jql")
-    parser.add_argument("--jira-label", action="append")
-    parser.add_argument("--jira-claim-label")
-    parser.add_argument("--jira-done-label")
-    parser.add_argument("--jira-bearer-token-env")
-    parser.add_argument("--jira-username-env")
-    parser.add_argument("--jira-token-env")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--provider")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
     display_mode_group = parser.add_mutually_exclusive_group()
@@ -698,27 +680,6 @@ def _resolve_path_arg(value: str, *, base_dir: Path | None) -> Path:
     return (base_dir / path).resolve()
 
 
-def _provider_args_present(args: argparse.Namespace, prefix: str) -> bool:
-    for suffix in (
-        "repo",
-        "label",
-        "claim_label",
-        "done_label",
-        "token_env",
-        "base_url",
-        "jql",
-        "bearer_token_env",
-        "username_env",
-    ):
-        value = getattr(args, f"{prefix}_{suffix}", None)
-        if value is None:
-            continue
-        if isinstance(value, list) and not value:
-            continue
-        return True
-    return False
-
-
 def _build_issue_source_config(
     args: argparse.Namespace,
     *,
@@ -726,23 +687,22 @@ def _build_issue_source_config(
 ) -> IssueSourceConfig:
     issues_file = args.issues_file
     issues_dir = args.issues_dir
+    config_path = args.config
 
     if issues_file is not None and base_dir is not None:
         issues_file = _resolve_path_arg(str(issues_file), base_dir=base_dir)
     if issues_dir is not None and base_dir is not None:
         issues_dir = _resolve_path_arg(str(issues_dir), base_dir=base_dir)
+    if config_path is not None and base_dir is not None:
+        config_path = _resolve_path_arg(str(config_path), base_dir=base_dir)
 
     configured_sources: list[str] = []
     if issues_file is not None:
         configured_sources.append("--issues-file")
     if issues_dir is not None:
         configured_sources.append("--issues-dir")
-    if _provider_args_present(args, "github"):
-        configured_sources.append("github")
-    if _provider_args_present(args, "forgejo"):
-        configured_sources.append("forgejo")
-    if _provider_args_present(args, "jira"):
-        configured_sources.append("jira")
+    if config_path is not None or args.provider is not None:
+        configured_sources.append("--config/--provider")
 
     if len(configured_sources) > 1:
         raise argparse.ArgumentError(
@@ -766,79 +726,18 @@ def _build_issue_source_config(
             raise argparse.ArgumentError(None, "expected no positional arguments")
         return IssueSourceConfig(issues_file=issues_file, issues_dir=issues_dir)
 
-    if _provider_args_present(args, "github"):
-        if args.github_repo is None:
+    if config_path is not None or args.provider is not None:
+        if config_path is None or args.provider is None:
             raise argparse.ArgumentError(
                 None,
-                "--github-repo is required when configuring the GitHub provider",
+                "--config and --provider must be provided together",
             )
         if path_args:
             raise argparse.ArgumentError(None, "expected no positional arguments")
-        return IssueSourceConfig(
-            issues_file=None,
-            issues_dir=None,
-            github=GitHubIssueSourceConfig(
-                repo=args.github_repo,
-                eligibility_labels=tuple(args.github_label or []),
-                claim_label=args.github_claim_label or "jeeves/in-progress",
-                done_label=args.github_done_label or "jeeves/done",
-                token_env=args.github_token_env or "GITHUB_TOKEN",
-            ),
-        )
-
-    if _provider_args_present(args, "forgejo"):
-        if args.forgejo_base_url is None or args.forgejo_repo is None:
-            missing = []
-            if args.forgejo_base_url is None:
-                missing.append("--forgejo-base-url")
-            if args.forgejo_repo is None:
-                missing.append("--forgejo-repo")
-            raise argparse.ArgumentError(
-                None,
-                "Forgejo provider requires " + " and ".join(missing),
-            )
-        if path_args:
-            raise argparse.ArgumentError(None, "expected no positional arguments")
-        return IssueSourceConfig(
-            issues_file=None,
-            issues_dir=None,
-            forgejo=ForgejoIssueSourceConfig(
-                base_url=args.forgejo_base_url,
-                repo=args.forgejo_repo,
-                eligibility_labels=tuple(args.forgejo_label or []),
-                claim_label=args.forgejo_claim_label or "jeeves/in-progress",
-                done_label=args.forgejo_done_label or "jeeves/done",
-                token_env=args.forgejo_token_env or "FORGEJO_TOKEN",
-            ),
-        )
-
-    if _provider_args_present(args, "jira"):
-        if args.jira_base_url is None or args.jira_jql is None:
-            missing = []
-            if args.jira_base_url is None:
-                missing.append("--jira-base-url")
-            if args.jira_jql is None:
-                missing.append("--jira-jql")
-            raise argparse.ArgumentError(
-                None,
-                "JIRA provider requires " + " and ".join(missing),
-            )
-        if path_args:
-            raise argparse.ArgumentError(None, "expected no positional arguments")
-        return IssueSourceConfig(
-            issues_file=None,
-            issues_dir=None,
-            jira=JiraIssueSourceConfig(
-                base_url=args.jira_base_url,
-                jql=args.jira_jql,
-                eligibility_labels=tuple(args.jira_label or []),
-                claim_label=args.jira_claim_label or "jeeves-in-progress",
-                done_label=args.jira_done_label or "jeeves-done",
-                bearer_token_env=(args.jira_bearer_token_env or "JIRA_BEARER_TOKEN"),
-                username_env=args.jira_username_env or "JIRA_EMAIL",
-                token_env=args.jira_token_env or "JIRA_TOKEN",
-            ),
-        )
+        try:
+            return load_issue_source_from_json_config(config_path, args.provider)
+        except JeevesConfigError as error:
+            raise argparse.ArgumentError(None, str(error)) from error
 
     if len(path_args) == 1:
         return IssueSourceConfig(
@@ -1598,19 +1497,15 @@ def parse_args(argv: list[str] | None = None) -> Config:
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
             "\n"
-            "       %(prog)s --github-repo OWNER/REPO [--github-label LABEL ...] "
-            "\n"
-            "       %(prog)s --forgejo-base-url URL --forgejo-repo OWNER/REPO "
-            "[--forgejo-label LABEL ...]\n"
-            "       %(prog)s --jira-base-url URL --jira-jql JQL "
-            "[--jira-label LABEL ...]\n"
+            "       %(prog)s --config JEEVES_JSON --provider NAME\n"
             "       %(prog)s ISSUES_FILE\n"
             "       %(prog)s --resume MANIFEST_PATH"
         ),
         description=(
             "Run opencode against incomplete issues from local Markdown files or "
-            "configured remote issue providers. Remote configuration only selects "
-            "issues and labels; it does not imply editing remote issue bodies."
+            "providers declared in JSON config. Provider configuration only "
+            "selects issues and labels; it does not imply editing remote issue "
+            "bodies."
         ),
     )
     parser.add_argument(
@@ -1624,89 +1519,13 @@ def parse_args(argv: list[str] | None = None) -> Config:
         "--issues-dir", type=Path, help="read issues from files in a directory"
     )
     parser.add_argument(
-        "--github-repo",
-        help=(
-            "read issues from GitHub OWNER/REPO; repeat --github-label "
-            "for all required labels"
-        ),
+        "--config",
+        type=Path,
+        help="read named provider definitions from JSON config file",
     )
     parser.add_argument(
-        "--github-label",
-        action="append",
-        help="GitHub eligibility label; repeat to require all listed labels",
-    )
-    parser.add_argument(
-        "--github-claim-label",
-        help=(
-            "GitHub label to add while a run owns the issue "
-            "(default: jeeves/in-progress)"
-        ),
-    )
-    parser.add_argument(
-        "--github-done-label",
-        help="GitHub label to add after successful completion (default: jeeves/done)",
-    )
-    parser.add_argument(
-        "--github-token-env",
-        help="environment variable holding the GitHub token (default: GITHUB_TOKEN)",
-    )
-    parser.add_argument(
-        "--forgejo-base-url",
-        help="Forgejo base URL, for example https://forgejo.example.com",
-    )
-    parser.add_argument("--forgejo-repo", help="Forgejo OWNER/REPO")
-    parser.add_argument(
-        "--forgejo-label",
-        action="append",
-        help="Forgejo eligibility label; repeat to require all listed labels",
-    )
-    parser.add_argument(
-        "--forgejo-claim-label",
-        help="Forgejo claim label (default: jeeves/in-progress)",
-    )
-    parser.add_argument(
-        "--forgejo-done-label",
-        help="Forgejo completion label (default: jeeves/done)",
-    )
-    parser.add_argument(
-        "--forgejo-token-env",
-        help="environment variable holding the Forgejo token (default: FORGEJO_TOKEN)",
-    )
-    parser.add_argument("--jira-base-url", help="JIRA base URL")
-    parser.add_argument("--jira-jql", help="JIRA search JQL")
-    parser.add_argument(
-        "--jira-label",
-        action="append",
-        help="JIRA eligibility label; repeat to require all listed labels",
-    )
-    parser.add_argument(
-        "--jira-claim-label",
-        help="JIRA claim label (default: jeeves-in-progress)",
-    )
-    parser.add_argument(
-        "--jira-done-label",
-        help="JIRA completion label (default: jeeves-done)",
-    )
-    parser.add_argument(
-        "--jira-bearer-token-env",
-        help=(
-            "environment variable holding a JIRA bearer token "
-            "(default: JIRA_BEARER_TOKEN)"
-        ),
-    )
-    parser.add_argument(
-        "--jira-username-env",
-        help=(
-            "environment variable holding the JIRA username or email "
-            "(default: JIRA_EMAIL)"
-        ),
-    )
-    parser.add_argument(
-        "--jira-token-env",
-        help=(
-            "environment variable holding the JIRA API token or password "
-            "(default: JIRA_TOKEN)"
-        ),
+        "--provider",
+        help="provider name from JSON config file",
     )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--keep-temp", action="store_true")
@@ -1776,9 +1595,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
         if (
             args.issues_file is not None
             or args.issues_dir is not None
-            or _provider_args_present(args, "github")
-            or _provider_args_present(args, "forgejo")
-            or _provider_args_present(args, "jira")
+            or args.config is not None
+            or args.provider is not None
             or args.paths
         ):
             parser.error(
