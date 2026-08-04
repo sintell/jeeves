@@ -121,6 +121,7 @@ def make_config(
     dry_run: bool = False,
     dry_run_artifact_dir: Path | None = None,
     resume_manifest: Path | None = None,
+    publish_result: bool = False,
     budgets: BudgetConfig | None = None,
     quality_gates: tuple[str, ...] = (),
     redaction_patterns: tuple[str, ...] = (),
@@ -129,6 +130,7 @@ def make_config(
         issue_source=IssueSourceConfig(
             issues_file=issues_file,
             issues_dir=issues_dir,
+            publish_result=publish_result,
         ),
         runtime=RuntimeConfig(
             iterations=iterations,
@@ -6233,6 +6235,504 @@ def test_validate_resume_plan_keeps_next_issue_cycle_after_review_done(
     assert plan.start_stage_index == loop_module.stage_index_by_name("implementation")
     assert manifest.issue_current_cycle(issue_index) == 2
     assert manifest.issue_remaining_cycles(issue_index) == 1
+
+
+def test_validate_resume_plan_preserves_pending_post_review_cycle_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume-pending-cycle.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume pending cycle advance",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Original task",
+            "  - [ ] [Review note] Follow up in another cycle",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume pending cycle advance",
+        issue_heading="# Issue 109: Resume pending cycle advance",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=3,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    prompt_path = tmp_path / "iteration-001-implement.prompt.md"
+    output_path = tmp_path / "iteration-001-implement.output"
+    prompt_path.write_text("prompt", encoding="utf-8")
+    output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=prompt_path,
+        raw_output=output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume pending cycle advance",
+                branch="issue-109-resume",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt_path = tmp_path / "iteration-001-review.prompt.md"
+    review_output_path = tmp_path / "iteration-001-review.output"
+    review_prompt_path.write_text("prompt", encoding="utf-8")
+    review_output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt_path,
+        raw_output=review_output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume pending cycle advance")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=3,
+        resume_manifest=manifest.path,
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.resume_state == "review_done"
+    assert plan.start_stage_index == loop_module.stage_index_by_name("implementation")
+    assert plan.post_review_action == "advance_cycle"
+    assert plan.post_review_target_cycle == 2
+    assert manifest.issue_current_cycle(issue_index) == 1
+    assert manifest.issue_remaining_cycles(issue_index) == 2
+
+
+def test_run_loop_resumes_pending_post_review_cycle_advance_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume-cycle-run.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume cycle run",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Original task",
+            "  - [ ] [Review note] Follow up in another cycle",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=3,
+        resume_manifest=tmp_path / "run-manifest.json",
+        keep_temp=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=["--issues-file", str(issue_file)],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume cycle run",
+        issue_heading="# Issue 109: Resume cycle run",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=3,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text("Resume cycle run", branch="issue-109-resume")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt = tmp_path / "iteration-001-review.prompt.md"
+    review_output = tmp_path / "iteration-001-review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume cycle run")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            implementation_report_text("Resume cycle run", branch="issue-109-resume"),
+            review_report_text("Resume cycle run"),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            backend,
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    resumed_manifest = read_manifest(tmp_path)
+    issue_entry = resumed_manifest["selected_issues"][0]
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-implement-attempt-02.output",
+        "iteration-001-review-attempt-02.output",
+    ]
+    assert issue_entry["current_issue_cycle"] == 2
+    assert issue_entry["remaining_issue_cycles"] == 1
+    assert issue_entry["post_review_action"] is None
+    assert issue_entry["final_state"] == "review_done"
+
+
+def test_validate_resume_plan_allows_pending_post_review_finalization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-finalize"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume-finalization.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume finalization",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Original task",
+            "  - [x] [Review note] Resolved follow up",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume finalization",
+        issue_heading="# Issue 109: Resume finalization",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=2,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    prompt_path = tmp_path / "iteration-001-implement.prompt.md"
+    output_path = tmp_path / "iteration-001-implement.output"
+    prompt_path.write_text("prompt", encoding="utf-8")
+    output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=prompt_path,
+        raw_output=output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume finalization",
+                branch="issue-109-finalize",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt_path = tmp_path / "iteration-001-review.prompt.md"
+    review_output_path = tmp_path / "iteration-001-review.output"
+    review_prompt_path.write_text("prompt", encoding="utf-8")
+    review_output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt_path,
+        raw_output=review_output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume finalization")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(issue_index, action="publish_result")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=2,
+        resume_manifest=manifest.path,
+        publish_result=True,
+    )
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.resume_state == "review_done"
+    assert plan.post_review_action == "publish_result"
+    assert plan.post_review_target_cycle is None
+
+
+def test_run_loop_retries_pending_post_review_finalization_without_rerunning_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-finalize"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "109-resume-finalization-run.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 109: Resume finalization run",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Original task",
+            "  - [x] [Review note] Resolved follow up",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        max_issue_cycles=2,
+        resume_manifest=tmp_path / "run-manifest.json",
+        keep_temp=True,
+        publish_result=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=["--issues-file", str(issue_file), "--publish-result"],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume finalization run",
+        issue_heading="# Issue 109: Resume finalization run",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=2,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume finalization run",
+                branch="issue-109-finalize",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    review_prompt = tmp_path / "iteration-001-review.prompt.md"
+    review_output = tmp_path / "iteration-001-review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Resume finalization run")
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(issue_index, action="publish_result")
+    requests: list[AgentRequest] = []
+    publications: list[str] = []
+    completions: list[str] = []
+    lifecycle = IssueLifecycle(
+        publish_result=lambda publication: publications.append(publication.task_key),
+        complete=lambda: completions.append("done"),
+    )
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            FakeBackend(requests, reports=[]),
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+            issue_lifecycle=lifecycle,
+        )
+
+    resumed_manifest = read_manifest(tmp_path)
+    issue_entry = resumed_manifest["selected_issues"][0]
+    assert requests == []
+    assert publications == ["abc123"]
+    assert completions == ["done"]
+    assert issue_entry["post_review_action"] is None
+    assert issue_entry["final_state"] == "review_done"
 
 
 def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(

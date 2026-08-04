@@ -481,6 +481,8 @@ class RunManifest:
             "current_issue_cycle": 1,
             "max_issue_cycles": max_issue_cycles,
             "remaining_issue_cycles": max_issue_cycles - 1,
+            "post_review_action": None,
+            "post_review_target_cycle": None,
             "worktree_branch": worktree_branch,
             "worktree_path": (
                 None if worktree_path is None else self._relative_path(worktree_path)
@@ -762,6 +764,49 @@ class RunManifest:
         )
         self._write()
         return next_cycle
+
+    def issue_post_review_action(self, issue_index: int) -> str | None:
+        value = self._issue_entry(issue_index).get("post_review_action")
+        return value if isinstance(value, str) and value else None
+
+    def issue_post_review_target_cycle(self, issue_index: int) -> int | None:
+        value = self._issue_entry(issue_index).get("post_review_target_cycle")
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+        return None
+
+    def record_post_review_action(
+        self,
+        issue_index: int,
+        *,
+        action: str,
+        target_cycle: int | None = None,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["post_review_action"] = action
+        issue_entry["post_review_target_cycle"] = target_cycle
+        payload: dict[str, object] = {"action": action}
+        if target_cycle is not None:
+            payload["target_cycle"] = target_cycle
+        self.emit_timeline_event(
+            event_type="issue_post_review_action",
+            payload=payload,
+            issue_index=issue_index,
+        )
+        self._write()
+
+    def clear_post_review_action(self, issue_index: int) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["post_review_action"] = None
+        issue_entry["post_review_target_cycle"] = None
+        self.emit_timeline_event(
+            event_type="issue_post_review_action",
+            payload={"action": None},
+            issue_index=issue_index,
+        )
+        self._write()
 
     def record_issue_failure(
         self,

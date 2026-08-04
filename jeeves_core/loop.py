@@ -138,6 +138,8 @@ class ResumePlan:
     start_stage_index: int
     resume_state: StageState
     issue_lifecycle: IssueLifecycle
+    post_review_action: PostReviewAction | None = None
+    post_review_target_cycle: int | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,14 @@ StageState = Literal[
     "failed",
     "interrupted",
 ]
+
+PostReviewAction = Literal[
+    "advance_cycle",
+    "publish_result",
+    "complete_issue",
+]
+
+FINALIZATION_POST_REVIEW_ACTIONS = frozenset({"publish_result", "complete_issue"})
 
 
 VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
@@ -1033,7 +1043,7 @@ def stage_index_by_name(stage_name: str) -> int:
 
 def infer_resume_target(
     issue_entry: dict[str, object],
-) -> tuple[StageState, int]:
+) -> tuple[StageState, int, PostReviewAction | None, int | None]:
     stages = issue_entry.get("stages")
     if not isinstance(stages, list):
         raise ResumeValidationError(
@@ -1041,7 +1051,7 @@ def infer_resume_target(
             "manifest selected issue is missing stage records",
         )
     if not stages:
-        return "selected", 0
+        return "selected", 0, None, None
 
     last_stage = stages[-1]
     stage_name = last_stage.get("stage_name")
@@ -1060,13 +1070,37 @@ def infer_resume_target(
 
     if stage_name == "implementation":
         if stage_status == "completed":
-            return "implementation_done", stage_index_by_name("review")
-        return "selected", stage_index_by_name("implementation")
+            return "implementation_done", stage_index_by_name("review"), None, None
+        return "selected", stage_index_by_name("implementation"), None, None
 
     if stage_name == "review":
+        post_review_action = issue_entry.get("post_review_action")
+        if not isinstance(post_review_action, str) or not post_review_action:
+            post_review_action = None
+        post_review_target_cycle = issue_entry.get("post_review_target_cycle")
+        if isinstance(post_review_target_cycle, bool):
+            post_review_target_cycle = int(post_review_target_cycle)
+        elif isinstance(post_review_target_cycle, (int, float, str)):
+            post_review_target_cycle = int(post_review_target_cycle)
+        else:
+            post_review_target_cycle = None
         if stage_status == "completed":
-            return "review_done", stage_index_by_name("implementation")
-        return "implementation_done", stage_index_by_name("review")
+            if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+                return (
+                    "review_done",
+                    stage_index_by_name("review"),
+                    cast(PostReviewAction, post_review_action),
+                    post_review_target_cycle,
+                )
+            if post_review_action == "advance_cycle":
+                return (
+                    "review_done",
+                    stage_index_by_name("implementation"),
+                    "advance_cycle",
+                    post_review_target_cycle,
+                )
+            return "review_done", stage_index_by_name("implementation"), None, None
+        return "implementation_done", stage_index_by_name("review"), None, None
 
     raise ResumeValidationError(
         "resume_unsupported_stage",
@@ -1120,10 +1154,14 @@ def validate_resume_plan(
             "resume_config_mismatch",
             "configured max issue cycles do not match manifest selected issue budget",
         )
+    issue_index = len(manifest.selected_issues) - 1
+    post_review_action = manifest.issue_post_review_action(issue_index)
     current_state = issue_entry.get("current_state")
-    if current_state == "review_done" and issue_open_acceptance_count(
-        manifest, len(manifest.selected_issues) - 1
-    ) == 0:
+    if (
+        current_state == "review_done"
+        and issue_open_acceptance_count(manifest, issue_index) == 0
+        and post_review_action not in FINALIZATION_POST_REVIEW_ACTIONS
+    ):
         raise ResumeValidationError(
             "resume_not_needed",
             "manifest already reached completed review state",
@@ -1236,7 +1274,12 @@ def validate_resume_plan(
             "manifest selected issue is missing stage records",
         )
 
-    resume_state, start_stage_index = infer_resume_target(issue_entry)
+    (
+        resume_state,
+        start_stage_index,
+        inferred_post_review_action,
+        inferred_post_review_target_cycle,
+    ) = infer_resume_target(issue_entry)
     issue_lifecycle = IssueLifecycle()
     current_branch, current_commit = read_current_git_context(manifest.execution_cwd)
 
@@ -1330,6 +1373,8 @@ def validate_resume_plan(
         start_stage_index=start_stage_index,
         resume_state=resume_state,
         issue_lifecycle=issue_lifecycle,
+        post_review_action=inferred_post_review_action,
+        post_review_target_cycle=inferred_post_review_target_cycle,
     )
 
 
@@ -1584,6 +1629,99 @@ def publish_issue_after_review(
         f"task_key={publication.task_key} issue_title={issue_title!r}"
     )
     lifecycle.publish_result(publication)
+
+
+def finalize_issue_after_review(
+    *,
+    config: Config,
+    log: LogWriter,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_title: str,
+    issue_file: Path,
+    stage_issue_text: str,
+    lifecycle: IssueLifecycle,
+) -> None:
+    action = manifest.issue_post_review_action(issue_index)
+    if action not in FINALIZATION_POST_REVIEW_ACTIONS:
+        action = "publish_result"
+        manifest.record_post_review_action(issue_index, action=action)
+    try:
+        if action == "publish_result":
+            publish_issue_after_review(
+                config=config,
+                log=log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=issue_title,
+                lifecycle=lifecycle,
+            )
+            manifest.record_post_review_action(issue_index, action="complete_issue")
+        complete_issue_after_review(
+            IssueSelection(
+                issue_file=issue_file,
+                text=stage_issue_text,
+                lifecycle=lifecycle,
+            )
+        )
+    except ProviderHttpError as error:
+        log.line(
+            "Provider result publication failed: "
+            f"classification={error.classification} message={error.message!r}"
+        )
+        die(
+            provider_request_error_message(config, error),
+            classification=error.classification,
+            issue_title=issue_title,
+            stage="review",
+        )
+    except IssueLifecycleError as error:
+        log.line(
+            "Provider finalization failed: "
+            f"classification={error.classification} message={error.message!r}"
+        )
+        die(
+            error.message,
+            classification=error.classification,
+            issue_title=issue_title,
+            stage="review",
+        )
+    except OSError as error:
+        log.line(f"Local result publication failed: {error}")
+        die(
+            f"failed to publish completion result: {error}",
+            classification="issue_publication_failed",
+            issue_title=issue_title,
+            stage="review",
+        )
+    manifest.clear_post_review_action(issue_index)
+
+
+def resume_post_review_cycle(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_title: str,
+    target_cycle: int | None,
+) -> None:
+    if manifest.issue_post_review_action(issue_index) != "advance_cycle":
+        return
+    current_cycle = manifest.issue_current_cycle(issue_index)
+    if target_cycle is None:
+        target_cycle = current_cycle + 1
+    if current_cycle > target_cycle:
+        raise RuntimeError(
+            "manifest recorded post-review target cycle behind current cycle "
+            f"for issue {issue_title!r}"
+        )
+    if current_cycle == target_cycle:
+        return
+    if current_cycle + 1 != target_cycle:
+        raise RuntimeError(
+            "manifest recorded invalid post-review target cycle "
+            f"for issue {issue_title!r}"
+        )
+    manifest.advance_issue_cycle(issue_index)
 
 
 def resolve_resume_issue_identity(
@@ -2852,6 +2990,8 @@ def run_iteration(
                 observer=observer,
                 interruption_is_teardown_caused=interruption_is_teardown_caused,
                 issue_lifecycle=lifecycle,
+                post_review_action=None,
+                post_review_target_cycle=None,
             )
             iteration_completed = True
         finally:
@@ -2881,6 +3021,8 @@ def run_selected_iteration(
     observer: HarnessObserver,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
     issue_lifecycle: IssueLifecycle | None = None,
+    post_review_action: PostReviewAction | None = None,
+    post_review_target_cycle: int | None = None,
 ) -> None:
     observer_issue_metadata = _observer_issue_metadata(manifest, issue_index)
     state_machine = IterationStateMachine(
@@ -2918,11 +3060,36 @@ def run_selected_iteration(
     log.line(f"Temp dir: {tmp_dir}")
     if state_before_resume is not None:
         resume_stage = stage_specs()[start_stage_index].name
+        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+            resume_stage = "post_review_finalization"
         log.line(
             "Resume iteration: "
             f"iteration={iteration_number} state={state_before_resume} "
             f"stage={resume_stage}"
         )
+
+    stage_issue_text = issue_text
+
+    if state_before_resume == "review_done":
+        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+            finalize_issue_after_review(
+                config=config,
+                log=log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=selected_issue_title,
+                issue_file=issue_file,
+                stage_issue_text=stage_issue_text,
+                lifecycle=lifecycle,
+            )
+            return
+        if post_review_action == "advance_cycle":
+            resume_post_review_cycle(
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=selected_issue_title,
+                target_cycle=post_review_target_cycle,
+            )
 
     if (
         state_before_resume == "implementation_done"
@@ -2943,12 +3110,17 @@ def run_selected_iteration(
             interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
 
-    stage_issue_text = issue_text
     stage_start_index = start_stage_index
     while True:
         cycle_advanced = False
         for spec in stage_specs()[stage_start_index:]:
             try:
+                if (
+                    spec.name == "implementation"
+                    and manifest.issue_post_review_action(issue_index)
+                    == "advance_cycle"
+                ):
+                    manifest.clear_post_review_action(issue_index)
                 enforce_budget_checks(
                     config=config,
                     log=log,
@@ -3014,54 +3186,16 @@ def run_selected_iteration(
                     current_cycle = manifest.issue_current_cycle(issue_index)
                     max_issue_cycles = manifest.issue_max_cycles(issue_index)
                     if open_count == 0:
-                        try:
-                            publish_issue_after_review(
-                                config=config,
-                                log=log,
-                                manifest=manifest,
-                                issue_index=issue_index,
-                                issue_title=selected_issue_title,
-                                lifecycle=lifecycle,
-                            )
-                            complete_issue_after_review(
-                                IssueSelection(
-                                    issue_file=issue_file,
-                                    text=stage_issue_text,
-                                    lifecycle=lifecycle,
-                                )
-                            )
-                        except ProviderHttpError as error:
-                            log.line(
-                                "Provider result publication failed: "
-                                "classification="
-                                f"{error.classification} message={error.message!r}"
-                            )
-                            die(
-                                provider_request_error_message(config, error),
-                                classification=error.classification,
-                                issue_title=selected_issue_title,
-                                stage=spec.name,
-                            )
-                        except IssueLifecycleError as error:
-                            log.line(
-                                "Provider finalization failed: "
-                                "classification="
-                                f"{error.classification} message={error.message!r}"
-                            )
-                            die(
-                                error.message,
-                                classification=error.classification,
-                                issue_title=selected_issue_title,
-                                stage=spec.name,
-                            )
-                        except OSError as error:
-                            log.line(f"Local result publication failed: {error}")
-                            die(
-                                f"failed to publish completion result: {error}",
-                                classification="issue_publication_failed",
-                                issue_title=selected_issue_title,
-                                stage=spec.name,
-                            )
+                        finalize_issue_after_review(
+                            config=config,
+                            log=log,
+                            manifest=manifest,
+                            issue_index=issue_index,
+                            issue_title=selected_issue_title,
+                            issue_file=issue_file,
+                            stage_issue_text=stage_issue_text,
+                            lifecycle=lifecycle,
+                        )
                     else:
                         if current_cycle >= max_issue_cycles:
                             die(
@@ -3075,6 +3209,11 @@ def run_selected_iteration(
                                 issue_title=selected_issue_title,
                                 stage=spec.name,
                             )
+                        manifest.record_post_review_action(
+                            issue_index,
+                            action="advance_cycle",
+                            target_cycle=current_cycle + 1,
+                        )
                         next_cycle = manifest.advance_issue_cycle(issue_index)
                         log.line(
                             "Acceptance criteria still open after review; "
@@ -3218,6 +3357,8 @@ def resume_iteration(
         issue_lifecycle=(
             plan.issue_lifecycle if issue_lifecycle is None else issue_lifecycle
         ),
+        post_review_action=plan.post_review_action,
+        post_review_target_cycle=plan.post_review_target_cycle,
     )
 
 
@@ -3310,6 +3451,8 @@ def run_loop(
                         if issue_lifecycle is None
                         else issue_lifecycle
                     ),
+                    post_review_action=resume_plan.post_review_action,
+                    post_review_target_cycle=resume_plan.post_review_target_cycle,
                 )
             resumed_completed = True
         finally:
