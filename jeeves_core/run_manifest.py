@@ -19,6 +19,7 @@ from jeeves_core.issue_locks import IssueLockLease
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
+    acceptance_criteria_items_from_mapping_list,
     acceptance_origin_for_provider_type,
     active_acceptance_criteria_items,
     bootstrap_acceptance_criteria_records,
@@ -493,6 +494,9 @@ class RunManifest:
                 if acceptance_records
                 else acceptance_criteria_items
             ),
+            "source_acceptance_criteria_items": _serialize_acceptance_criteria_items(
+                acceptance_criteria_items
+            ),
             "acceptance_issue_status": acceptance_issue_status,
             "implementation_branch": None,
             "implementation_commit": None,
@@ -586,16 +590,23 @@ class RunManifest:
         acceptance_issue_status: str | None = None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
+        previous_source_items = acceptance_criteria_items_from_mapping_list(
+            issue_entry.get("source_acceptance_criteria_items")
+        )
         acceptance_records = reconcile_acceptance_criteria_records(
             self.issue_acceptance_records(issue_index),
             acceptance_criteria_items,
             issue_status=acceptance_issue_status,
+            previous_source_items=previous_source_items,
         )
         issue_entry["acceptance_state"] = _serialize_acceptance_records(
             acceptance_records
         )
         issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
             active_acceptance_criteria_items(acceptance_records)
+        )
+        issue_entry["source_acceptance_criteria_items"] = (
+            _serialize_acceptance_criteria_items(acceptance_criteria_items)
         )
         issue_entry["acceptance_issue_status"] = acceptance_issue_status
         self._write()

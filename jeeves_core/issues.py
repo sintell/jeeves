@@ -630,6 +630,7 @@ def reconcile_acceptance_criteria_records(
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
     *,
     issue_status: str | None = None,
+    previous_source_items: tuple[AcceptanceCriterionItem, ...] | None = None,
 ) -> tuple[AcceptanceCriterionRecord, ...]:
     if not existing_records:
         return bootstrap_acceptance_criteria_records(
@@ -638,11 +639,26 @@ def reconcile_acceptance_criteria_records(
             issue_status=issue_status,
         )
 
+    if previous_source_items is None:
+        previous_source_items = ()
+
+    previous_counts: dict[tuple[str, bool], int] = {}
+    unchanged_source_keys: set[tuple[str, int]] = set()
+    for item in previous_source_items:
+        pair = (item.text, item.checked)
+        previous_counts[pair] = previous_counts.get(pair, 0) + 1
+    current_counts: dict[str, int] = {}
     matched_ids: set[str] = set()
     reconciled: list[AcceptanceCriterionRecord] = []
     records_by_id = {record.id: record for record in existing_records}
     ordered_records = list(existing_records)
     for item in acceptance_criteria_items:
+        current_counts[item.text] = current_counts.get(item.text, 0) + 1
+        source_key = (item.text, current_counts[item.text])
+        pair = (item.text, item.checked)
+        matched_previous_count = previous_counts.get(pair, 0)
+        if matched_previous_count >= source_key[1]:
+            unchanged_source_keys.add(source_key)
         matched_record: AcceptanceCriterionRecord | None = None
         for record in ordered_records:
             if record.id in matched_ids or record.text != item.text:
@@ -659,19 +675,36 @@ def reconcile_acceptance_criteria_records(
             )
             records_by_id[matched_record.id] = matched_record
         matched_ids.add(matched_record.id)
+        preserve_persisted_state = source_key in unchanged_source_keys
         reconciled.append(
             AcceptanceCriterionRecord(
                 id=matched_record.id,
                 text=item.text,
-                checked=item.checked,
+                checked=(
+                    matched_record.checked if preserve_persisted_state else item.checked
+                ),
                 kind=_acceptance_kind(item.text, issue_status=issue_status),
                 origin=matched_record.origin,
-                state="active",
+                state=(
+                    matched_record.state if preserve_persisted_state else "active"
+                ),
             )
         )
 
     for record in existing_records:
         if record.id in matched_ids:
+            continue
+        if record.state == "dropped" or record.origin == "model_update":
+            reconciled.append(
+                AcceptanceCriterionRecord(
+                    id=record.id,
+                    text=record.text,
+                    checked=record.checked,
+                    kind=_acceptance_kind(record.text, issue_status=issue_status),
+                    origin=record.origin,
+                    state=record.state,
+                )
+            )
             continue
         reconciled.append(
             AcceptanceCriterionRecord(

@@ -289,6 +289,39 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
         "ac-0003",
     ]
 
+    manifest.record_issue_acceptance_criteria(
+        issue_index,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+
+    assert manifest.issue_acceptance_records(issue_index) == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Ship HTTP MCP server",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Keep updates persisted in harness state",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="[Review note] Keep tool responses compact",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="active",
+        ),
+    )
+
 
 def test_local_http_mcp_runtime_starts_on_localhost(tmp_path: Path) -> None:
     issue_file = write_issue_file(
@@ -665,6 +698,49 @@ def test_reconcile_acceptance_records_keeps_ids_and_marks_dropped_items() -> Non
         AcceptanceCriterionItem(text="Original task", checked=True),
         AcceptanceCriterionItem(text="[Review note] Add note", checked=False),
     )
+
+
+def test_reconcile_acceptance_records_preserves_persisted_state_for_unchanged_items(
+    ) -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Original task",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Dropped task",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="[Review note] Keep fix",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (
+            AcceptanceCriterionItem(text="Original task", checked=False),
+            AcceptanceCriterionItem(text="Dropped task", checked=False),
+        ),
+        issue_status="Open",
+        previous_source_items=(
+            AcceptanceCriterionItem(text="Original task", checked=False),
+            AcceptanceCriterionItem(text="Dropped task", checked=False),
+        ),
+    )
+
+    assert records == existing
 
 
 def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
