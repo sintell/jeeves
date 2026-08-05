@@ -127,7 +127,7 @@ bootstrap read from issue text.
 
 - At issue start, Jeeves parses `Acceptance criteria` from selected issue or synthesizes them once when missing.
 - After that bootstrap, authoritative checklist lives in Jeeves manifest state, not in provider-backed workfile markdown or remote issue body.
-- Implementation and review stages should read and update acceptance through Jeeves-provided MCP tools such as `acceptance_list`, `acceptance_summary`, `acceptance_check`, and `acceptance_add`.
+- Implementation and review stages should read and update acceptance through Jeeves-provided MCP tools such as `acceptance_list`, `acceptance_summary`, `acceptance_complete`, and `acceptance_add`.
 - Workfile markdown still matters for human-readable plan and results history, but checkbox edits after run start do not replace persisted acceptance state.
 - `--resume` continues from persisted harness state for acceptance and cycle counts; it does not re-bootstrap from latest provider/body/workfile markdown.
 
