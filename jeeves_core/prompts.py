@@ -22,12 +22,12 @@ def build_prompt(
 ) -> str:
     instructions_text = instructions
     update_instruction = (
-        "If the task is completed, update the issue file with Results and "
-        "completed acceptance criteria as appropriate."
+        "If the task is completed, update the issue file with Results as "
+        "appropriate."
         if work_context.is_local_provider
         else (
             "If the task is completed, update only the local issue workfile "
-            "with Results and completed acceptance criteria as appropriate."
+            "with Results as appropriate."
         )
     )
     return "\n".join(

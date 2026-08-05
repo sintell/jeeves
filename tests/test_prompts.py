@@ -37,6 +37,7 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
     assert f"Editable workfile path: {issue_file.resolve()}" in prompt
     assert issue_text in prompt
     assert "Implemented issue" in prompt
+    assert "completed acceptance criteria as appropriate" not in prompt
     assert IMPLEMENTATION_REPORT_PREFIXES == ("Implemented issue",)
 
 
@@ -124,6 +125,7 @@ def test_build_prompt_for_remote_provider_targets_local_workfile_only(
     )
 
     assert "update only the local issue workfile" in prompt
+    assert "completed acceptance criteria as appropriate" not in prompt
     assert "Issue source ref: github:org/repo#87" in prompt
     assert "Issue provider type: github" in prompt
     assert f"Editable workfile path: {workfile}" in prompt
