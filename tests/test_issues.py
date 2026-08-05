@@ -909,6 +909,48 @@ def test_reconcile_acceptance_records_prefers_active_duplicate_when_count_shrink
     )
 
 
+def test_reconcile_acceptance_records_prefers_matching_checked_duplicate_on_collapse(
+) -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Shared text",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (AcceptanceCriterionItem(text="Shared text", checked=False),),
+        issue_status="Open",
+        previous_source_items=(
+            AcceptanceCriterionItem(text="Shared text", checked=True),
+            AcceptanceCriterionItem(text="Shared text", checked=False),
+        ),
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+    )
+
+
 def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
     records = manifest_acceptance_criteria_records(
         None,

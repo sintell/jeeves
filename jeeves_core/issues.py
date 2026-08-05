@@ -644,11 +644,14 @@ def reconcile_acceptance_criteria_records(
 
     previous_counts: dict[tuple[str, bool], int] = {}
     previous_text_counts: dict[str, int] = {}
+    current_text_counts: dict[str, int] = {}
     unchanged_source_keys: set[tuple[str, int]] = set()
     for item in previous_source_items:
         pair = (item.text, item.checked)
         previous_counts[pair] = previous_counts.get(pair, 0) + 1
         previous_text_counts[item.text] = previous_text_counts.get(item.text, 0) + 1
+    for item in acceptance_criteria_items:
+        current_text_counts[item.text] = current_text_counts.get(item.text, 0) + 1
     current_counts: dict[str, int] = {}
     matched_ids: set[str] = set()
     reconciled: list[AcceptanceCriterionRecord] = []
@@ -660,11 +663,13 @@ def reconcile_acceptance_criteria_records(
         item: AcceptanceCriterionItem,
     ) -> tuple[int, int]:
         if record.origin != "model_update":
-            source_rank = 0 if record.state == "active" else 1
+            checked_rank = 0 if record.checked == item.checked else 1
+            state_rank = 0 if record.state == "active" else 1
+            return (checked_rank, state_rank)
         else:
-            source_rank = 2 if record.state == "active" else 3
-        checked_rank = 0 if record.checked == item.checked else 1
-        return (source_rank, checked_rank)
+            state_rank = 2 if record.state == "active" else 3
+            checked_rank = 0 if record.checked == item.checked else 1
+            return (state_rank, checked_rank)
 
     for item in acceptance_criteria_items:
         current_counts[item.text] = current_counts.get(item.text, 0) + 1
@@ -692,6 +697,15 @@ def reconcile_acceptance_criteria_records(
             records_by_id[matched_record.id] = matched_record
         matched_ids.add(matched_record.id)
         preserve_persisted_state = source_key in unchanged_source_keys
+        preserved_state = matched_record.state if preserve_persisted_state else "active"
+        if (
+            preserve_persisted_state
+            and matched_record.origin != "model_update"
+            and matched_record.state == "dropped"
+            and previous_text_counts.get(item.text, 0)
+            > current_text_counts.get(item.text, 0)
+        ):
+            preserved_state = "active"
         reconciled.append(
             AcceptanceCriterionRecord(
                 id=matched_record.id,
@@ -701,9 +715,7 @@ def reconcile_acceptance_criteria_records(
                 ),
                 kind=_acceptance_kind(item.text, issue_status=issue_status),
                 origin=matched_record.origin,
-                state=(
-                    matched_record.state if preserve_persisted_state else "active"
-                ),
+                state=preserved_state,
             )
         )
 
