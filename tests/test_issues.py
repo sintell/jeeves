@@ -810,6 +810,63 @@ def test_reconcile_acceptance_records_removes_manifest_only_records_deleted_in_m
     )
 
 
+def test_reconcile_acceptance_records_prefers_source_backed_duplicate_for_deletion(
+    ) -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="Keep task",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (AcceptanceCriterionItem(text="Keep task", checked=False),),
+        issue_status="Open",
+        previous_source_items=(
+            AcceptanceCriterionItem(text="Shared text", checked=False),
+            AcceptanceCriterionItem(text="Keep task", checked=False),
+        ),
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="Keep task",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="model_update",
+            state="active",
+        ),
+    )
+
+
 def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
     records = manifest_acceptance_criteria_records(
         None,

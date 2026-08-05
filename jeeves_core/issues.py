@@ -698,13 +698,36 @@ def reconcile_acceptance_criteria_records(
         for text, previous_count in previous_text_counts.items()
         if previous_count > current_counts.get(text, 0)
     }
+    removed_record_ids: set[str] = set()
+    unmatched_records_by_text: dict[str, list[AcceptanceCriterionRecord]] = {}
+    for record in existing_records:
+        if record.id in matched_ids:
+            continue
+        unmatched_records_by_text.setdefault(record.text, []).append(record)
+
+    for text, removed_source_count in removed_source_counts.items():
+        if removed_source_count <= 0:
+            continue
+        unmatched_records = unmatched_records_by_text.get(text, [])
+        for record in unmatched_records:
+            if removed_source_count <= 0:
+                break
+            if record.origin == "model_update":
+                continue
+            removed_record_ids.add(record.id)
+            removed_source_count -= 1
+        for record in unmatched_records:
+            if removed_source_count <= 0:
+                break
+            if record.id in removed_record_ids:
+                continue
+            removed_record_ids.add(record.id)
+            removed_source_count -= 1
 
     for record in existing_records:
         if record.id in matched_ids:
             continue
-        removed_source_count = removed_source_counts.get(record.text, 0)
-        if removed_source_count > 0:
-            removed_source_counts[record.text] = removed_source_count - 1
+        if record.id in removed_record_ids:
             continue
         if record.state == "dropped" or record.origin == "model_update":
             reconciled.append(
