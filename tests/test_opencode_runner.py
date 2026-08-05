@@ -138,6 +138,27 @@ def test_build_opencode_config_content_merges_existing_inline_mcp_servers() -> N
     }
 
 
+def test_build_opencode_config_content_ignores_malformed_inline_config() -> None:
+    payload = json.loads(
+        build_opencode_config_content(
+            model="openai/gpt-5.4",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+            existing_config_content="{not-json",
+        )
+    )
+
+    assert payload == {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "openai/gpt-5.4",
+        "mcp": {
+            "jeeves-acceptance-state": {
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            }
+        },
+    }
+
+
 def test_run_collector_tracks_report_live_messages_usage_and_logs(
     tmp_path: Path,
 ) -> None:
@@ -627,6 +648,77 @@ def test_runner_merges_inherited_opencode_config_content_for_subprocess(
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             },
+        },
+    }
+
+
+def test_runner_ignores_malformed_inherited_opencode_config_content_for_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                '{"type":"text","part":{"type":"text",'
+                '"text":"Implemented issue: Done"}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            return None
+
+    def fake_start(
+        command: list[str], *, env: dict[str, str] | None = None
+    ) -> FakeSession:
+        seen["command"] = command
+        seen["env"] = env
+        return FakeSession()
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        fake_start,
+    )
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", "{not-json")
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+        )
+        result = runner.run(
+            AgentRequest(
+                prompt="prompt",
+                report_prefixes=("Implemented issue",),
+                output_file=tmp_path / "output.log",
+            )
+        )
+
+    assert result.returncode == 0
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "openai/gpt-5.4",
+        "mcp": {
+            "jeeves-acceptance-state": {
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            }
         },
     }
 

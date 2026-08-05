@@ -94,9 +94,10 @@ def build_opencode_config_content(
 ) -> str:
     config: dict[str, object] = {}
     if existing_config_content:
-        parsed_config = json.loads(existing_config_content)
-        if isinstance(parsed_config, dict):
-            config = parsed_config.copy()
+        with contextlib.suppress(json.JSONDecodeError):
+            parsed_config = json.loads(existing_config_content)
+            if isinstance(parsed_config, dict):
+                config = parsed_config.copy()
 
     merged_mcp: dict[str, object] = {}
     existing_mcp = config.get("mcp")
