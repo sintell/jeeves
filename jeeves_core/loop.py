@@ -3226,229 +3226,239 @@ def run_selected_iteration(
             interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
 
-    with start_acceptance_mcp_runtime(manifest, issue_index):
-        stage_start_index = start_stage_index
-        while True:
-            cycle_advanced = False
-            for spec in stage_specs()[stage_start_index:]:
-                try:
-                    if (
-                        spec.name == "implementation"
-                        and manifest.issue_post_review_action(issue_index)
-                        == "advance_cycle"
-                    ):
-                        manifest.clear_post_review_action(issue_index)
-                    enforce_budget_checks(
-                        config=config,
-                        log=log,
-                        manifest=manifest,
-                        observer=observer,
-                        issue_index=issue_index,
-                        issue_title=selected_issue_title,
-                        issue_file=issue_file,
-                        iteration_number=iteration_number,
-                        stage_name=spec.name,
-                        timing="before_stage",
-                    )
-                    state_machine.transition(
-                        running_stage_state(spec), stage_name=spec.name
-                    )
-                    if spec.requires_issue_reload:
-                        stage_issue_text = load_stage_issue_text(
-                            spec, issue_work_context, issue_heading
+    with start_acceptance_mcp_runtime(manifest, issue_index) as acceptance_mcp_runtime:
+        set_acceptance_mcp_url = getattr(backend, "set_acceptance_mcp_url", None)
+        if callable(set_acceptance_mcp_url):
+            set_acceptance_mcp_url(acceptance_mcp_runtime.url)
+        try:
+            stage_start_index = start_stage_index
+            while True:
+                cycle_advanced = False
+                for spec in stage_specs()[stage_start_index:]:
+                    try:
+                        if (
+                            spec.name == "implementation"
+                            and manifest.issue_post_review_action(issue_index)
+                            == "advance_cycle"
+                        ):
+                            manifest.clear_post_review_action(issue_index)
+                        enforce_budget_checks(
+                            config=config,
+                            log=log,
+                            manifest=manifest,
+                            observer=observer,
+                            issue_index=issue_index,
+                            issue_title=selected_issue_title,
+                            issue_file=issue_file,
+                            iteration_number=iteration_number,
+                            stage_name=spec.name,
+                            timing="before_stage",
                         )
-                    run_stage(
-                        spec=spec,
-                        config=config,
-                        log=log,
-                        tmp_dir=tmp_dir,
-                        backend=backend,
-                        iteration_number=iteration_number,
-                        issue_file=issue_file,
-                        issue_work_context=issue_work_context,
-                        issue_heading=issue_heading,
-                        issue_title=selected_issue_title,
-                        issue_text=stage_issue_text,
-                        manifest=manifest,
-                        issue_index=issue_index,
-                        observer=observer,
-                        interruption_is_teardown_caused=interruption_is_teardown_caused,
-                    )
-                    refresh_manifest_issue_acceptance_criteria(
-                        manifest,
-                        issue_index=issue_index,
-                        issue_work_context=issue_work_context,
-                        issue_heading=issue_heading,
-                    )
-                    if spec.name == "implementation":
-                        run_quality_gates_stage(
+                        state_machine.transition(
+                            running_stage_state(spec), stage_name=spec.name
+                        )
+                        if spec.requires_issue_reload:
+                            stage_issue_text = load_stage_issue_text(
+                                spec, issue_work_context, issue_heading
+                            )
+                        run_stage(
+                            spec=spec,
                             config=config,
                             log=log,
                             tmp_dir=tmp_dir,
+                            backend=backend,
                             iteration_number=iteration_number,
+                            issue_file=issue_file,
+                            issue_work_context=issue_work_context,
                             issue_heading=issue_heading,
                             issue_title=selected_issue_title,
-                            issue_file=issue_file,
+                            issue_text=stage_issue_text,
                             manifest=manifest,
                             issue_index=issue_index,
-                            state_machine=state_machine,
                             observer=observer,
-                            interruption_is_teardown_caused=(
-                                interruption_is_teardown_caused
-                            ),
+                            interruption_is_teardown_caused=interruption_is_teardown_caused,
                         )
-                    state_machine.transition(
-                        completed_stage_state(spec), stage_name=spec.name
-                    )
-                    if spec.name == "review":
-                        open_count = issue_open_acceptance_count(manifest, issue_index)
-                        current_cycle = manifest.issue_current_cycle(issue_index)
-                        max_issue_cycles = manifest.issue_max_cycles(issue_index)
-                        if open_count == 0:
-                            finalize_issue_after_review(
+                        refresh_manifest_issue_acceptance_criteria(
+                            manifest,
+                            issue_index=issue_index,
+                            issue_work_context=issue_work_context,
+                            issue_heading=issue_heading,
+                        )
+                        if spec.name == "implementation":
+                            run_quality_gates_stage(
                                 config=config,
                                 log=log,
-                                manifest=manifest,
-                                issue_index=issue_index,
+                                tmp_dir=tmp_dir,
+                                iteration_number=iteration_number,
+                                issue_heading=issue_heading,
                                 issue_title=selected_issue_title,
                                 issue_file=issue_file,
-                                stage_issue_text=stage_issue_text,
-                                lifecycle=lifecycle,
+                                manifest=manifest,
+                                issue_index=issue_index,
+                                state_machine=state_machine,
+                                observer=observer,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
                             )
-                        else:
-                            if current_cycle >= max_issue_cycles:
-                                die(
-                                    issue_cycle_exhaustion_message(
-                                        issue_title=selected_issue_title,
-                                        cycle_number=current_cycle,
-                                        max_issue_cycles=max_issue_cycles,
-                                        open_count=open_count,
-                                    ),
-                                    classification="issue_cycle_limit_reached",
+                        state_machine.transition(
+                            completed_stage_state(spec), stage_name=spec.name
+                        )
+                        if spec.name == "review":
+                            open_count = issue_open_acceptance_count(
+                                manifest, issue_index
+                            )
+                            current_cycle = manifest.issue_current_cycle(issue_index)
+                            max_issue_cycles = manifest.issue_max_cycles(issue_index)
+                            if open_count == 0:
+                                finalize_issue_after_review(
+                                    config=config,
+                                    log=log,
+                                    manifest=manifest,
+                                    issue_index=issue_index,
                                     issue_title=selected_issue_title,
-                                    stage=spec.name,
+                                    issue_file=issue_file,
+                                    stage_issue_text=stage_issue_text,
+                                    lifecycle=lifecycle,
                                 )
-                            manifest.record_post_review_action(
-                                issue_index,
-                                action="advance_cycle",
-                                target_cycle=current_cycle + 1,
-                            )
-                            next_cycle = manifest.advance_issue_cycle(issue_index)
-                            log.line(
-                                "Acceptance criteria still open after review; "
-                                f"continuing with cycle {next_cycle}/{max_issue_cycles}"
-                            )
-                            stage_issue_text = load_stage_issue_text(
-                                stage_specs()[0], issue_work_context, issue_heading
-                            )
-                            stage_start_index = 0
-                            cycle_advanced = True
-                            break
-                except KeyboardInterrupt as exc:
-                    log_stage_interrupt(
-                        log, issue_heading=issue_heading, stage=spec.name
-                    )
-                    record_interrupted_stage_if_started(
-                        manifest, issue_index, spec.name
-                    )
-                    record_issue_failure(
-                        manifest,
-                        issue_index,
-                        failure_category="interrupted",
-                        failure_message=f"interrupted during {spec.name}",
-                    )
-                    state_machine.transition("interrupted", stage_name=spec.name)
-                    emit_interruption_event(
-                        observer=observer,
-                        manifest=manifest,
-                        iteration_number=iteration_number,
-                        issue_file=issue_file,
-                        issue_work_context=issue_work_context,
-                        issue_title=selected_issue_title,
-                        stage_name=spec.name,
-                        message=f"interrupted during {spec.name}",
-                    )
-                    raise InterruptedRunError(
-                        issue_heading=issue_heading,
-                        stage=spec.name,
-                        teardown_caused=_teardown_interrupt_requested(
-                            interruption_is_teardown_caused
-                        ),
-                    ) from exc
-                except InterruptedRunError as error:
-                    if error.stage == "quality_gates":
+                            else:
+                                if current_cycle >= max_issue_cycles:
+                                    die(
+                                        issue_cycle_exhaustion_message(
+                                            issue_title=selected_issue_title,
+                                            cycle_number=current_cycle,
+                                            max_issue_cycles=max_issue_cycles,
+                                            open_count=open_count,
+                                        ),
+                                        classification="issue_cycle_limit_reached",
+                                        issue_title=selected_issue_title,
+                                        stage=spec.name,
+                                    )
+                                manifest.record_post_review_action(
+                                    issue_index,
+                                    action="advance_cycle",
+                                    target_cycle=current_cycle + 1,
+                                )
+                                next_cycle = manifest.advance_issue_cycle(issue_index)
+                                log.line(
+                                    "Acceptance criteria still open after review; "
+                                    "continuing with cycle "
+                                    f"{next_cycle}/{max_issue_cycles}"
+                                )
+                                stage_issue_text = load_stage_issue_text(
+                                    stage_specs()[0], issue_work_context, issue_heading
+                                )
+                                stage_start_index = 0
+                                cycle_advanced = True
+                                break
+                    except KeyboardInterrupt as exc:
+                        log_stage_interrupt(
+                            log, issue_heading=issue_heading, stage=spec.name
+                        )
+                        record_interrupted_stage_if_started(
+                            manifest, issue_index, spec.name
+                        )
+                        record_issue_failure(
+                            manifest,
+                            issue_index,
+                            failure_category="interrupted",
+                            failure_message=f"interrupted during {spec.name}",
+                        )
+                        state_machine.transition("interrupted", stage_name=spec.name)
+                        emit_interruption_event(
+                            observer=observer,
+                            manifest=manifest,
+                            iteration_number=iteration_number,
+                            issue_file=issue_file,
+                            issue_work_context=issue_work_context,
+                            issue_title=selected_issue_title,
+                            stage_name=spec.name,
+                            message=f"interrupted during {spec.name}",
+                        )
+                        raise InterruptedRunError(
+                            issue_heading=issue_heading,
+                            stage=spec.name,
+                            teardown_caused=_teardown_interrupt_requested(
+                                interruption_is_teardown_caused
+                            ),
+                        ) from exc
+                    except InterruptedRunError as error:
+                        if error.stage == "quality_gates":
+                            raise
+                        record_interrupted_stage_if_started(
+                            manifest, issue_index, spec.name
+                        )
+                        record_issue_failure(
+                            manifest,
+                            issue_index,
+                            failure_category="interrupted",
+                            failure_message=f"interrupted during {spec.name}",
+                        )
+                        state_machine.transition("interrupted", stage_name=spec.name)
+                        emit_interruption_event(
+                            observer=observer,
+                            manifest=manifest,
+                            iteration_number=iteration_number,
+                            issue_file=issue_file,
+                            issue_work_context=issue_work_context,
+                            issue_title=selected_issue_title,
+                            stage_name=spec.name,
+                            message=f"interrupted during {spec.name}",
+                        )
                         raise
-                    record_interrupted_stage_if_started(
-                        manifest, issue_index, spec.name
-                    )
-                    record_issue_failure(
-                        manifest,
-                        issue_index,
-                        failure_category="interrupted",
-                        failure_message=f"interrupted during {spec.name}",
-                    )
-                    state_machine.transition("interrupted", stage_name=spec.name)
-                    emit_interruption_event(
-                        observer=observer,
-                        manifest=manifest,
-                        iteration_number=iteration_number,
-                        issue_file=issue_file,
-                        issue_work_context=issue_work_context,
-                        issue_title=selected_issue_title,
-                        stage_name=spec.name,
-                        message=f"interrupted during {spec.name}",
-                    )
-                    raise
-                except JeevesExit as error:
-                    if error.details.stage == "quality_gates":
+                    except JeevesExit as error:
+                        if error.details.stage == "quality_gates":
+                            raise
+                        record_issue_failure(
+                            manifest,
+                            issue_index,
+                            failure_category=(
+                                error.details.classification or "internal_error"
+                            ),
+                            failure_message=error.details.message,
+                        )
+                        state_machine.transition("failed", stage_name=spec.name)
+                        emit_failure_event(
+                            observer=observer,
+                            manifest=manifest,
+                            iteration_number=iteration_number,
+                            issue_file=issue_file,
+                            issue_work_context=issue_work_context,
+                            issue_title=selected_issue_title,
+                            stage_name=spec.name,
+                            classification=error.details.classification,
+                            message=error.details.message,
+                            artifact_paths=error.details.artifact_paths,
+                        )
                         raise
-                    record_issue_failure(
-                        manifest,
-                        issue_index,
-                        failure_category=(
-                            error.details.classification or "internal_error"
-                        ),
-                        failure_message=error.details.message,
-                    )
-                    state_machine.transition("failed", stage_name=spec.name)
-                    emit_failure_event(
-                        observer=observer,
-                        manifest=manifest,
-                        iteration_number=iteration_number,
-                        issue_file=issue_file,
-                        issue_work_context=issue_work_context,
-                        issue_title=selected_issue_title,
-                        stage_name=spec.name,
-                        classification=error.details.classification,
-                        message=error.details.message,
-                        artifact_paths=error.details.artifact_paths,
-                    )
-                    raise
-                except SystemExit:
-                    state_machine.transition("failed", stage_name=spec.name)
-                    raise
-                except Exception as error:
-                    record_issue_failure(
-                        manifest,
-                        issue_index,
-                        failure_category="internal_error",
-                        failure_message=f"internal harness error: {error}",
-                    )
-                    state_machine.transition("failed", stage_name=spec.name)
-                    emit_failure_event(
-                        observer=observer,
-                        manifest=manifest,
-                        iteration_number=iteration_number,
-                        issue_file=issue_file,
-                        issue_work_context=issue_work_context,
-                        issue_title=selected_issue_title,
-                        stage_name=spec.name,
-                        classification="internal_error",
-                        message=f"internal harness error: {error}",
-                    )
-                    raise
-            if not cycle_advanced:
-                return
+                    except SystemExit:
+                        state_machine.transition("failed", stage_name=spec.name)
+                        raise
+                    except Exception as error:
+                        record_issue_failure(
+                            manifest,
+                            issue_index,
+                            failure_category="internal_error",
+                            failure_message=f"internal harness error: {error}",
+                        )
+                        state_machine.transition("failed", stage_name=spec.name)
+                        emit_failure_event(
+                            observer=observer,
+                            manifest=manifest,
+                            iteration_number=iteration_number,
+                            issue_file=issue_file,
+                            issue_work_context=issue_work_context,
+                            issue_title=selected_issue_title,
+                            stage_name=spec.name,
+                            classification="internal_error",
+                            message=f"internal harness error: {error}",
+                        )
+                        raise
+                if not cycle_advanced:
+                    return
+        finally:
+            if callable(set_acceptance_mcp_url):
+                set_acceptance_mcp_url(None)
 
 
 def resume_iteration(

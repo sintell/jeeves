@@ -11,6 +11,7 @@ from jeeves_core.agent.opencode import (
     PtyProcessSession,
     RunCollector,
     build_opencode_command,
+    build_opencode_config_content,
 )
 from jeeves_core.agent.types import AgentRequest
 from jeeves_core.config import OpenCodeConfig, RuntimeConfig
@@ -78,6 +79,26 @@ def test_build_opencode_command_isolated_from_runner_execution(
         "json",
         "prompt",
     ]
+
+
+def test_build_opencode_config_content_injects_selected_model_and_remote_mcp() -> None:
+    payload = json.loads(
+        build_opencode_config_content(
+            model="openai/gpt-5.4",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+        )
+    )
+
+    assert payload == {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "openai/gpt-5.4",
+        "mcp": {
+            "jeeves-acceptance-state": {
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            }
+        },
+    }
 
 
 def test_run_collector_tracks_report_live_messages_usage_and_logs(
@@ -368,7 +389,7 @@ def test_runner_closes_session_on_stream_failure(
 
     monkeypatch.setattr(
         "jeeves_core.agent.opencode.PtyProcessSession.start",
-        lambda _command: FakeSession(),
+        lambda _command, env=None: FakeSession(),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -398,6 +419,89 @@ def test_runner_closes_session_on_stream_failure(
     assert observer.events[-1].status == "failed"
     assert observer.events[-1].returncode == 1
     assert observer.events[-1].final_report_present is False
+
+
+def test_runner_sets_opencode_config_content_for_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
+                '"text":"Implemented issue: Done"}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            return None
+
+    def fake_start(
+        command: list[str], *, env: dict[str, str] | None = None
+    ) -> FakeSession:
+        seen["command"] = command
+        seen["env"] = env
+        return FakeSession()
+
+    monkeypatch.setattr(
+        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        fake_start,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+        )
+        result = runner.run(
+            AgentRequest(
+                prompt="prompt",
+                report_prefixes=("Implemented issue",),
+                output_file=tmp_path / "output.log",
+            )
+        )
+
+    assert result.returncode == 0
+    assert seen["command"] == [
+        "opencode",
+        "run",
+        "--attach",
+        "http://127.0.0.1:4321",
+        "--dir",
+        str(Path.cwd()),
+        "--model",
+        "openai/gpt-5.4",
+        "--format",
+        "json",
+        "prompt",
+    ]
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "openai/gpt-5.4",
+        "mcp": {
+            "jeeves-acceptance-state": {
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            }
+        },
+    }
 
 
 def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
@@ -433,7 +537,7 @@ def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
 
     monkeypatch.setattr(
         "jeeves_core.agent.opencode.PtyProcessSession.start",
-        lambda _command: FakeSession(),
+        lambda _command, env=None: FakeSession(),
     )
 
     observer = RaisingObserver()
@@ -499,7 +603,7 @@ def test_runner_emits_backend_completion_event(
 
     monkeypatch.setattr(
         "jeeves_core.agent.opencode.PtyProcessSession.start",
-        lambda _command: FakeSession(),
+        lambda _command, env=None: FakeSession(),
     )
 
     observer = CollectingObserver()
@@ -573,7 +677,7 @@ def test_runner_routes_debug_header_through_observer_when_terminal_output_is_sup
     monkeypatch.setattr("jeeves_core.agent.opencode.LiveMessageRenderer", FakeRenderer)
     monkeypatch.setattr(
         "jeeves_core.agent.opencode.PtyProcessSession.start",
-        lambda _command: FakeSession(),
+        lambda _command, env=None: FakeSession(),
     )
 
     observer = CollectingObserver()

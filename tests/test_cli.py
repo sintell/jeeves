@@ -14206,7 +14206,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
 ) -> None:
     started: list[Path] = []
     stopped: list[str] = []
-    runner_calls: list[tuple[Path, str, str]] = []
+    runner_calls: list[tuple[Path, str, str, str | None]] = []
     observer = CollectingObserver()
 
     class FakeServer:
@@ -14227,9 +14227,12 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
             log: LogWriter,
             output_file: Path,
             server_url: str,
+            acceptance_mcp_url: str | None = None,
         ) -> None:
             del runtime_config, log
-            runner_calls.append((output_file, server_url, opencode_config.model))
+            runner_calls.append(
+                (output_file, server_url, opencode_config.model, acceptance_mcp_url)
+            )
 
         def run(self, request: AgentRequest) -> AgentResult:
             assert request.observer is observer
@@ -14256,6 +14259,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
         with opencode_module.OpenCodeBackend(
             config.runtime, config.opencode, log, tmp_path, observer=observer
         ) as backend:
+            backend.set_acceptance_mcp_url("http://127.0.0.1:8765/mcp")
             backend.run(
                 AgentRequest(
                     prompt="first",
@@ -14274,8 +14278,18 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     assert started == [tmp_path]
     assert stopped == ["stopped"]
     assert runner_calls == [
-        (tmp_path / "one.output", "http://127.0.0.1:4321", "openai/gpt-5.4"),
-        (tmp_path / "two.output", "http://127.0.0.1:4321", "openai/gpt-5.4"),
+        (
+            tmp_path / "one.output",
+            "http://127.0.0.1:4321",
+            "openai/gpt-5.4",
+            "http://127.0.0.1:8765/mcp",
+        ),
+        (
+            tmp_path / "two.output",
+            "http://127.0.0.1:4321",
+            "openai/gpt-5.4",
+            "http://127.0.0.1:8765/mcp",
+        ),
     ]
     output = capsys.readouterr().out
     assert output.count("OpenCode web: http://127.0.0.1:4321") == 2

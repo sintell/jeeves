@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import pty
 import re
@@ -50,6 +51,7 @@ from jeeves_core.terminal import (
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
+JEEVES_ACCEPTANCE_MCP_NAME = "jeeves-acceptance-state"
 
 
 def build_opencode_server_command() -> list[str]:
@@ -82,6 +84,21 @@ def build_opencode_command(
         "json",
         prompt,
     ]
+
+
+def build_opencode_config_content(*, model: str, acceptance_mcp_url: str) -> str:
+    return json.dumps(
+        {
+            "$schema": "https://opencode.ai/config.json",
+            "model": model,
+            "mcp": {
+                JEEVES_ACCEPTANCE_MCP_NAME: {
+                    "type": "remote",
+                    "url": acceptance_mcp_url,
+                }
+            },
+        }
+    )
 
 
 @dataclass
@@ -226,7 +243,12 @@ class PtyProcessSession:
     slave_fd: int = -1
 
     @classmethod
-    def start(cls, command: list[str]) -> "PtyProcessSession":
+    def start(
+        cls,
+        command: list[str],
+        *,
+        env: dict[str, str] | None = None,
+    ) -> "PtyProcessSession":
         master_fd, slave_fd = pty.openpty()
         try:
             process = subprocess.Popen(
@@ -235,6 +257,7 @@ class PtyProcessSession:
                 stdout=slave_fd,
                 stderr=slave_fd,
                 text=False,
+                env=env,
             )
         except Exception:
             with contextlib.suppress(OSError):
@@ -355,12 +378,14 @@ class OpenCodeRunner:
         log: LogWriter,
         output_file: Path,
         server_url: str,
+        acceptance_mcp_url: str | None = None,
     ) -> None:
         self._runtime_config = runtime_config
         self._opencode_config = opencode_config
         self._log = log
         self._output_file = output_file
         self._server_url = server_url
+        self._acceptance_mcp_url = acceptance_mcp_url
         self._cancel_requested = threading.Event()
         self._active_session: PtyProcessSession | None = None
 
@@ -404,7 +429,8 @@ class OpenCodeRunner:
             session: PtyProcessSession | None = None
             try:
                 session = PtyProcessSession.start(
-                    self._command(request.prompt, request.cwd)
+                    self._command(request.prompt, request.cwd),
+                    env=self._environment(),
                 )
                 self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
@@ -514,6 +540,15 @@ class OpenCodeRunner:
             cwd=cwd,
         )
 
+    def _environment(self) -> dict[str, str]:
+        env = os.environ.copy()
+        if self._acceptance_mcp_url is not None:
+            env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
+                model=self._opencode_config.model,
+                acceptance_mcp_url=self._acceptance_mcp_url,
+            )
+        return env
+
     def _print_debug_header(
         self,
         live_renderer: LiveMessageRenderer,
@@ -560,6 +595,7 @@ class OpenCodeBackend:
         self.observer = observer
         self._server: OpenCodeServer | None = None
         self._server_url: str | None = None
+        self._acceptance_mcp_url: str | None = None
         self._active_runner: OpenCodeRunner | None = None
         self._cancel_requested = threading.Event()
 
@@ -603,6 +639,7 @@ class OpenCodeBackend:
             self._log,
             request.output_file,
             server_url,
+            acceptance_mcp_url=self._acceptance_mcp_url,
         )
         self._active_runner = runner
         try:
@@ -621,6 +658,9 @@ class OpenCodeBackend:
             self._active_runner.cancel()
         elif self._server is not None:
             self._server.stop()
+
+    def set_acceptance_mcp_url(self, acceptance_mcp_url: str | None) -> None:
+        self._acceptance_mcp_url = acceptance_mcp_url
 
     def _ensure_server_url(self) -> str:
         if self._server_url is not None:
