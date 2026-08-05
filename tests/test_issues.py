@@ -951,6 +951,74 @@ def test_reconcile_acceptance_records_prefers_matching_checked_duplicate_on_coll
     )
 
 
+def test_reconcile_acceptance_records_prefers_active_duplicates_when_count_stays_same(
+) -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Shared text",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (
+            AcceptanceCriterionItem(text="Shared text", checked=False),
+            AcceptanceCriterionItem(text="Shared text", checked=True),
+        ),
+        issue_status="Open",
+        previous_source_items=(
+            AcceptanceCriterionItem(text="Shared text", checked=True),
+            AcceptanceCriterionItem(text="Shared text", checked=False),
+        ),
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Shared text",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="Shared text",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+    )
+
+
 def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
     records = manifest_acceptance_criteria_records(
         None,

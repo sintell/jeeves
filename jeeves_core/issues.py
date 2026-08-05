@@ -662,10 +662,15 @@ def reconcile_acceptance_criteria_records(
         record: AcceptanceCriterionRecord,
         item: AcceptanceCriterionItem,
     ) -> tuple[int, int]:
+        text_count_shrinks = previous_text_counts.get(
+            item.text, 0
+        ) > current_text_counts.get(item.text, 0)
         if record.origin != "model_update":
             checked_rank = 0 if record.checked == item.checked else 1
             state_rank = 0 if record.state == "active" else 1
-            return (checked_rank, state_rank)
+            if text_count_shrinks:
+                return (checked_rank, state_rank)
+            return (state_rank, checked_rank)
         else:
             state_rank = 2 if record.state == "active" else 3
             checked_rank = 0 if record.checked == item.checked else 1
@@ -697,6 +702,19 @@ def reconcile_acceptance_criteria_records(
             records_by_id[matched_record.id] = matched_record
         matched_ids.add(matched_record.id)
         preserve_persisted_state = source_key in unchanged_source_keys
+        preserve_persisted_checked = preserve_persisted_state
+        if (
+            preserve_persisted_checked
+            and previous_text_counts.get(item.text, 0)
+            == current_text_counts.get(item.text, 0)
+            and max(
+                previous_text_counts.get(item.text, 0),
+                current_text_counts.get(item.text, 0),
+            )
+            > 1
+            and matched_record.checked != item.checked
+        ):
+            preserve_persisted_checked = False
         preserved_state = matched_record.state if preserve_persisted_state else "active"
         if (
             preserve_persisted_state
@@ -711,7 +729,9 @@ def reconcile_acceptance_criteria_records(
                 id=matched_record.id,
                 text=item.text,
                 checked=(
-                    matched_record.checked if preserve_persisted_state else item.checked
+                    matched_record.checked
+                    if preserve_persisted_checked
+                    else item.checked
                 ),
                 kind=_acceptance_kind(item.text, issue_status=issue_status),
                 origin=matched_record.origin,
