@@ -643,10 +643,12 @@ def reconcile_acceptance_criteria_records(
         previous_source_items = ()
 
     previous_counts: dict[tuple[str, bool], int] = {}
+    previous_text_counts: dict[str, int] = {}
     unchanged_source_keys: set[tuple[str, int]] = set()
     for item in previous_source_items:
         pair = (item.text, item.checked)
         previous_counts[pair] = previous_counts.get(pair, 0) + 1
+        previous_text_counts[item.text] = previous_text_counts.get(item.text, 0) + 1
     current_counts: dict[str, int] = {}
     matched_ids: set[str] = set()
     reconciled: list[AcceptanceCriterionRecord] = []
@@ -691,8 +693,18 @@ def reconcile_acceptance_criteria_records(
             )
         )
 
+    removed_source_counts = {
+        text: previous_count - current_counts.get(text, 0)
+        for text, previous_count in previous_text_counts.items()
+        if previous_count > current_counts.get(text, 0)
+    }
+
     for record in existing_records:
         if record.id in matched_ids:
+            continue
+        removed_source_count = removed_source_counts.get(record.text, 0)
+        if removed_source_count > 0:
+            removed_source_counts[record.text] = removed_source_count - 1
             continue
         if record.state == "dropped" or record.origin == "model_update":
             reconciled.append(

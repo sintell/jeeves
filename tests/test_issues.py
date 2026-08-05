@@ -743,6 +743,73 @@ def test_reconcile_acceptance_records_preserves_persisted_state_for_unchanged_it
     assert records == existing
 
 
+def test_reconcile_acceptance_records_removes_manifest_only_records_deleted_in_markdown(
+    ) -> None:
+    existing = (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Original task",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Dropped task",
+            checked=False,
+            kind="implementation",
+            origin="issue_markdown",
+            state="dropped",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0003",
+            text="[Review note] Remove stale fix",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0004",
+            text="[Review note] Keep unrelated fix",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+        ),
+    )
+
+    records = reconcile_acceptance_criteria_records(
+        existing,
+        (AcceptanceCriterionItem(text="Original task", checked=False),),
+        issue_status="Open",
+        previous_source_items=(
+            AcceptanceCriterionItem(text="Original task", checked=False),
+            AcceptanceCriterionItem(text="Dropped task", checked=False),
+            AcceptanceCriterionItem(
+                text="[Review note] Remove stale fix", checked=False
+            ),
+        ),
+    )
+
+    assert records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Original task",
+            checked=True,
+            kind="implementation",
+            origin="issue_markdown",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0004",
+            text="[Review note] Keep unrelated fix",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="active",
+        ),
+    )
+
+
 def test_manifest_acceptance_records_falls_back_to_legacy_items() -> None:
     records = manifest_acceptance_criteria_records(
         None,
