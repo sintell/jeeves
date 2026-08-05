@@ -657,6 +657,11 @@ def reconcile_acceptance_criteria_records(
     reconciled: list[AcceptanceCriterionRecord] = []
     records_by_id = {record.id: record for record in existing_records}
     ordered_records = list(existing_records)
+    source_records_by_text: dict[str, list[AcceptanceCriterionRecord]] = {}
+    for record in existing_records:
+        if record.origin == "model_update":
+            continue
+        source_records_by_text.setdefault(record.text, []).append(record)
 
     def candidate_priority(
         record: AcceptanceCriterionRecord,
@@ -720,10 +725,20 @@ def reconcile_acceptance_criteria_records(
             preserve_persisted_state
             and matched_record.origin != "model_update"
             and matched_record.state == "dropped"
-            and previous_text_counts.get(item.text, 0)
-            > current_text_counts.get(item.text, 0)
         ):
-            preserved_state = "active"
+            source_records = source_records_by_text.get(item.text, [])
+            text_count_shrinks = previous_text_counts.get(item.text, 0) > (
+                current_text_counts.get(item.text, 0)
+            )
+            only_dropped_duplicates_remain = (
+                previous_text_counts.get(item.text, 0)
+                == current_text_counts.get(item.text, 0)
+                and current_text_counts.get(item.text, 0) > 1
+                and bool(source_records)
+                and all(record.state == "dropped" for record in source_records)
+            )
+            if text_count_shrinks or only_dropped_duplicates_remain:
+                preserved_state = "active"
         reconciled.append(
             AcceptanceCriterionRecord(
                 id=matched_record.id,
