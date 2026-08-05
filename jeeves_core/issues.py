@@ -654,6 +654,18 @@ def reconcile_acceptance_criteria_records(
     reconciled: list[AcceptanceCriterionRecord] = []
     records_by_id = {record.id: record for record in existing_records}
     ordered_records = list(existing_records)
+
+    def candidate_priority(
+        record: AcceptanceCriterionRecord,
+        item: AcceptanceCriterionItem,
+    ) -> tuple[int, int]:
+        if record.origin != "model_update":
+            source_rank = 0 if record.state == "active" else 1
+        else:
+            source_rank = 2 if record.state == "active" else 3
+        checked_rank = 0 if record.checked == item.checked else 1
+        return (source_rank, checked_rank)
+
     for item in acceptance_criteria_items:
         current_counts[item.text] = current_counts.get(item.text, 0) + 1
         source_key = (item.text, current_counts[item.text])
@@ -665,8 +677,10 @@ def reconcile_acceptance_criteria_records(
         for record in ordered_records:
             if record.id in matched_ids or record.text != item.text:
                 continue
-            matched_record = record
-            break
+            if matched_record is None or candidate_priority(
+                record, item
+            ) < candidate_priority(matched_record, item):
+                matched_record = record
         if matched_record is None:
             matched_record = AcceptanceCriterionRecord(
                 id=_next_acceptance_record_id(tuple(records_by_id.values())),
