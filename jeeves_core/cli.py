@@ -1177,9 +1177,27 @@ def _planned_task_entries_signature(
             entry.acceptance_completed,
             entry.acceptance_total,
             entry.acceptance_criteria_items,
+            entry.acceptance_records,
+            entry.has_persisted_acceptance_state,
+            entry.acceptance_issue_status,
+            entry.current_issue_cycle,
+            entry.max_issue_cycles,
+            entry.remaining_issue_cycles,
+            entry.post_review_action,
+            entry.post_review_target_cycle,
         )
         for entry in planned_tasks
     )
+
+
+def _path_file_signature(path: Path | None) -> tuple[str, int, int] | None:
+    if path is None:
+        return None
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return None
+    return (str(path.resolve()), stat_result.st_mtime_ns, stat_result.st_size)
 
 
 class TuiPlannedTaskRefresher:
@@ -1204,9 +1222,13 @@ class TuiPlannedTaskRefresher:
         self._repository_root = lock_root
         self._lock_manager = issue_lock_manager(lock_root)
         self._last_issue_signature = _local_issue_source_signature(config.issue_source)
+        self._last_manifest_signature: tuple[str, int, int] | None = None
+        self._last_manifest: RunManifest | None = None
+        manifest_signature, manifest = self._current_manifest_snapshot()
+        self._last_manifest_signature = manifest_signature
         self._last_waiting_error: tuple[str, str] | None = None
         try:
-            self._last_snapshot_signature = self._snapshot_signature()
+            self._last_snapshot_signature = self._snapshot_signature(manifest=manifest)
         except ProviderHttpError as error:
             waiting_message = self._provider_waiting_message(error)
             self._last_snapshot_signature = ()
@@ -1219,7 +1241,24 @@ class TuiPlannedTaskRefresher:
     def _remaining_planned_slots(self) -> int | None:
         return PLANNED_TASK_PREVIEW_LIMIT
 
-    def _snapshot_signature(self) -> tuple[tuple[object, ...], ...]:
+    def _current_manifest_snapshot(
+        self,
+    ) -> tuple[tuple[str, int, int] | None, RunManifest | None]:
+        manifest_path = self._state_store.state.manifest_path
+        manifest_signature = _path_file_signature(manifest_path)
+        if manifest_signature is None or manifest_path is None:
+            self._last_manifest = None
+            return None, None
+        try:
+            manifest = RunManifest.load(manifest_path)
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return self._last_manifest_signature, self._last_manifest
+        self._last_manifest = manifest
+        return manifest_signature, manifest
+
+    def _snapshot_signature(
+        self, *, manifest: RunManifest | None = None
+    ) -> tuple[tuple[object, ...], ...]:
         snapshot = planned_issue_snapshot(
             self._config.issue_source,
             limit=self._remaining_planned_slots(),
@@ -1230,7 +1269,9 @@ class TuiPlannedTaskRefresher:
                 repository_root=self._repository_root,
             ),
         )
-        return _planned_task_entries_signature(planned_task_observer_entries(snapshot))
+        return _planned_task_entries_signature(
+            planned_task_observer_entries(snapshot, manifest=manifest)
+        )
 
     def _provider_waiting_message(self, error: ProviderHttpError) -> str:
         provider_description = issue_source_description(self._config.issue_source)
@@ -1273,10 +1314,13 @@ class TuiPlannedTaskRefresher:
         current_issue_signature = _local_issue_source_signature(
             self._config.issue_source
         )
+        manifest_signature, manifest = self._current_manifest_snapshot()
         if current_issue_signature is not None:
-            if current_issue_signature == self._last_issue_signature:
+            if (
+                current_issue_signature == self._last_issue_signature
+                and manifest_signature == self._last_manifest_signature
+            ):
                 return False
-            self._last_issue_signature = current_issue_signature
 
         try:
             snapshot = planned_issue_snapshot(
@@ -1303,13 +1347,17 @@ class TuiPlannedTaskRefresher:
 
         had_waiting_error = self._last_waiting_error is not None
         self._last_waiting_error = None
-        planned_tasks = planned_task_observer_entries(snapshot)
+        planned_tasks = planned_task_observer_entries(snapshot, manifest=manifest)
         snapshot_signature = _planned_task_entries_signature(planned_tasks)
         if (
             snapshot_signature == self._last_snapshot_signature
             and not had_waiting_error
         ):
+            self._last_issue_signature = current_issue_signature
+            self._last_manifest_signature = manifest_signature
             return False
+        self._last_issue_signature = current_issue_signature
+        self._last_manifest_signature = manifest_signature
         self._last_snapshot_signature = snapshot_signature
         self._observer.on_event(
             HarnessEvent(

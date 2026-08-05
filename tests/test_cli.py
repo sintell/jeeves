@@ -47,6 +47,7 @@ from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
 from jeeves_core.issues import (
     SYNTHETIC_ACCEPTANCE_TEXT,
     AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
     IssueClaimResult,
     IssueLifecycle,
     IssueLifecycleError,
@@ -239,6 +240,7 @@ def create_resume_manifest(
     issue_title: str,
     command_line_inputs: list[str] | None = None,
     issue_lock: object | None = None,
+    max_issue_cycles: int = 1,
 ) -> tuple[RunManifest, int]:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     manifest = RunManifest(
@@ -255,6 +257,7 @@ def create_resume_manifest(
         initial_state="selected",
         selected_branch="main",
         selected_commit="abc123",
+        max_issue_cycles=max_issue_cycles,
         issue_lock=cast(Any, issue_lock),
     )
     return manifest, issue_index
@@ -4745,6 +4748,104 @@ def test_tui_planned_task_refresher_updates_for_local_issue_file_changes(
     assert refresher.poll_once() is True
     assert observer.events[-1].planned_tasks[0].acceptance_completed == 1
     assert observer.events[-1].planned_tasks[0].acceptance_total == 2
+
+
+def test_tui_refresher_uses_manifest_refresh_state_when_issue_file_unchanged(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "053-first.md"
+    issue_file.write_text(
+        "# Issue 53: First\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] First task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        display_mode="tui",
+    )
+    observer = CollectingObserver()
+    state_store = TuiSessionStateStore()
+    artifact_dir = tmp_path / "artifacts"
+    manifest, issue_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=artifact_dir,
+        issue_file=issue_file,
+        issue_title="First",
+        max_issue_cycles=3,
+    )
+    state_store.state.manifest_path = manifest.path
+    refresher = TuiPlannedTaskRefresher(
+        config=config,
+        state_store=state_store,
+        observer=observer,
+        stop_event=threading.Event(),
+        completed_iterations=0,
+        repository_root=tmp_path,
+        poll_seconds=0.01,
+    )
+
+    manifest.replace_issue_acceptance_records(
+        issue_index,
+        (
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="Persisted implementation item",
+                checked=True,
+                kind="implementation",
+                origin="model_update",
+                state="active",
+            ),
+            AcceptanceCriterionRecord(
+                id="ac-0002",
+                text="Persisted review note",
+                checked=False,
+                kind="review_note",
+                origin="model_update",
+                state="active",
+            ),
+        ),
+    )
+    manifest.advance_issue_cycle(issue_index)
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+
+    assert refresher.poll_once() is True
+    refreshed_entry = observer.events[-1].planned_tasks[0]
+    assert refreshed_entry.acceptance_records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Persisted implementation item",
+            checked=True,
+            kind="implementation",
+            origin="model_update",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Persisted review note",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="active",
+        ),
+    )
+    assert refreshed_entry.has_persisted_acceptance_state is True
+    assert refreshed_entry.acceptance_completed == 1
+    assert refreshed_entry.acceptance_total == 2
+    assert refreshed_entry.current_issue_cycle == 2
+    assert refreshed_entry.max_issue_cycles == 3
+    assert refreshed_entry.remaining_issue_cycles == 1
+    assert refreshed_entry.post_review_action == "advance_cycle"
+    assert refreshed_entry.post_review_target_cycle == 2
+
+    assert refresher.poll_once() is False
 
 
 def test_tui_planned_task_refresher_polls_remote_sources_and_emits_snapshot_updates(
