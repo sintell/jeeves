@@ -10,6 +10,7 @@ from typing import Any
 from jeeves_core.issue_identity import normalized_issue_file
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
     active_acceptance_criteria_items,
     find_issue_section_by_heading,
     find_unique_issue_section_by_display_title,
@@ -239,11 +240,43 @@ def _acceptance_items_from_mapping_list(
     )
 
 
+def _acceptance_records_from_mapping_list(
+    issue_entry: object,
+) -> tuple[AcceptanceCriterionRecord, ...]:
+    if not isinstance(issue_entry, dict):
+        return ()
+    return manifest_acceptance_criteria_records(
+        issue_entry.get("acceptance_state"),
+        compatibility_items=issue_entry.get("acceptance_criteria_items"),
+        issue_provider_type=(
+            issue_entry.get("issue_provider_type")
+            if isinstance(issue_entry.get("issue_provider_type"), str)
+            else None
+        ),
+        issue_status=(
+            issue_entry.get("acceptance_issue_status")
+            if isinstance(issue_entry.get("acceptance_issue_status"), str)
+            else None
+        ),
+    )
+
+
 def _has_persisted_acceptance_state(issue_entry: object) -> bool:
     if not isinstance(issue_entry, dict):
         return False
     acceptance_state = issue_entry.get("acceptance_state")
     return isinstance(acceptance_state, list)
+
+
+def _mapping_int(issue_entry: object, field_name: str) -> int | None:
+    if not isinstance(issue_entry, dict):
+        return None
+    value = issue_entry.get(field_name)
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    return None
 
 
 def _acceptance_counts(
@@ -316,8 +349,16 @@ class TuiTaskState:
     issue_file_aliases: tuple[Path, ...] = ()
     issue_title_aliases: tuple[str, ...] = ()
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...] = ()
+    has_persisted_acceptance_state: bool = False
+    acceptance_issue_status: str | None = None
     acceptance_completed: int = 0
     acceptance_total: int = 0
+    current_issue_cycle: int | None = None
+    max_issue_cycles: int | None = None
+    remaining_issue_cycles: int | None = None
+    post_review_action: str | None = None
+    post_review_target_cycle: int | None = None
     iteration_number: int | None = None
     status: TaskStatus = "todo"
     machine_state: str | None = None
@@ -737,6 +778,10 @@ class TuiSessionStateStore:
                 acceptance_criteria_items = _acceptance_items_from_mapping_list(
                     issue_entry
                 )
+                acceptance_records = _acceptance_records_from_mapping_list(issue_entry)
+                has_persisted_acceptance_state = _has_persisted_acceptance_state(
+                    issue_entry
+                )
                 acceptance_completed, acceptance_total = _acceptance_counts(
                     acceptance_criteria_items
                 )
@@ -780,8 +825,30 @@ class TuiSessionStateStore:
                     source_order=source_order,
                     issue_file_aliases=issue_file_aliases,
                     acceptance_criteria_items=acceptance_criteria_items,
+                    acceptance_records=acceptance_records,
+                    has_persisted_acceptance_state=has_persisted_acceptance_state,
+                    acceptance_issue_status=(
+                        issue_entry.get("acceptance_issue_status")
+                        if isinstance(issue_entry.get("acceptance_issue_status"), str)
+                        else None
+                    ),
                     acceptance_completed=acceptance_completed,
                     acceptance_total=acceptance_total,
+                    current_issue_cycle=_mapping_int(
+                        issue_entry, "current_issue_cycle"
+                    ),
+                    max_issue_cycles=_mapping_int(issue_entry, "max_issue_cycles"),
+                    remaining_issue_cycles=_mapping_int(
+                        issue_entry, "remaining_issue_cycles"
+                    ),
+                    post_review_action=(
+                        issue_entry.get("post_review_action")
+                        if isinstance(issue_entry.get("post_review_action"), str)
+                        else None
+                    ),
+                    post_review_target_cycle=_mapping_int(
+                        issue_entry, "post_review_target_cycle"
+                    ),
                     iteration_number=(
                         issue_entry.get("iteration_number")
                         if isinstance(issue_entry.get("iteration_number"), int)
@@ -809,7 +876,7 @@ class TuiSessionStateStore:
                 )
                 if (
                     not task.acceptance_criteria_items
-                    and not _has_persisted_acceptance_state(issue_entry)
+                    and not has_persisted_acceptance_state
                     and task.status in {
                         "in_progress",
                         "completed",
@@ -951,8 +1018,16 @@ class TuiSessionStateStore:
                 task.workfile_path = entry.workfile_path
             task.source_order = entry.source_order
             task.acceptance_criteria_items = entry.acceptance_criteria_items
+            task.acceptance_records = entry.acceptance_records
+            task.has_persisted_acceptance_state = entry.has_persisted_acceptance_state
+            task.acceptance_issue_status = entry.acceptance_issue_status
             task.acceptance_completed = entry.acceptance_completed
             task.acceptance_total = entry.acceptance_total
+            task.current_issue_cycle = entry.current_issue_cycle
+            task.max_issue_cycles = entry.max_issue_cycles
+            task.remaining_issue_cycles = entry.remaining_issue_cycles
+            task.post_review_action = entry.post_review_action
+            task.post_review_target_cycle = entry.post_review_target_cycle
             if task.machine_state is None:
                 task.status = "todo"
             tasks.append(task)
@@ -1392,6 +1467,8 @@ class TuiSessionStateStore:
         issue_files: tuple[Path, ...] | None = None,
         overwrite_empty_only: bool = False,
     ) -> None:
+        if task.has_persisted_acceptance_state:
+            return
         if overwrite_empty_only and task.acceptance_criteria_items:
             return
 

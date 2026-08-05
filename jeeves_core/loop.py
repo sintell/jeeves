@@ -34,6 +34,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.issues import (
+    AcceptanceCriterionRecord,
     CompletionPublication,
     IssueClaimResult,
     IssueLifecycle,
@@ -49,6 +50,7 @@ from jeeves_core.issues import (
     find_next_issue_with_lock,
     is_actionable_issue_section,
     issue_source_description,
+    manifest_acceptance_criteria_records,
     parse_issue_sections,
     parse_issue_text,
     planned_issue_snapshot,
@@ -666,7 +668,7 @@ def emit_planned_snapshot_event(
     manifest: RunManifest,
     snapshot: tuple[PlannedIssueEntry, ...],
 ) -> None:
-    planned_tasks = planned_task_observer_entries(snapshot)
+    planned_tasks = planned_task_observer_entries(snapshot, manifest=manifest)
     emit_observer_event(
         observer,
         HarnessEvent(
@@ -754,9 +756,69 @@ def complete_issue_after_review(selection: IssueSelection) -> None:
 
 def planned_task_observer_entries(
     snapshot: tuple[PlannedIssueEntry, ...],
+    *,
+    manifest: RunManifest | None = None,
 ) -> tuple[PlannedTaskObserverEntry, ...]:
     planned_tasks: list[PlannedTaskObserverEntry] = []
     for entry in snapshot:
+        manifest_issue_entry = _manifest_issue_entry_for_planned_task(manifest, entry)
+        acceptance_issue_status: str | None = None
+        acceptance_records: tuple[AcceptanceCriterionRecord, ...] = ()
+        has_persisted_acceptance_state = False
+        current_issue_cycle = None
+        max_issue_cycles = None
+        remaining_issue_cycles = None
+        post_review_action = None
+        post_review_target_cycle = None
+        acceptance_items = entry.acceptance_criteria.items
+        acceptance_completed = entry.acceptance_criteria.completed_count
+        acceptance_total = entry.acceptance_criteria.total_count
+        if isinstance(manifest_issue_entry, dict):
+            acceptance_issue_status = (
+                cast(str, manifest_issue_entry.get("acceptance_issue_status"))
+                if isinstance(
+                    manifest_issue_entry.get("acceptance_issue_status"), str
+                )
+                else None
+            )
+            acceptance_records = manifest_acceptance_criteria_records(
+                manifest_issue_entry.get("acceptance_state"),
+                compatibility_items=manifest_issue_entry.get(
+                    "acceptance_criteria_items"
+                ),
+                issue_provider_type=(
+                    cast(str, manifest_issue_entry.get("issue_provider_type"))
+                    if isinstance(manifest_issue_entry.get("issue_provider_type"), str)
+                    else None
+                ),
+                issue_status=acceptance_issue_status,
+            )
+            has_persisted_acceptance_state = isinstance(
+                manifest_issue_entry.get("acceptance_state"), list
+            )
+            if has_persisted_acceptance_state or acceptance_records:
+                acceptance_items = active_acceptance_criteria_items(acceptance_records)
+                acceptance_completed = sum(
+                    1 for item in acceptance_items if item.checked
+                )
+                acceptance_total = len(acceptance_items)
+            current_issue_cycle = _manifest_issue_int(
+                manifest_issue_entry, "current_issue_cycle"
+            )
+            max_issue_cycles = _manifest_issue_int(
+                manifest_issue_entry, "max_issue_cycles"
+            )
+            remaining_issue_cycles = _manifest_issue_int(
+                manifest_issue_entry, "remaining_issue_cycles"
+            )
+            post_review_action = (
+                cast(str, manifest_issue_entry.get("post_review_action"))
+                if isinstance(manifest_issue_entry.get("post_review_action"), str)
+                else None
+            )
+            post_review_target_cycle = _manifest_issue_int(
+                manifest_issue_entry, "post_review_target_cycle"
+            )
         planned_tasks.append(
             PlannedTaskObserverEntry(
                 issue_file=entry.issue_file,
@@ -769,12 +831,85 @@ def planned_task_observer_entries(
                 workfile_path=getattr(entry, "workfile_path", None),
                 status=entry.status,
                 source_order=entry.source_order,
-                acceptance_completed=entry.acceptance_criteria.completed_count,
-                acceptance_total=entry.acceptance_criteria.total_count,
-                acceptance_criteria_items=entry.acceptance_criteria.items,
+                acceptance_completed=acceptance_completed,
+                acceptance_total=acceptance_total,
+                acceptance_criteria_items=acceptance_items,
+                acceptance_records=acceptance_records,
+                has_persisted_acceptance_state=has_persisted_acceptance_state,
+                acceptance_issue_status=acceptance_issue_status,
+                current_issue_cycle=current_issue_cycle,
+                max_issue_cycles=max_issue_cycles,
+                remaining_issue_cycles=remaining_issue_cycles,
+                post_review_action=post_review_action,
+                post_review_target_cycle=post_review_target_cycle,
             )
         )
     return tuple(planned_tasks)
+
+
+def _manifest_issue_int(issue_entry: dict[str, object], field_name: str) -> int | None:
+    value = issue_entry.get(field_name)
+    return value if isinstance(value, int) else None
+
+
+def _manifest_issue_path_candidates(
+    manifest: RunManifest, issue_entry: dict[str, object]
+) -> tuple[Path, ...]:
+    artifact_dir = manifest.path.parent
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for field_name in (
+        "workfile_path",
+        "original_issue_file",
+        "issue_file",
+        "execution_issue_file",
+    ):
+        raw_value = issue_entry.get(field_name)
+        if not isinstance(raw_value, str) or not raw_value:
+            continue
+        path = Path(raw_value)
+        resolved = path if path.is_absolute() else (artifact_dir / path).resolve()
+        if resolved in seen:
+            continue
+        paths.append(resolved)
+        seen.add(resolved)
+    return tuple(paths)
+
+
+def _manifest_issue_entry_for_planned_task(
+    manifest: RunManifest | None, entry: PlannedIssueEntry
+) -> dict[str, object] | None:
+    if manifest is None:
+        return None
+    selected_issues = manifest.data.get("selected_issues")
+    if not isinstance(selected_issues, list):
+        return None
+    entry_paths = {
+        path.resolve()
+        for path in (entry.issue_file, entry.workfile_path)
+        if path is not None
+    }
+    for issue_entry in selected_issues:
+        if not isinstance(issue_entry, dict):
+            continue
+        provider_issue_id = issue_entry.get("provider_issue_id")
+        if (
+            entry.provider_issue_id is not None
+            and isinstance(provider_issue_id, str)
+            and provider_issue_id == entry.provider_issue_id
+        ):
+            return issue_entry
+        issue_heading = issue_entry.get("issue_heading")
+        if isinstance(issue_heading, str) and issue_heading == entry.heading:
+            issue_paths = set(_manifest_issue_path_candidates(manifest, issue_entry))
+            if not entry_paths or entry_paths & issue_paths:
+                return issue_entry
+        issue_title = issue_entry.get("issue_title")
+        if isinstance(issue_title, str) and issue_title == entry.display_title:
+            issue_paths = set(_manifest_issue_path_candidates(manifest, issue_entry))
+            if not entry_paths or entry_paths & issue_paths:
+                return issue_entry
+    return None
 
 
 def emit_session_waiting_event(

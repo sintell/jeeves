@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from jeeves_core.issue_work import IssueWorkContext
-from jeeves_core.issues import AcceptanceCriterionItem
+from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
 from jeeves_core.reports import UsageTotals
 
 HarnessEventType = Literal[
@@ -59,6 +59,14 @@ class PlannedTaskObserverEntry:
     source_label: str | None = None
     workfile_path: Path | None = None
     acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = ()
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...] = ()
+    has_persisted_acceptance_state: bool = False
+    acceptance_issue_status: str | None = None
+    current_issue_cycle: int | None = None
+    max_issue_cycles: int | None = None
+    remaining_issue_cycles: int | None = None
+    post_review_action: str | None = None
+    post_review_target_cycle: int | None = None
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
-from jeeves_core.issues import AcceptanceCriterionItem
+from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
 from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
@@ -26,6 +26,25 @@ def make_event(event_type: str, **overrides: object) -> HarnessEvent:
     }
     values.update(overrides)
     return cast(Any, HarnessEvent)(**values)
+
+
+def make_acceptance_record(
+    *,
+    record_id: str,
+    text: str,
+    checked: bool,
+    kind: str,
+    origin: str,
+    state: str = "active",
+) -> AcceptanceCriterionRecord:
+    return AcceptanceCriterionRecord(
+        id=record_id,
+        text=text,
+        checked=checked,
+        kind=cast(Any, kind),
+        origin=cast(Any, origin),
+        state=cast(Any, state),
+    )
 
 
 def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
@@ -75,6 +94,68 @@ def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
         AcceptanceCriterionItem(text="Remaining task", checked=False),
         AcceptanceCriterionItem(text="[Review note] Follow-up note", checked=False),
     )
+
+
+def test_planned_tasks_preserve_persisted_acceptance_records_and_cycle_metadata(
+) -> None:
+    store = TuiSessionStateStore()
+    acceptance_records = (
+        make_acceptance_record(
+            record_id="ac-0001",
+            text="Persisted implementation item",
+            checked=True,
+            kind="implementation",
+            origin="model_update",
+        ),
+        make_acceptance_record(
+            record_id="ac-0002",
+            text="Persisted review note",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+        ),
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/110.md"),
+                    issue_title="Later issue",
+                    issue_heading="# Issue 110: Later issue",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=1,
+                    acceptance_total=2,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(
+                            text="Persisted implementation item", checked=True
+                        ),
+                        AcceptanceCriterionItem(
+                            text="Persisted review note", checked=False
+                        ),
+                    ),
+                    acceptance_records=acceptance_records,
+                    has_persisted_acceptance_state=True,
+                    current_issue_cycle=2,
+                    max_issue_cycles=3,
+                    remaining_issue_cycles=1,
+                    post_review_action="advance_cycle",
+                    post_review_target_cycle=2,
+                ),
+            ),
+        )
+    )
+
+    task = store.state.tasks[0]
+    assert task.acceptance_records == acceptance_records
+    assert task.has_persisted_acceptance_state is True
+    assert task.current_issue_cycle == 2
+    assert task.max_issue_cycles == 3
+    assert task.remaining_issue_cycles == 1
+    assert task.post_review_action == "advance_cycle"
+    assert task.post_review_target_cycle == 2
 
 
 def test_session_waiting_sets_waiting_status_until_new_work_arrives() -> None:
@@ -1478,8 +1559,80 @@ def test_hydrate_from_manifest_reads_structured_acceptance_state_without_snapsho
     assert task.acceptance_criteria_items == (
         AcceptanceCriterionItem(text="Persist structured state", checked=True),
     )
+    assert task.acceptance_records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Persist structured state",
+            checked=True,
+            kind="implementation",
+            origin="provider_materialized",
+            state="active",
+        ),
+        AcceptanceCriterionRecord(
+            id="ac-0002",
+            text="Dropped note",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="dropped",
+        ),
+    )
+    assert task.has_persisted_acceptance_state is True
     assert task.acceptance_completed == 1
     assert task.acceptance_total == 1
+
+
+def test_hydrate_from_manifest_reads_cycle_metadata_for_follow_up_issue(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "110-follow-up.md"
+    issue_file.write_text(
+        "# Issue 110: Follow-up cycle\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-follow-up",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Follow-up cycle",
+                    "issue_heading": "# Issue 110: Follow-up cycle",
+                    "iteration_number": 2,
+                    "current_state": "implementation_running",
+                    "current_issue_cycle": 2,
+                    "max_issue_cycles": 4,
+                    "remaining_issue_cycles": 2,
+                    "post_review_action": "advance_cycle",
+                    "post_review_target_cycle": 2,
+                    "acceptance_state": [
+                        {
+                            "id": "ac-0001",
+                            "text": "Persist follow-up item",
+                            "checked": False,
+                            "kind": "review_note",
+                            "origin": "model_update",
+                            "state": "active",
+                        }
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    assert task.current_issue_cycle == 2
+    assert task.max_issue_cycles == 4
+    assert task.remaining_issue_cycles == 2
+    assert task.post_review_action == "advance_cycle"
+    assert task.post_review_target_cycle == 2
+    assert task.has_persisted_acceptance_state is True
 
 
 def test_hydrate_from_manifest_keeps_dropped_only_structured_acceptance_state(
@@ -1567,6 +1720,74 @@ def test_hydrate_from_manifest_keeps_intentionally_empty_structured_acceptance_s
     assert task.acceptance_criteria_items == ()
     assert task.acceptance_completed == 0
     assert task.acceptance_total == 0
+
+
+def test_issue_file_refresh_does_not_override_persisted_acceptance_state(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "110-persisted.md"
+    issue_file.write_text(
+        "# Issue 110: Persisted acceptance wins\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Markdown fallback item\n",
+        encoding="utf-8",
+    )
+
+    store.hydrate_from_manifest(
+        manifest_data={
+            "run_id": "run-persisted-win",
+            "status": "running",
+            "selected_issues": [
+                {
+                    "issue_file": str(issue_file),
+                    "issue_title": "Persisted acceptance wins",
+                    "issue_heading": "# Issue 110: Persisted acceptance wins",
+                    "iteration_number": 1,
+                    "current_state": "implementation_done",
+                    "acceptance_state": [
+                        {
+                            "id": "ac-0001",
+                            "text": "Persisted acceptance item",
+                            "checked": False,
+                            "kind": "review_note",
+                            "origin": "model_update",
+                            "state": "active",
+                        }
+                    ],
+                    "status_history": [{"recorded_at": "2026-07-26T12:00:01+00:00"}],
+                    "stages": [],
+                }
+            ],
+        },
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    task = store.state.tasks[0]
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Persisted acceptance wins",
+            issue_heading="# Issue 110: Persisted acceptance wins",
+            status="review_done",
+        )
+    )
+
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Persisted acceptance item", checked=False),
+    )
+    assert task.acceptance_records == (
+        AcceptanceCriterionRecord(
+            id="ac-0001",
+            text="Persisted acceptance item",
+            checked=False,
+            kind="review_note",
+            origin="model_update",
+            state="active",
+        ),
+    )
 
 
 def test_completed_stage_refreshes_acceptance_items_from_issue_file(

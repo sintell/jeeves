@@ -6,6 +6,7 @@ import json
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, cast
 
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -14,7 +15,7 @@ from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.widgets import Static
 
-from jeeves_core.issues import AcceptanceCriterionItem
+from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
 from jeeves_core.observer import AgentTodoItem
 from jeeves_core.reports import UsageTotals
 from jeeves_core.terminal import LiveMessageRenderer
@@ -75,6 +76,14 @@ def make_task(
     provider_issue_ref: str | None = None,
     source_label: str | None = None,
     workfile_path: Path | None = None,
+    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...] = (),
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...] = (),
+    has_persisted_acceptance_state: bool = False,
+    current_issue_cycle: int | None = None,
+    max_issue_cycles: int | None = None,
+    remaining_issue_cycles: int | None = None,
+    post_review_action: str | None = None,
+    post_review_target_cycle: int | None = None,
     current_stage_name: str | None = None,
     implementation_report_text: str | None = None,
     review_report_text: str | None = None,
@@ -92,8 +101,16 @@ def make_task(
         provider_issue_ref=provider_issue_ref,
         source_label=source_label,
         workfile_path=workfile_path,
+        acceptance_criteria_items=acceptance_criteria_items,
+        acceptance_records=acceptance_records,
+        has_persisted_acceptance_state=has_persisted_acceptance_state,
         acceptance_completed=acceptance_completed,
         acceptance_total=acceptance_total,
+        current_issue_cycle=current_issue_cycle,
+        max_issue_cycles=max_issue_cycles,
+        remaining_issue_cycles=remaining_issue_cycles,
+        post_review_action=post_review_action,
+        post_review_target_cycle=post_review_target_cycle,
         iteration_number=iteration_number,
         status=status,
         current_stage_name=current_stage_name,
@@ -113,6 +130,21 @@ def make_acceptance_criteria_items(count: int) -> tuple[AcceptanceCriterionItem,
             checked=index % 2 == 0,
         )
         for index in range(count)
+    )
+
+
+def make_acceptance_records(
+    *records: tuple[str, bool, str, str],
+) -> tuple[AcceptanceCriterionRecord, ...]:
+    return tuple(
+        AcceptanceCriterionRecord(
+            id=f"ac-{index:04d}",
+            text=text,
+            checked=checked,
+            kind=cast(Any, kind),
+            origin=cast(Any, origin),
+        )
+        for index, (text, checked, kind, origin) in enumerate(records, start=1)
     )
 
 
@@ -569,6 +601,25 @@ def test_task_summary_uses_visible_order_label_not_source_order() -> None:
     )
 
 
+def test_task_summary_includes_cycle_and_follow_up_status() -> None:
+    task = make_task(
+        41,
+        "Visible order label",
+        source_order=5,
+        status="in_progress",
+        acceptance_completed=1,
+        acceptance_total=3,
+        current_issue_cycle=2,
+        max_issue_cycles=4,
+    )
+
+    assert _format_task_summary(task, 0) == (
+        "Visible order label\n"
+        "Task 1 | Cycle 2/4\n"
+        "IN PROGRESS | Acceptance 1/3 | FOLLOW-UP"
+    )
+
+
 def test_task_cards_render_visible_order_for_sparse_source_orders() -> None:
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -735,7 +786,7 @@ def test_completed_count_falls_back_to_selected_task_without_current_anchor() ->
             make_task(93, "Selected", source_order=3, status="todo"),
         ]
         store.state.selected_task_index = 3
-        store.state.current_task_index = None
+        store.state.current_task_index = 0
 
         app = build_harness_app(store)
 
@@ -851,6 +902,64 @@ def test_detail_view_renders_acceptance_criteria_block() -> None:
                 "Acceptance criteria\n"
                 "[x] Planned task snapshots include acceptance items\n"
                 "[ ] The TUI details view renders a dedicated block"
+            )
+
+    asyncio.run(run())
+
+
+def test_detail_view_prefers_persisted_acceptance_records_and_cycle_summary() -> None:
+    async def run() -> None:
+        store = TuiSessionStateStore()
+        store.state.tasks = [
+            make_task(
+                110,
+                "Render persisted acceptance state",
+                source_order=0,
+                status="in_progress",
+                acceptance_completed=1,
+                acceptance_total=2,
+                acceptance_criteria_items=(
+                    AcceptanceCriterionItem(
+                        text="Markdown fallback item", checked=False
+                    ),
+                ),
+                acceptance_records=make_acceptance_records(
+                    (
+                        "Persisted implementation item",
+                        True,
+                        "implementation",
+                        "model_update",
+                    ),
+                    ("Persisted follow-up item", False, "review_note", "model_update"),
+                ),
+                has_persisted_acceptance_state=True,
+                current_issue_cycle=2,
+                max_issue_cycles=3,
+            )
+        ]
+        store.state.selected_task_index = 0
+        store.state.current_task_index = None
+
+        app = build_harness_app(store)
+
+        async with app.run_test(size=(120, 32)):
+            detail_summary = app.query_one("#detail-summary", Static)
+            acceptance_block = app.query_one("#detail-acceptance-criteria", Static)
+
+            assert render_text(detail_summary) == (
+                "File: /tmp/issues/110.md\n"
+                "Status: IN PROGRESS\n"
+                "Acceptance: 1/2\n"
+                "Cycle 2/3\n"
+                "Follow-up cycle: unresolved acceptance criteria remained after "
+                "review (1 open).\n"
+                "Current stage: none\n"
+                "View: details (press Tab for progress, r for commit report)"
+            )
+            assert render_text(acceptance_block) == (
+                "Acceptance criteria\n"
+                "[x] Persisted implementation item\n"
+                "[ ] [Review note] Persisted follow-up item"
             )
 
     asyncio.run(run())

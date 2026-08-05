@@ -17,6 +17,7 @@ from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
 
+from jeeves_core.issues import AcceptanceCriterionRecord
 from jeeves_core.reports import UsageTotals
 from jeeves_core.tui_commit_report import (
     format_commit_report,
@@ -56,10 +57,16 @@ def _format_task_summary(task: TuiTaskState, visible_index: int) -> str:
     order_label = f"Task {visible_index + 1}"
     if task.iteration_number is not None:
         order_label += f" | Iteration {task.iteration_number}"
+    cycle_summary = _cycle_summary(task)
+    if cycle_summary is not None:
+        order_label += f" | {cycle_summary}"
     status_line = (
         f"{_status_label(task.status)} | Acceptance "
         f"{task.acceptance_completed}/{task.acceptance_total}"
     )
+    follow_up_summary = _follow_up_summary(task)
+    if follow_up_summary is not None:
+        status_line += f" | {follow_up_summary}"
     return f"{task.issue_title}\n{order_label}\n{status_line}"
 
 
@@ -74,13 +81,59 @@ def _format_stage_summary(task: TuiTaskState) -> str:
 
 def _format_acceptance_criteria(task: TuiTaskState) -> str:
     lines = ["Acceptance criteria"]
-    if not task.acceptance_criteria_items:
+    acceptance_lines = _acceptance_lines(task)
+    if not acceptance_lines:
         lines.append("No acceptance criteria loaded.")
         return "\n".join(lines)
-    for item in task.acceptance_criteria_items:
-        marker = "[x]" if item.checked else "[ ]"
-        lines.append(f"{marker} {item.text}")
+    lines.extend(acceptance_lines)
     return "\n".join(lines)
+
+
+def _acceptance_lines(task: TuiTaskState) -> list[str]:
+    if task.has_persisted_acceptance_state:
+        return [
+            _format_acceptance_record(record)
+            for record in task.acceptance_records
+            if record.state == "active"
+        ]
+    return [
+        f"{'[x]' if item.checked else '[ ]'} {item.text}"
+        for item in task.acceptance_criteria_items
+    ]
+
+
+def _format_acceptance_record(record: AcceptanceCriterionRecord) -> str:
+    marker = "[x]" if record.checked else "[ ]"
+    text = record.text
+    if record.kind == "review_note" and not text.startswith("[Review note]"):
+        text = f"[Review note] {text}"
+    if record.kind == "closeout" and not text.startswith("[Closeout]"):
+        text = f"[Closeout] {text}"
+    return f"{marker} {text}"
+
+
+def _cycle_summary(task: TuiTaskState) -> str | None:
+    if task.current_issue_cycle is None or task.max_issue_cycles is None:
+        return None
+    return f"Cycle {task.current_issue_cycle}/{task.max_issue_cycles}"
+
+
+def _follow_up_summary(task: TuiTaskState) -> str | None:
+    if task.current_issue_cycle is None or task.current_issue_cycle <= 1:
+        return None
+    return "FOLLOW-UP"
+
+
+def _follow_up_detail_line(task: TuiTaskState) -> str | None:
+    if task.current_issue_cycle is None or task.current_issue_cycle <= 1:
+        return None
+    open_count = task.acceptance_total - task.acceptance_completed
+    if open_count > 0:
+        return (
+            "Follow-up cycle: unresolved acceptance criteria remained after review "
+            f"({open_count} open)."
+        )
+    return "Follow-up cycle: issue re-entered after unresolved acceptance review."
 
 
 def _source_summary_lines(task: TuiTaskState) -> list[str]:
@@ -874,6 +927,8 @@ class JeevesHarnessApp(App[None]):
                 task.issue_title,
                 task.source_order,
                 task.iteration_number,
+                task.current_issue_cycle,
+                task.max_issue_cycles,
                 task.status,
                 task.acceptance_completed,
                 task.acceptance_total,
@@ -1143,9 +1198,19 @@ class JeevesHarnessApp(App[None]):
             *_source_summary_lines(task),
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
+        ]
+        cycle_summary = _cycle_summary(task)
+        if cycle_summary is not None:
+            summary_lines.append(cycle_summary)
+        follow_up_line = _follow_up_detail_line(task)
+        if follow_up_line is not None:
+            summary_lines.append(follow_up_line)
+        summary_lines.extend(
+            [
             f"Current stage: {task.current_stage_name or 'none'}",
             "View: details (press Tab for progress, r for commit report)",
-        ]
+            ]
+        )
         artifact_paths = self._artifact_paths_for_task(task)
 
         widgets: list[Widget] = [
@@ -1201,17 +1266,24 @@ class JeevesHarnessApp(App[None]):
         ]
 
     def _progress_widgets(self, task: TuiTaskState) -> list[Widget]:
-        summary_lines = [
-            *_source_summary_lines(task),
-            (
-                f"Status: {_status_label(task.status)} | "
-                f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}"
-            ),
-            (
-                f"Current stage: {task.current_stage_name or 'none'} | "
-                "View: live progress (press Tab for details, r for commit report)"
-            ),
-        ]
+        status_summary = (
+            f"Status: {_status_label(task.status)} | "
+            f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}"
+        )
+        cycle_summary = _cycle_summary(task)
+        if cycle_summary is not None:
+            status_summary += f" | {cycle_summary}"
+        follow_up_summary = _follow_up_summary(task)
+        if follow_up_summary is not None:
+            status_summary += f" | {follow_up_summary}"
+        summary_lines = [*_source_summary_lines(task), status_summary]
+        follow_up_line = _follow_up_detail_line(task)
+        if follow_up_line is not None:
+            summary_lines.append(follow_up_line)
+        summary_lines.append(
+            f"Current stage: {task.current_stage_name or 'none'} | "
+            "View: live progress (press Tab for details, r for commit report)"
+        )
         current_response_text = (
             task.current_llm_response_text or "No assistant response yet."
         )
@@ -1275,9 +1347,19 @@ class JeevesHarnessApp(App[None]):
             *_source_summary_lines(task),
             f"Status: {_status_label(task.status)}",
             f"Acceptance: {task.acceptance_completed}/{task.acceptance_total}",
-            f"Current stage: {task.current_stage_name or 'none'}",
-            "View: commit report (press r to return)",
         ]
+        cycle_summary = _cycle_summary(task)
+        if cycle_summary is not None:
+            summary_lines.append(cycle_summary)
+        follow_up_line = _follow_up_detail_line(task)
+        if follow_up_line is not None:
+            summary_lines.append(follow_up_line)
+        summary_lines.extend(
+            [
+                f"Current stage: {task.current_stage_name or 'none'}",
+                "View: commit report (press r to return)",
+            ]
+        )
         report_sections = self._commit_report_text(task).split("\n\n")
         widgets: list[Widget] = [
             Static(
@@ -1342,12 +1424,29 @@ class JeevesHarnessApp(App[None]):
             task.status,
             task.acceptance_completed,
             task.acceptance_total,
+            task.current_issue_cycle,
+            task.max_issue_cycles,
+            task.remaining_issue_cycles,
+            task.post_review_action,
+            task.post_review_target_cycle,
+            task.has_persisted_acceptance_state,
             task.current_stage_name,
             task.current_llm_response_text,
             tuple(
                 (todo.content, todo.status, todo.priority) for todo in task.agent_todos
             ),
             tuple((item.text, item.checked) for item in task.acceptance_criteria_items),
+            tuple(
+                (
+                    record.id,
+                    record.text,
+                    record.checked,
+                    record.kind,
+                    record.origin,
+                    record.state,
+                )
+                for record in task.acceptance_records
+            ),
             log_signature,
             commit_report_text,
             task.implementation_report_text,

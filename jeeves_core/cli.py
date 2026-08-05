@@ -43,6 +43,7 @@ from jeeves_core.issue_locks import (
 )
 from jeeves_core.issues import (
     AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
     IssueLifecycle,
     active_acceptance_criteria_items,
     build_local_issue_work_context,
@@ -300,7 +301,61 @@ def _startup_recovery_planned_entry(
         if isinstance(selected_issues, list) and selected_issues
         else None
     )
-    acceptance_criteria_items = _acceptance_items_from_manifest_entry(issue_entry)
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...] = ()
+    has_persisted_acceptance_state = False
+    acceptance_issue_status = None
+    current_issue_cycle = None
+    max_issue_cycles = None
+    remaining_issue_cycles = None
+    post_review_action = None
+    post_review_target_cycle = None
+    if isinstance(issue_entry, dict):
+        acceptance_issue_status = (
+            issue_entry.get("acceptance_issue_status")
+            if isinstance(issue_entry.get("acceptance_issue_status"), str)
+            else None
+        )
+        acceptance_records = manifest_acceptance_criteria_records(
+            issue_entry.get("acceptance_state"),
+            compatibility_items=issue_entry.get("acceptance_criteria_items"),
+            issue_provider_type=(
+                issue_entry.get("issue_provider_type")
+                if isinstance(issue_entry.get("issue_provider_type"), str)
+                else None
+            ),
+            issue_status=acceptance_issue_status,
+        )
+        has_persisted_acceptance_state = isinstance(
+            issue_entry.get("acceptance_state"), list
+        )
+        current_issue_cycle = (
+            issue_entry.get("current_issue_cycle")
+            if isinstance(issue_entry.get("current_issue_cycle"), int)
+            else None
+        )
+        max_issue_cycles = (
+            issue_entry.get("max_issue_cycles")
+            if isinstance(issue_entry.get("max_issue_cycles"), int)
+            else None
+        )
+        remaining_issue_cycles = (
+            issue_entry.get("remaining_issue_cycles")
+            if isinstance(issue_entry.get("remaining_issue_cycles"), int)
+            else None
+        )
+        post_review_action = (
+            issue_entry.get("post_review_action")
+            if isinstance(issue_entry.get("post_review_action"), str)
+            else None
+        )
+        post_review_target_cycle = (
+            issue_entry.get("post_review_target_cycle")
+            if isinstance(issue_entry.get("post_review_target_cycle"), int)
+            else None
+        )
+    acceptance_criteria_items = tuple(
+        active_acceptance_criteria_items(acceptance_records)
+    )
     acceptance_completed = sum(1 for item in acceptance_criteria_items if item.checked)
     issue_heading = None
     issue_title = None
@@ -353,6 +408,14 @@ def _startup_recovery_planned_entry(
         acceptance_completed=acceptance_completed,
         acceptance_total=len(acceptance_criteria_items),
         acceptance_criteria_items=acceptance_criteria_items,
+        acceptance_records=acceptance_records,
+        has_persisted_acceptance_state=has_persisted_acceptance_state,
+        acceptance_issue_status=acceptance_issue_status,
+        current_issue_cycle=current_issue_cycle,
+        max_issue_cycles=max_issue_cycles,
+        remaining_issue_cycles=remaining_issue_cycles,
+        post_review_action=post_review_action,
+        post_review_target_cycle=post_review_target_cycle,
     )
 
 
