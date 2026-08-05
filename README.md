@@ -98,26 +98,54 @@ and remote label lifecycle. It does not imply editing remote issue bodies.
 
 Provider notes:
 
-- Local Markdown provider uses real issue file as source of truth and editable workfile, plus optional `publish_result` to refresh harness-managed `Results` block.
+- Local Markdown provider uses real issue file as bootstrap input plus editable history surface, with optional `publish_result` to refresh harness-managed `Results` block.
 - GitHub provider config uses `repo`, optional `eligibility_labels`, optional `claim_label`/`done_label`, optional `publish_result`, optional `token_env`, and optional `api_base_url`.
 - Forgejo provider config uses `base_url`, `repo`, optional `eligibility_labels`, optional `claim_label`/`done_label`, optional `publish_result`, and optional `token_env`.
 - JIRA provider config uses `base_url`, `jql`, optional `eligibility_labels`, optional `claim_label`/`done_label`, optional `publish_result`, and auth env names such as `bearer_token_env`, `username_env`, and `token_env`.
 - `publish_result` stays off by default. When enabled, local providers update one managed `Results` block, and GitHub, Forgejo, and JIRA post one idempotent completion comment after review succeeds.
 - Remote providers are read-only except completion comments and claim/done label updates. Jeeves never edits remote body, description, status, assignees, transitions, or similar fields.
 - GitHub and Forgejo skip pull requests. All remote providers skip issues already carrying claim or done label.
-- If selected issue has no parseable acceptance criteria, Jeeves synthesizes local `Acceptance criteria` in workfile so loop still has checklist. Remote source ticket stays unchanged.
+- If selected issue has no parseable acceptance criteria, Jeeves synthesizes local `Acceptance criteria` in workfile during bootstrap so loop still has checklist. Remote source ticket stays unchanged.
 - GitHub, Forgejo, and JIRA use provider-backed workfiles under `.jeeves/github-issues/...`, `.jeeves/forgejo-issues/...`, and `.jeeves/jira-issues/...`. `--dry-run` prints planned `Workfile:` path, and TUI task details show same path.
 - Label lifecycle: success removes claim label and adds done label; failure or interruption leaves claim label in place; `--dry-run` never mutates labels; `--resume` continues from recorded provider-backed workfile and existing claim only when remote state still matches safe resume checks.
 Common options:
 
 - `--model MODEL` to choose opencode model.
 - `--config PATH --provider NAME` to select one named provider definition.
+- `--max-issue-cycles N` to cap full implementation/review passes for one issue. First pass is cycle `1`.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.
 - `--worktree-dir PATH` to run each issue in isolated git worktree.
 
 Use `./jeeves.py --help` for full option reference.
+
+## Acceptance State And Cycles
+
+Jeeves now treats acceptance criteria as harness-owned runtime state after one
+bootstrap read from issue text.
+
+- At issue start, Jeeves parses `Acceptance criteria` from selected issue or synthesizes them once when missing.
+- After that bootstrap, authoritative checklist lives in Jeeves manifest state, not in provider-backed workfile markdown or remote issue body.
+- Implementation and review stages should read and update acceptance through Jeeves-provided MCP tools such as `acceptance_list`, `acceptance_summary`, `acceptance_check`, and `acceptance_add`.
+- Workfile markdown still matters for human-readable plan and results history, but checkbox edits after run start do not replace persisted acceptance state.
+- `--resume` continues from persisted harness state for acceptance and cycle counts; it does not re-bootstrap from latest provider/body/workfile markdown.
+
+After each review, Jeeves checks persisted acceptance state.
+
+- If no criteria remain open, issue finishes normally.
+- If criteria remain open, Jeeves automatically starts another implementation/review cycle for same issue.
+- `--max-issue-cycles` limits those full passes per issue. First implementation/review pass counts as cycle `1`.
+- If cap is reached and criteria still remain open, Jeeves stops with error and leaves issue unfinished. It does not mark issue done or publish successful completion for that issue.
+
+Jeeves injects its acceptance MCP server through per-run inline
+`OPENCODE_CONFIG_CONTENT` instead of relying on repo-installed custom tools or
+OpenCode-managed local MCP processes.
+
+- Inline injection keeps setup repo-agnostic for local and remote providers.
+- Remote HTTP MCP keeps server owned by Jeeves, which makes per-run lifecycle and resume behavior predictable.
+- Injected config stays narrowly scoped to Jeeves-owned runtime overrides instead of requiring persistent `opencode.json` edits.
+- This MCP integration currently covers acceptance-state management only. Broader harness-via-tools migration is future work.
 
 ## Issue Format
 
@@ -143,7 +171,8 @@ Minimal shape:
 
 Contributor workflow in this repo uses one issue per file under `docs/issues/`.
 If local issue lacks parseable acceptance criteria, Jeeves adds synthetic local
-criteria to issue file before work starts.
+criteria to issue file before work starts, then tracks completion in harness
+state for rest of run.
 
 ## Built-In Instructions
 

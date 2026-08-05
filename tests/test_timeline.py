@@ -154,6 +154,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     assert timeline[1]["stage_name"] == "implementation"
     assert timeline[1]["payload"] == {
         "attempt_number": 1,
+        "cycle_number": 1,
         "prompt_snapshot_path": "iteration-003-implement.prompt.md",
         "raw_output_path": "iteration-003-implement.output",
     }
@@ -167,6 +168,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     }
     assert timeline[4]["payload"] == {
         "validator": "quality_gate",
+        "cycle_number": 1,
         "command": "poetry run pytest",
         "stdout_path": "iteration-003-quality-gate-01.stdout",
         "stderr_path": "iteration-003-quality-gate-01.stderr",

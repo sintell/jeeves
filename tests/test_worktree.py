@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from jeeves_core.agent.types import AgentRequest, AgentResult
 from jeeves_core.config import (
     Config,
@@ -12,6 +14,7 @@ from jeeves_core.config import (
     RuntimeConfig,
     WorktreeConfig,
 )
+from jeeves_core.errors import JeevesExit
 from jeeves_core.issue_identity import issue_identity_key
 from jeeves_core.issue_locks import IssueLockOwner
 from jeeves_core.issue_work import IssueWorkContext
@@ -214,16 +217,17 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
 
         os.chdir(repo)
         with LogWriter(tmp_path / "jeeves.log") as log:
-            run_iteration(
-                config,
-                log,
-                artifact_dir,
-                backend,
-                1,
-                issue_file,
-                issue_text,
-                manifest,
-            )
+            with pytest.raises(JeevesExit) as exc_info:
+                run_iteration(
+                    config,
+                    log,
+                    artifact_dir,
+                    backend,
+                    1,
+                    issue_file,
+                    issue_text,
+                    manifest,
+                )
     finally:
         import os
 
@@ -247,6 +251,7 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
         issue_entry["worktree_branch"]
         == "issue-029-add-isolated-git-worktree-execution"
     )
+    assert exc_info.value.details.classification == "issue_cycle_limit_reached"
     assert issue_entry["original_issue_file"].endswith(
         "docs/issues/029-add-isolated-git-worktree-execution.md"
     )
