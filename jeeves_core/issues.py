@@ -554,6 +554,56 @@ def active_acceptance_criteria_items(
     )
 
 
+def add_acceptance_criterion_record(
+    existing_records: tuple[AcceptanceCriterionRecord, ...],
+    *,
+    text: str,
+    issue_status: str | None = None,
+) -> tuple[AcceptanceCriterionRecord, ...]:
+    normalized_text = text.strip()
+    if not normalized_text:
+        raise ValueError("acceptance criterion text must be non-empty")
+    return (
+        *existing_records,
+        AcceptanceCriterionRecord(
+            id=_next_acceptance_record_id(existing_records),
+            text=normalized_text,
+            checked=False,
+            kind=_acceptance_kind(normalized_text, issue_status=issue_status),
+            origin="model_update",
+        ),
+    )
+
+
+def update_acceptance_criterion_record(
+    existing_records: tuple[AcceptanceCriterionRecord, ...],
+    criterion_id: str,
+    *,
+    checked: bool | None = None,
+    state: AcceptanceCriterionState | None = None,
+) -> tuple[AcceptanceCriterionRecord, ...]:
+    updated_records: list[AcceptanceCriterionRecord] = []
+    found = False
+    for record in existing_records:
+        if record.id != criterion_id:
+            updated_records.append(record)
+            continue
+        found = True
+        updated_records.append(
+            AcceptanceCriterionRecord(
+                id=record.id,
+                text=record.text,
+                checked=record.checked if checked is None else checked,
+                kind=record.kind,
+                origin=record.origin,
+                state=record.state if state is None else state,
+            )
+        )
+    if not found:
+        raise ValueError(f"acceptance criterion not found: {criterion_id}")
+    return tuple(updated_records)
+
+
 def manifest_acceptance_criteria_records(
     acceptance_state: object,
     *,

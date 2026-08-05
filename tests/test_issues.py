@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import asyncio
+import socket
 import textwrap
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
+from jeeves_core.acceptance_mcp import (
+    LocalHttpMcpRuntime,
+    ManifestAcceptanceStateService,
+    build_acceptance_mcp_server,
+)
 from jeeves_core.config import (
     ForgejoIssueSourceConfig,
     GitHubIssueSourceConfig,
@@ -57,6 +65,7 @@ from jeeves_core.provider_http import (
     ProviderHttpError,
     build_provider_url,
 )
+from jeeves_core.run_manifest import RunManifest
 
 
 def write_issues(tmp_path: Path, content: str) -> Path:
@@ -129,6 +138,209 @@ def test_local_issue_ref_uses_file_and_issue_number_not_title(tmp_path: Path) ->
     assert second.native_issue_id == "83"
     assert first.stable_key == second.stable_key
     assert first.provider_source == str(issue_file.resolve())
+
+
+def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) -> None:
+    issue_file = write_issue_file(
+        tmp_path / "106-issue.md",
+        """
+        # Issue 106: Expose acceptance state
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Ship HTTP MCP server
+          - [ ] Keep updates persisted in harness state
+        """,
+    )
+    original_issue_text = issue_file.read_text(encoding="utf-8")
+    parsed_issue = parse_issue_sections(issue_file)[0]
+    records = bootstrap_acceptance_criteria_records(
+        parsed_issue.acceptance_criteria_items,
+        origin="issue_markdown",
+        issue_status=parsed_issue.status,
+    )
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Expose acceptance state",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-106-http-mcp",
+        selected_commit="abc123",
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_records=records,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    server = build_acceptance_mcp_server(
+        ManifestAcceptanceStateService(manifest, issue_index)
+    )
+
+    async def exercise_tools() -> None:
+        def structured_content(result: object) -> object:
+            return cast(Any, result).structured_content
+
+        tools = await server.list_tools()
+        assert {tool.name for tool in tools} == {
+            "acceptance_list",
+            "acceptance_add",
+            "acceptance_complete",
+            "acceptance_reopen",
+            "acceptance_drop",
+            "acceptance_summary",
+        }
+
+        added = await server.call_tool(
+            "acceptance_add",
+            {"text": "[Review note] Keep tool responses compact"},
+        )
+        assert structured_content(added) == {
+            "id": "ac-0003",
+            "text": "[Review note] Keep tool responses compact",
+            "checked": False,
+            "kind": "review_note",
+            "state": "active",
+        }
+
+        completed = await server.call_tool(
+            "acceptance_complete",
+            {"criterion_id": "ac-0001"},
+        )
+        assert structured_content(completed) == {
+            "id": "ac-0001",
+            "text": "Ship HTTP MCP server",
+            "checked": True,
+            "kind": "implementation",
+            "state": "active",
+        }
+
+        reopened = await server.call_tool(
+            "acceptance_reopen",
+            {"criterion_id": "ac-0001"},
+        )
+        assert structured_content(reopened) == {
+            "id": "ac-0001",
+            "text": "Ship HTTP MCP server",
+            "checked": False,
+            "kind": "implementation",
+            "state": "active",
+        }
+
+        dropped = await server.call_tool(
+            "acceptance_drop",
+            {"criterion_id": "ac-0002"},
+        )
+        assert structured_content(dropped) == {
+            "id": "ac-0002",
+            "text": "Keep updates persisted in harness state",
+            "checked": False,
+            "kind": "implementation",
+            "state": "dropped",
+        }
+
+        listed = await server.call_tool("acceptance_list", {})
+        assert structured_content(listed) == {
+            "items": [
+                {
+                    "id": "ac-0001",
+                    "text": "Ship HTTP MCP server",
+                    "checked": False,
+                    "kind": "implementation",
+                    "state": "active",
+                },
+                {
+                    "id": "ac-0002",
+                    "text": "Keep updates persisted in harness state",
+                    "checked": False,
+                    "kind": "implementation",
+                    "state": "dropped",
+                },
+                {
+                    "id": "ac-0003",
+                    "text": "[Review note] Keep tool responses compact",
+                    "checked": False,
+                    "kind": "review_note",
+                    "state": "active",
+                },
+            ]
+        }
+
+        summary = await server.call_tool("acceptance_summary", {})
+        assert structured_content(summary) == {
+            "total": 2,
+            "completed": 0,
+            "open": 2,
+            "dropped": 1,
+            "review_notes": 1,
+        }
+
+    asyncio.run(exercise_tools())
+
+    assert issue_file.read_text(encoding="utf-8") == original_issue_text
+    assert [record.id for record in manifest.issue_acceptance_records(issue_index)] == [
+        "ac-0001",
+        "ac-0002",
+        "ac-0003",
+    ]
+
+
+def test_local_http_mcp_runtime_starts_on_localhost(tmp_path: Path) -> None:
+    issue_file = write_issue_file(
+        tmp_path / "106-runtime.md",
+        """
+        # Issue 106: Runtime test
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Start localhost runtime
+        """,
+    )
+    parsed_issue = parse_issue_sections(issue_file)[0]
+    records = bootstrap_acceptance_criteria_records(
+        parsed_issue.acceptance_criteria_items,
+        origin="issue_markdown",
+        issue_status=parsed_issue.status,
+    )
+    artifact_dir = tmp_path / "runtime-artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Runtime test",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-106-http-mcp",
+        selected_commit="abc123",
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_records=records,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    runtime = LocalHttpMcpRuntime(
+        build_acceptance_mcp_server(
+            ManifestAcceptanceStateService(manifest, issue_index)
+        )
+    )
+
+    try:
+        runtime.start()
+        assert runtime.url is not None
+        assert runtime.url.startswith("http://127.0.0.1:")
+        with socket.create_connection(("127.0.0.1", runtime.port), timeout=1):
+            pass
+    finally:
+        runtime.stop()
+    assert runtime.url is None
 
 
 def test_parse_issue_sections_returns_ordered_sections_with_exact_text(

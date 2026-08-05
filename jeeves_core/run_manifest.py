@@ -621,6 +621,20 @@ class RunManifest:
             ),
         )
 
+    def replace_issue_acceptance_records(
+        self,
+        issue_index: int,
+        acceptance_records: tuple[AcceptanceCriterionRecord, ...],
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["acceptance_state"] = _serialize_acceptance_records(
+            acceptance_records
+        )
+        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
+            active_acceptance_criteria_items(acceptance_records)
+        )
+        self._write()
+
     def emit_timeline_event(
         self,
         *,

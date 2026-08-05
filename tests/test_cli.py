@@ -4104,6 +4104,182 @@ def add_open_review_note(issue_file: Path, text: str) -> None:
     issue_file.write_text(updated_text, encoding="utf-8")
 
 
+def test_run_iteration_stops_acceptance_mcp_runtime_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "106-success.md"
+    issue_file.write_text(
+        "# Issue 106: Success path\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Keep runtime alive through review\n",
+        encoding="utf-8",
+    )
+    backend = FakeBackend(
+        [],
+        [
+            implementation_report_text("Success path", branch="issue-106"),
+            review_report_text("Success path"),
+        ],
+        on_run=lambda: mark_first_acceptance_completed(issue_file),
+    )
+    runtime_events: list[tuple[str, int]] = []
+
+    @contextmanager
+    def fake_runtime(
+        manifest: RunManifest, issue_index: int
+    ) -> Iterator[object]:
+        assert manifest.issue_acceptance_records(issue_index)
+        runtime_events.append(("start", issue_index))
+        try:
+            yield object()
+        finally:
+            runtime_events.append(("stop", issue_index))
+
+    monkeypatch.setattr(loop_module, "start_acceptance_mcp_runtime", fake_runtime)
+    artifact_dir = tmp_path / "artifacts-success"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "success.log") as log:
+        assert run_iteration(
+            make_config(issues_file=issue_file, issues_dir=None),
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_file.read_text(encoding="utf-8"),
+            manifest=manifest,
+        )
+
+    assert runtime_events == [("start", 0), ("stop", 0)]
+
+
+def test_run_iteration_stops_acceptance_mcp_runtime_after_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "106-failure.md"
+    issue_file.write_text(
+        "# Issue 106: Failure path\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Stop runtime on backend failure\n",
+        encoding="utf-8",
+    )
+    runtime_events: list[tuple[str, int]] = []
+
+    class FailingBackend:
+        def run(self, _request: AgentRequest) -> AgentResult:
+            raise RuntimeError("boom")
+
+    @contextmanager
+    def fake_runtime(
+        _manifest: RunManifest, issue_index: int
+    ) -> Iterator[object]:
+        runtime_events.append(("start", issue_index))
+        try:
+            yield object()
+        finally:
+            runtime_events.append(("stop", issue_index))
+
+    monkeypatch.setattr(loop_module, "start_acceptance_mcp_runtime", fake_runtime)
+    artifact_dir = tmp_path / "artifacts-failure"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "failure.log") as log, pytest.raises(RuntimeError):
+        run_iteration(
+            make_config(issues_file=issue_file, issues_dir=None),
+            log,
+            tmp_path,
+            FailingBackend(),
+            1,
+            issue_file,
+            issue_file.read_text(encoding="utf-8"),
+            manifest=manifest,
+        )
+
+    assert runtime_events == [("start", 0), ("stop", 0)]
+
+
+def test_run_iteration_stops_acceptance_mcp_runtime_after_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    issue_file = tmp_path / "106-cancel.md"
+    issue_file.write_text(
+        "# Issue 106: Cancel path\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Stop runtime on cancellation\n",
+        encoding="utf-8",
+    )
+    runtime_events: list[tuple[str, int]] = []
+
+    class InterruptingBackend:
+        def run(self, _request: AgentRequest) -> AgentResult:
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def fake_runtime(
+        _manifest: RunManifest, issue_index: int
+    ) -> Iterator[object]:
+        runtime_events.append(("start", issue_index))
+        try:
+            yield object()
+        finally:
+            runtime_events.append(("stop", issue_index))
+
+    monkeypatch.setattr(loop_module, "start_acceptance_mcp_runtime", fake_runtime)
+    artifact_dir = tmp_path / "artifacts-cancel"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+
+    with LogWriter(tmp_path / "cancel.log") as log, pytest.raises(InterruptedRunError):
+        run_iteration(
+            make_config(issues_file=issue_file, issues_dir=None),
+            log,
+            tmp_path,
+            InterruptingBackend(),
+            1,
+            issue_file,
+            issue_file.read_text(encoding="utf-8"),
+            manifest=manifest,
+        )
+
+    assert runtime_events == [("start", 0), ("stop", 0)]
+
+
 class CollectingObserver:
     def __init__(self) -> None:
         self.events: list[HarnessEvent] = []

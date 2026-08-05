@@ -8,15 +8,15 @@
 - **What to build**: Add a Jeeves-managed HTTP MCP server that exposes acceptance-state tools backed by the persisted harness state. Use an MCP server library rather than hand-rolling protocol, schema, and HTTP transport plumbing. The server should run per Jeeves process, bind only to localhost, and serve a minimal acceptance-focused toolset that implementation and review stages can call safely.
 - **Configuration**: No user-facing toggle in this issue. The HTTP MCP server should be an internal Jeeves runtime component. It should be ready to be enabled through runner-specific config injection in a later issue.
 - **Nuances**: Prefer the official Python `mcp` SDK so the transport, tool schema, and request handling stay small and standard. Tool responses must stay compact because MCP tool definitions and outputs consume model context. The server must not invent its own persistence model; it should delegate all reads and writes to the harness acceptance-state service from Issue 105. Keep the initial tool surface narrow: list, add, complete, reopen, drop, and summary are enough. Design the server lifecycle so cancellation, teardown, and failed backend runs stop the local HTTP listener cleanly.
-- **Action plan**: Add the Python MCP SDK dependency; implement a Jeeves MCP server wrapper around the acceptance-state service with localhost-only HTTP serving; expose the minimal acceptance tools with concise schemas and outputs; integrate startup and teardown into harness runtime components without yet wiring the server into OpenCode execution; add direct tests for tool handlers and server lifecycle; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**:
+- **Action plan**: Reuse `mcp` dependency already added; add manifest-backed acceptance-state mutation helpers plus a localhost-only Jeeves HTTP MCP runtime; expose compact `acceptance_list`, `acceptance_add`, `acceptance_complete`, `acceptance_reopen`, `acceptance_drop`, and `acceptance_summary` tools that read and write only persisted acceptance records in the manifest; start and stop that runtime around selected-issue execution and resume paths without injecting it into OpenCode yet; cover direct tool mutation plus cleanup on success, failure, and cancellation; then run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added `jeeves_core.acceptance_mcp` with a localhost-only HTTP MCP runtime built on Python `mcp` SDK plus manifest-backed acceptance-state tools for list/add/complete/reopen/drop/summary. Added manifest record-replacement and acceptance mutation helpers so MCP handlers update persisted harness acceptance state without editing issue markdown directly. Wired runtime startup and teardown around selected-issue execution so success, failure, and cancellation all stop the listener cleanly. Passed `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] The repo depends on an MCP server library instead of custom protocol and HTTP utility code.
-  - [ ] Jeeves can start a localhost-only HTTP MCP server backed by the harness acceptance-state service.
-  - [ ] The server exposes acceptance list, add, complete, reopen, drop, and summary tools.
-  - [ ] Tool handlers mutate persisted acceptance state rather than editing provider or workfile markdown directly.
-  - [ ] Server lifecycle is cleaned up on normal completion, failure, and cancellation.
-  - [ ] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The repo depends on an MCP server library instead of custom protocol and HTTP utility code.
+  - [x] Jeeves can start a localhost-only HTTP MCP server backed by the harness acceptance-state service.
+  - [x] The server exposes acceptance list, add, complete, reopen, drop, and summary tools.
+  - [x] Tool handlers mutate persisted acceptance state rather than editing provider or workfile markdown directly.
+  - [x] Server lifecycle is cleaned up on normal completion, failure, and cancellation.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not inject this MCP server into OpenCode yet. Do not migrate non-acceptance harness interactions to MCP in this issue.
