@@ -5382,9 +5382,17 @@ def test_run_iteration_reloads_issue_section_before_review(
             1,
             issue_file,
             issue_text,
-        )
+    )
 
     assert issue_text in requests[0].prompt
+    assert (
+        "Use `acceptance_list` and `acceptance_summary`\n"
+        "as authoritative checklist" in requests[0].prompt
+    )
+    assert (
+        "creating new review follow-up criteria through `acceptance_add`"
+        in requests[1].prompt
+    )
     assert "- **Results**: implementation updated issue file" in requests[1].prompt
     assert "- **Results**: implementation updated issue file" not in requests[0].prompt
 

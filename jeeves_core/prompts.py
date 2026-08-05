@@ -89,25 +89,33 @@ def build_review_prompt(work_context: IssueWorkContext, issue_text: str) -> str:
                 "and relevant surrounding code."
             ),
             (
-                "Report high and medium priority issues as unchecked acceptance "
-                "criteria in the same issue section."
+                "Read harness-owned acceptance state with `acceptance_list` or "
+                "`acceptance_summary` before substantial review work starts."
             ),
             (
-                "Mirror every still-open acceptance criterion into `todowrite` "
-                "before substantial review work starts, and mark each todo "
-                "completed only when that exact criterion has actually been "
-                "handled."
+                "Use acceptance MCP tools as authoritative checklist: mirror "
+                "every still-open criterion into `todowrite` before substantial "
+                "review work starts, and mark each todo completed only when that "
+                "exact criterion has actually been handled."
             ),
             (
-                "Each added acceptance criterion must be marked as a review note "
-                "and be directly actionable, using this format:"
+                "Report high and medium priority issues by creating new review "
+                "follow-up criteria through `acceptance_add`, not by relying on "
+                "markdown-only unchecked bullets."
+            ),
+            (
+                "Each added criterion must be a directly actionable review note; "
+                "if local markdown history needs to reflect it, use this format:"
             ),
             "- [ ] [Review note] <fix needed>",
             (
                 "Do not add low priority issues, nits, style-only comments, or "
                 "praise as acceptance criteria."
             ),
-            "Add a short gist from review comments to the issue Results field.",
+            (
+                "Update only human-readable history in markdown, such as short "
+                "gist in issue Results field."
+            ),
             (
                 "If there are no high or medium priority issues, add 'Review notes: "
                 "none' to Results and add no acceptance criteria."

@@ -56,7 +56,9 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
     prompt = build_review_prompt(local_issue_work_context(issue_file), issue_text)
 
     assert "Review only the latest commit on the current branch (HEAD)." in prompt
-    assert "Mirror every still-open acceptance criterion into `todowrite`" in prompt
+    assert "`acceptance_list` or `acceptance_summary`" in prompt
+    assert "Use acceptance MCP tools as authoritative checklist" in prompt
+    assert "creating new review follow-up criteria through `acceptance_add`" in prompt
     assert "- [ ] [Review note] <fix needed>" in prompt
     assert f"Issue file path: {issue_file}" in prompt
     assert issue_text in prompt
@@ -64,15 +66,24 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
     assert REVIEW_REPORT_PREFIXES == ("Reviewed issue",)
 
 
-def test_default_instructions_require_acceptance_criteria_in_todo_list() -> None:
+def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> None:
     from jeeves_core.instructions import DEFAULT_INSTRUCTIONS
 
     assert (
-        "Mirror every still-open acceptance criterion into the active `todowrite`"
+        "Use `acceptance_list` and `acceptance_summary`\n"
+        "as authoritative checklist"
         in DEFAULT_INSTRUCTIONS
     )
     assert (
-        "mark them completed as soon as the corresponding criterion is"
+        "mirror every still-open criterion into active\n`todowrite` list"
+        in DEFAULT_INSTRUCTIONS
+    )
+    assert (
+        "Only mutate acceptance state through acceptance MCP tools"
+        in DEFAULT_INSTRUCTIONS
+    )
+    assert (
+        "Do not treat markdown\ncheckboxes in issue/workfile as source of truth."
         in DEFAULT_INSTRUCTIONS
     )
 

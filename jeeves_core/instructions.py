@@ -33,10 +33,15 @@ Work in 3 phases: Planning, Building, Reflecting.
 
 Read selected issue, relevant docs, relevant code before edit.
 
-Mirror every still-open acceptance criterion into the active `todowrite`
-list before substantial work starts. Keep those todo items synced with real
-progress and mark them completed as soon as the corresponding criterion is
-actually handled; do not mark them done early.
+Read harness-owned acceptance state through acceptance MCP tools before
+substantial work starts. Use `acceptance_list` and `acceptance_summary`
+as authoritative checklist, mirror every still-open criterion into active
+`todowrite` list, and keep those todo items synced with real progress.
+Only mutate acceptance state through acceptance MCP tools: use
+`acceptance_add` for new criteria, `acceptance_complete` only when
+criterion is actually satisfied, and `acceptance_reopen` or
+`acceptance_drop` when state truly changes. Do not treat markdown
+checkboxes in issue/workfile as source of truth.
 
 Plan priority:
 
@@ -54,6 +59,8 @@ Update selected issue in issue file:
 
 Action plan short, concrete. Include intended implementation, main
 integration points, uncertainty to resolve, quality gates to run.
+Limit markdown edits to human-readable planning/history such as `Action
+plan`.
 
 ## Phase 2: Building
 
@@ -103,11 +110,12 @@ Update selected issue in issue file:
 Results brief. State actual work done: implementation details,
 docs/config updates, quality gates passed.
 
-Mark completed acceptance criteria checked.
-
-Keep the `todowrite` list aligned with acceptance criteria during this
-phase too: once an acceptance criterion is actually satisfied and checked in
-the issue, mark the matching todo item completed in the same work loop.
+Keep acceptance MCP records authoritative during this phase too: once an
+criterion is actually satisfied and updated through acceptance tools,
+mark matching todo item completed in same work loop. Keep issue/workfile
+markdown edits limited to human-readable history such as `Results`; do
+not rely on markdown checkbox edits for authoritative acceptance
+tracking.
 
 If the only remaining unchecked acceptance criteria are marked
 `[Review note]`, the base task is already complete. Treat current
