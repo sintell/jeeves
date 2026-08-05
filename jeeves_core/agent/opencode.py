@@ -86,19 +86,32 @@ def build_opencode_command(
     ]
 
 
-def build_opencode_config_content(*, model: str, acceptance_mcp_url: str) -> str:
-    return json.dumps(
-        {
-            "$schema": "https://opencode.ai/config.json",
-            "model": model,
-            "mcp": {
-                JEEVES_ACCEPTANCE_MCP_NAME: {
-                    "type": "remote",
-                    "url": acceptance_mcp_url,
-                }
-            },
-        }
-    )
+def build_opencode_config_content(
+    *,
+    model: str,
+    acceptance_mcp_url: str,
+    existing_config_content: str | None = None,
+) -> str:
+    config: dict[str, object] = {}
+    if existing_config_content:
+        parsed_config = json.loads(existing_config_content)
+        if isinstance(parsed_config, dict):
+            config = parsed_config.copy()
+
+    merged_mcp: dict[str, object] = {}
+    existing_mcp = config.get("mcp")
+    if isinstance(existing_mcp, dict):
+        merged_mcp.update(existing_mcp)
+
+    merged_mcp[JEEVES_ACCEPTANCE_MCP_NAME] = {
+        "type": "remote",
+        "url": acceptance_mcp_url,
+    }
+
+    config["$schema"] = config.get("$schema", "https://opencode.ai/config.json")
+    config["model"] = model
+    config["mcp"] = merged_mcp
+    return json.dumps(config)
 
 
 @dataclass
@@ -546,6 +559,7 @@ class OpenCodeRunner:
             env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
                 model=self._opencode_config.model,
                 acceptance_mcp_url=self._acceptance_mcp_url,
+                existing_config_content=env.get("OPENCODE_CONFIG_CONTENT"),
             )
         return env
 
