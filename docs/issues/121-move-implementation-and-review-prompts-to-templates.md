@@ -1,22 +1,22 @@
 # Issue 121: Move implementation and review prompts to templates
 
 - **Type**: Refactor
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 120
 - **Problem**: The current implementation and review prompts live in `jeeves_core/execution/prompts.py`. That keeps important model-facing instructions hidden inside Python string assembly and makes prompt review harder than ordinary code review.
 - **What to build**: Move the existing implementation and review stage prompts into `.md.j2` templates rendered through the prompt renderer from Issue 120. Keep prompt semantics the same while making the prompt bodies visible, reviewable, and editable as standalone files.
 - **Action plan**: Move implementation and review prompt bodies into stage templates with shared issue-context/remote-rule partials, update `prompts.py` to build render context and call renderer only, extend renderer as needed for template includes, then update prompt tests to assert rendered output and run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Moved implementation and review stage prompt bodies into `jeeves_core/execution/prompt_templates/implementation.md.j2` and `review.md.j2`, factored shared issue-context and remote-provider lines into partial templates, and reduced `jeeves_core/execution/prompts.py` to prompt-context assembly plus renderer calls. Extended prompt rendering to support template includes, updated prompt tests to assert rendered template output, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Moved implementation and review stage prompt bodies into `jeeves_core/execution/prompt_templates/implementation.md.j2` and `review.md.j2`, factored shared issue-context and remote-provider lines into partial templates, and reduced `jeeves_core/execution/prompts.py` to prompt-context assembly plus renderer calls. Extended prompt rendering to support template includes, updated prompt tests to assert rendered template output, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Decomposition check**: This issue deliberately migrates only existing prompts. Recovery paragraphs, planning prompts, commit-message prompts, and PR prompts are added by later feature issues so prompt migration can be validated independently.
 - **Nuances**: Preserve the current local-vs-remote provider instructions, acceptance MCP instructions, report format requirements, and issue-work-context lines. Avoid introducing compatibility wrapper prompts or duplicate Python prompt builders; after this issue, prompt content should have one source of truth in templates.
 - **Acceptance criteria**:
-  - [ ] The implementation prompt body lives in `jeeves_core/execution/prompt_templates/implementation.md.j2` or an equivalent template file.
-  - [ ] The review prompt body lives in `jeeves_core/execution/prompt_templates/review.md.j2` or an equivalent template file.
-  - [ ] Shared prompt fragments such as issue context and remote-provider rules are factored into partial templates when that reduces duplication.
-  - [ ] Existing tests that assert implementation or review prompt content are updated to inspect rendered templates rather than Python string builders.
-  - [ ] Implementation and review prompt snapshots remain functionally equivalent to the pre-template prompts except for intentional whitespace cleanup.
-  - [ ] `jeeves_core/execution/prompts.py` is reduced to prompt context construction and renderer calls, or removed if it becomes unnecessary.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The implementation prompt body lives in `jeeves_core/execution/prompt_templates/implementation.md.j2` or an equivalent template file.
+  - [x] The review prompt body lives in `jeeves_core/execution/prompt_templates/review.md.j2` or an equivalent template file.
+  - [x] Shared prompt fragments such as issue context and remote-provider rules are factored into partial templates when that reduces duplication.
+  - [x] Existing tests that assert implementation or review prompt content are updated to inspect rendered templates rather than Python string builders.
+  - [x] Implementation and review prompt snapshots remain functionally equivalent to the pre-template prompts except for intentional whitespace cleanup.
+  - [x] `jeeves_core/execution/prompts.py` is reduced to prompt context construction and renderer calls, or removed if it becomes unnecessary.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change implementation/review stage semantics. Do not add recovery prompts or pre-commit review semantics in this issue.
