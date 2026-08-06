@@ -1,0 +1,22 @@
+# Issue 120: Introduce editable Jinja prompt renderer
+
+- **Type**: Refactor
+- **Status**: Done
+- **Priority**: Next
+- **Problem**: Stage prompts are currently embedded in Python functions, which makes them hard to review, edit by hand, diff as prompt assets, or reuse across recovery paths. As the execution pipeline grows to include planning, implementation, review, commit-message generation, and PR text generation, prompt strings in long Python files will become an avoidable source of coupling.
+- **What to build**: Add a small prompt-rendering layer based on Jinja2 templates stored as package resources under `jeeves_core/execution/prompt_templates/`. The renderer should load templates with `importlib.resources`, render them with `StrictUndefined`, and expose one clear API for stage runners to render prompts from typed context objects.
+- **Decomposition check**: This issue is only the templating foundation. Moving existing implementation/review prompts, adding recovery content, and adding new planning/commit/PR prompts are separate issues so the first change can be reviewed as infrastructure without behavior churn.
+- **Configuration**: Add `jinja2` as a normal runtime dependency. Do not add a user-facing config switch for template rendering in this issue.
+- **Action plan**: Add a focused `prompt_renderer` module backed by package-resource `.md.j2` templates and `StrictUndefined`, keep existing stage prompt builders unchanged for this infrastructure-only change, add focused renderer tests plus one minimal documented template asset, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Nuances**: Keep the template engine use deliberately simple: no custom filters unless needed by a migrated prompt, no dynamic template search paths outside package resources, and no silent missing-variable behavior. The package templates should be plain Markdown-like `.md.j2` files so humans can edit them directly.
+- **Acceptance criteria**:
+  - [ ] `pyproject.toml` includes Jinja2 as a runtime dependency.
+  - [ ] `jeeves_core/execution/prompt_renderer.py` or an equivalent focused module renders package-resource templates with `StrictUndefined`.
+  - [ ] `jeeves_core/execution/prompt_templates/` exists with at least one minimal template and a documented naming convention for stage prompts.
+  - [ ] Renderer tests cover successful rendering and failure on a missing template variable.
+  - [ ] No existing implementation or review prompt behavior changes in this issue.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Results**: Added runtime `jinja2` dependency plus lockfile updates, introduced `jeeves_core.execution.prompt_renderer.render_prompt_template()` backed by package-resource templates and `StrictUndefined`, and added `jeeves_core/execution/prompt_templates/` with a minimal `.md.j2` example plus documented `<stage-name>[-<variant>].md.j2` naming convention. Added focused renderer tests for successful rendering and missing-variable failure, kept existing `jeeves_core.execution.prompts` stage prompt builders unchanged in this infrastructure-only change, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Non-goals**: Do not redesign stage execution, resume behavior, or issue planning. Do not add workspace-specific template override paths yet.

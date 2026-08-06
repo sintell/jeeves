@@ -5,11 +5,13 @@ description = "Autonomous development loop CLI for markdown issue backlogs"
 authors = ["Jeeves contributors"]
 readme = "README.md"
 packages = [{ include = "jeeves_core" }]
+include = ["jeeves_core/execution/prompt_templates/*.md.j2"]
 
 [tool.poetry.dependencies]
 python = ">=3.10,<4.0"
 textual = "^8.2.8"
 mcp = "^2.0.0"
+jinja2 = "^3.1.6"
 
 [tool.poetry.scripts]
 jeeves = "jeeves_core.cli.main:main"
