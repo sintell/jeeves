@@ -1,0 +1,21 @@
+# Issue 115: Split execution loop into runtime submodules
+
+- **Type**: Refactor
+- **Status**: Done
+- **Blocked by**: Issue 113, Issue 114
+- **Problem**: `loop.py` is the largest file in the repo and mixes stage contracts, budget enforcement, quality-gate subprocess handling, planning helpers, resume validation, iteration execution, and top-level loop control. The result is too much abstraction in one place and poor local readability.
+- **What to build**: Split execution runtime logic under `jeeves_core/execution/` into focused modules such as `stages.py`, `quality_gates.py`, `resume.py`, `iteration.py`, `finalization.py`, and a smaller top-level `loop.py` facade.
+- **Nuances**: Keep orchestration boundaries clear. Lower-level helpers should not import the whole top-level loop module. Prefer one-way dependencies from high-level orchestration to lower-level execution helpers. It is acceptable for the top-level runtime facade to stay somewhat above the 300-line target if it remains a readable coordinator.
+- **Action plan**: Extract stage metadata, report validation, and stage helpers into `execution/stages.py`; move quality-gate subprocess and stage wrapper logic into `execution/quality_gates.py`; move resume validation plus post-review finalization helpers into `execution/resume.py` and `execution/finalization.py`; move iteration runner into `execution/iteration.py` with injected loop dependencies so `loop.py` stays thin and test patch points stay stable; run `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split runtime logic into `stages.py`, `quality_gates.py`, `resume.py`, `finalization.py`, and `iteration.py`; reduced `execution/loop.py` to facade/orchestration plus compatibility re-exports and dependency syncing for existing tests; all planned gates passed: `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] Execution runtime code lives under `jeeves_core/execution/`.
+  - [x] Stage definitions are separated from iteration and loop orchestration.
+  - [x] Quality-gate subprocess logic is separated from general loop control.
+  - [x] Resume validation and resume execution logic are separated from normal iteration flow.
+  - [x] Post-review publication/completion logic is separated from stage execution.
+  - [x] No single execution module remains a multi-thousand-line dependency hub.
+  - [x] `poetry run pytest tests/test_cli.py tests/test_issues.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change stage semantics, retry rules, or issue-selection behavior in this issue.
