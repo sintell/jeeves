@@ -53,6 +53,7 @@ StageState = Literal[
     "selected",
     "implementation_running",
     "implementation_done",
+    "review_skipped",
     "review_running",
     "review_done",
     "failed",
@@ -66,7 +67,10 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
     "implementation_running": frozenset(
         {"implementation_done", "failed", "interrupted"}
     ),
-    "implementation_done": frozenset({"review_running", "failed", "interrupted"}),
+    "implementation_done": frozenset(
+        {"review_skipped", "review_running", "failed", "interrupted"}
+    ),
+    "review_skipped": frozenset({"failed", "interrupted"}),
     "review_running": frozenset({"review_done", "failed", "interrupted"}),
     "review_done": frozenset({"implementation_running", "failed", "interrupted"}),
     "failed": frozenset(),

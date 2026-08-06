@@ -75,7 +75,8 @@ def build_completion_publication(
     implementation_report = _parsed_stage_report(
         manifest, issue_index, "implementation"
     )
-    review_report = _parsed_stage_report(manifest, issue_index, "review")
+    review_status = issue_entry.get("review_status")
+    review_skip_reason = issue_entry.get("review_skip_reason")
     implementation_commit = issue_entry.get("implementation_commit")
     if not isinstance(implementation_commit, str) or not implementation_commit:
         implementation_commit = implementation_report.get("commit")
@@ -86,14 +87,29 @@ def build_completion_publication(
         value = report.get(field_name)
         return value if isinstance(value, str) and value else "none"
 
+    review_findings = "none"
+    review_notes = "none"
+    if review_status == "skipped":
+        skip_reason = (
+            review_skip_reason
+            if isinstance(review_skip_reason, str) and review_skip_reason
+            else "review skipped after implementation"
+        )
+        review_findings = f"not run ({skip_reason})"
+        review_notes = f"not run ({skip_reason})"
+    else:
+        review_report = _parsed_stage_report(manifest, issue_index, "review")
+        review_findings = field_text(review_report, "findings")
+        review_notes = field_text(review_report, "review_notes")
+
     return CompletionPublication(
         task_key=implementation_commit,
         implementation_commit=implementation_commit,
         quality_gates=field_text(implementation_report, "quality_gates"),
         assumptions=field_text(implementation_report, "assumptions"),
         follow_up=field_text(implementation_report, "follow_up"),
-        review_findings=field_text(review_report, "findings"),
-        review_notes=field_text(review_report, "review_notes"),
+        review_findings=review_findings,
+        review_notes=review_notes,
     )
 
 
@@ -179,6 +195,73 @@ def finalize_issue_after_review(
             classification="issue_publication_failed",
             issue_title=issue_title,
             stage="review",
+        )
+    manifest.clear_post_review_action(issue_index)
+
+
+def finalize_issue_after_skipped_review(
+    *,
+    config: Config,
+    log: LogWriter,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_title: str,
+    issue_file: Path,
+    stage_issue_text: str,
+    lifecycle: IssueLifecycle,
+    provider_request_error_message: Callable[[Config, ProviderHttpError], str],
+) -> None:
+    action = manifest.issue_post_review_action(issue_index)
+    if action not in FINALIZATION_POST_REVIEW_ACTIONS:
+        action = "publish_result"
+        manifest.record_post_review_action(issue_index, action=action)
+    try:
+        if action == "publish_result":
+            publish_issue_after_review(
+                config=config,
+                log=log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=issue_title,
+                lifecycle=lifecycle,
+            )
+            manifest.record_post_review_action(issue_index, action="complete_issue")
+        complete_issue_after_review(
+            IssueSelection(
+                issue_file=issue_file,
+                text=stage_issue_text,
+                lifecycle=lifecycle,
+            )
+        )
+    except ProviderHttpError as error:
+        log.line(
+            "Provider result publication failed after skipped review: "
+            f"classification={error.classification} message={error.message!r}"
+        )
+        die(
+            provider_request_error_message(config, error),
+            classification=error.classification,
+            issue_title=issue_title,
+            stage="implementation",
+        )
+    except IssueLifecycleError as error:
+        log.line(
+            "Provider finalization failed after skipped review: "
+            f"classification={error.classification} message={error.message!r}"
+        )
+        die(
+            error.message,
+            classification=error.classification,
+            issue_title=issue_title,
+            stage="implementation",
+        )
+    except OSError as error:
+        log.line(f"Local result publication failed after skipped review: {error}")
+        die(
+            f"failed to publish completion result: {error}",
+            classification="issue_publication_failed",
+            issue_title=issue_title,
+            stage="implementation",
         )
     manifest.clear_post_review_action(issue_index)
 

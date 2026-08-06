@@ -23,6 +23,7 @@ from jeeves_core.execution.finalization import (
     FINALIZATION_POST_REVIEW_ACTIONS,
     PostReviewAction,
     finalize_issue_after_review,
+    finalize_issue_after_skipped_review,
     issue_cycle_exhaustion_message,
     issue_open_acceptance_count,
     refresh_manifest_issue_acceptance_criteria,
@@ -692,6 +693,20 @@ def run_selected_iteration(
                 issue_title=selected_issue_title,
                 target_cycle=post_review_target_cycle,
             )
+    elif state_before_resume == "review_skipped":
+        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+            finalize_issue_after_skipped_review(
+                config=config,
+                log=log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=selected_issue_title,
+                issue_file=issue_file,
+                stage_issue_text=stage_issue_text,
+                lifecycle=lifecycle,
+                provider_request_error_message=provider_request_error_message,
+            )
+            return
 
     if (
         state_before_resume == "implementation_done"
@@ -803,6 +818,52 @@ def run_selected_iteration(
                         state_machine.transition(
                             completed_stage_state(spec), stage_name=spec.name
                         )
+                        if spec.name == "implementation":
+                            implementation_commit = manifest.selected_issues[
+                                issue_index
+                            ].get("implementation_commit")
+                            has_acceptance_state = bool(
+                                manifest.issue_acceptance_records(issue_index)
+                            )
+                            open_count = issue_open_acceptance_count(
+                                manifest, issue_index
+                            )
+                            if (
+                                isinstance(implementation_commit, str)
+                                and implementation_commit
+                                and has_acceptance_state
+                                and open_count == 0
+                            ):
+                                skip_reason = (
+                                    "review skipped after implementation commit "
+                                    "because quality gates passed and acceptance "
+                                    "state is complete"
+                                )
+                                manifest.record_review_skipped(
+                                    issue_index,
+                                    reason=skip_reason,
+                                    implementation_commit=implementation_commit,
+                                )
+                                log.line(
+                                    "Skipping review after implementation: "
+                                    "commit="
+                                    f"{implementation_commit} reason={skip_reason}"
+                                )
+                                state_machine.transition(
+                                    "review_skipped", stage_name="review"
+                                )
+                                finalize_issue_after_skipped_review(
+                                    config=config,
+                                    log=log,
+                                    manifest=manifest,
+                                    issue_index=issue_index,
+                                    issue_title=selected_issue_title,
+                                    issue_file=issue_file,
+                                    stage_issue_text=stage_issue_text,
+                                    lifecycle=lifecycle,
+                                    provider_request_error_message=provider_request_error_message,
+                                )
+                                return
                         if spec.name == "review":
                             open_count = issue_open_acceptance_count(
                                 manifest, issue_index

@@ -5656,30 +5656,42 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
         issues_dir=None,
         iterations=1,
     )
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Fresh title",
-                    "Branch: main",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Fresh title",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
-    )
+    class Backend:
+        def __init__(self) -> None:
+            self.requests: list[AgentRequest] = []
+            self._reports = [
+                "\n".join(
+                    [
+                        "Implemented issue: Fresh title",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                "\n".join(
+                    [
+                        "Reviewed issue: Fresh title",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                ),
+            ]
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.requests.append(request)
+            if request.report_prefixes != ("Implemented issue",):
+                mark_first_acceptance_completed(issue_file)
+            return AgentResult(
+                returncode=0,
+                report=self._reports.pop(0),
+                usage=UsageTotals(total_tokens=3),
+                elapsed_seconds=0.25,
+            )
+
+    backend = Backend()
 
     issue_ref = make_provider_ref(
         provider_name="github",
@@ -5764,7 +5776,7 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
     assert manifest["selected_issues"][0]["quality_gates"] == []
 
 
-def test_run_iteration_without_quality_gates_keeps_default_behavior(
+def test_run_iteration_skips_review_without_quality_gate_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
@@ -5780,12 +5792,21 @@ def test_run_iteration_without_quality_gates_keeps_default_behavior(
 
     monkeypatch.setattr("jeeves_core.execution.loop.subprocess.run", fail_if_gate_runs)
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = "\n".join(
+        [
+            "# Issue 27: Add harness-owned quality gates",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Task complete",
+            "",
+        ]
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         iterations=1,
+        publish_result=True,
     )
     backend = FakeBackend(
         requests=[],
@@ -5800,14 +5821,6 @@ def test_run_iteration_without_quality_gates_keeps_default_behavior(
                     "Follow-up: none",
                 ]
             ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
         ],
     )
 
@@ -5815,7 +5828,24 @@ def test_run_iteration_without_quality_gates_keeps_default_behavior(
         run_iteration(config, log, tmp_path, backend, 1, issue_file, issue_text)
 
     manifest = read_manifest(tmp_path)
-    assert manifest["selected_issues"][0]["quality_gates"] == []
+    issue_entry = manifest["selected_issues"][0]
+    assert issue_entry["quality_gates"] == []
+    assert issue_entry["current_state"] == "review_skipped"
+    assert issue_entry["final_state"] == "review_skipped"
+    assert issue_entry["review_status"] == "skipped"
+    assert issue_entry["review_skip_reason"] is not None
+    assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
+        "implementation"
+    ]
+    issue_text_after = issue_file.read_text(encoding="utf-8")
+    assert (
+        "Review findings: not run (review skipped after implementation commit"
+        in issue_text_after
+    )
+    assert (
+        "Review notes: not run (review skipped after implementation commit"
+        in issue_text_after
+    )
 
 
 def test_run_iteration_runs_multiple_quality_gates_before_review(
@@ -5844,12 +5874,21 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = "\n".join(
+        [
+            "# Issue 27: Add harness-owned quality gates",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [ ] [Review note] Review must still run",
+            "",
+        ]
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
         issues_dir=None,
         iterations=1,
+        max_issue_cycles=2,
         quality_gates=("poetry run pytest", "poetry run mypy"),
     )
     events: list[str] = []
@@ -5878,6 +5917,8 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
             ]
 
         def run(self, request: AgentRequest) -> AgentResult:
+            if request.report_prefixes != ("Implemented issue",):
+                mark_first_acceptance_completed(issue_file)
             events.append(
                 "implementation"
                 if request.report_prefixes == ("Implemented issue",)
@@ -5920,6 +5961,7 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
     assert "Quality gate 1/2: poetry run pytest" in log_text
     assert "Quality gate 2/2: poetry run mypy" in log_text
     assert "from=implementation_done to=review_running" in log_text
+    assert manifest["selected_issues"][0]["review_status"] == "completed"
 
 
 def test_run_iteration_stops_when_quality_gate_fails_before_review(
@@ -6004,6 +6046,7 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["final_state"] == "failed"
     assert issue_entry["failure_category"] == "validation_failed"
+    assert issue_entry["review_status"] is None
     assert len(issue_entry["quality_gates"]) == 1
     quality_gate = issue_entry["quality_gates"][0]
     assert quality_gate["command"] == "poetry run pytest"
@@ -6017,6 +6060,124 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     assert "category=validation_failed" in log_text
     assert "stage=quality_gates" in log_text
     assert "review_running" not in log_text
+
+
+def test_run_loop_resumes_pending_skipped_review_finalization_without_running_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-137-skip-review",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
+    issue_file = tmp_path / "137-skip-review-resume.md"
+    issue_text = "\n".join(
+        [
+            "# Issue 137: Resume skipped-review finalization",
+            "- **Status**: Open",
+            "- **Acceptance criteria**:",
+            "  - [x] Task complete",
+            "",
+        ]
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        resume_manifest=tmp_path / "run-manifest.json",
+        keep_temp=True,
+        publish_result=True,
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=["--issues-file", str(issue_file), "--publish-result"],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_provider_type="local",
+        issue_source_ref=str(issue_file),
+        issue_title="Resume skipped-review finalization",
+        issue_heading="# Issue 137: Resume skipped-review finalization",
+        workfile_path=issue_file,
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="seed123",
+        max_issue_cycles=1,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume skipped-review finalization",
+                branch="issue-137-skip-review",
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    manifest.record_review_skipped(
+        issue_index,
+        reason=(
+            "review skipped after implementation commit because quality gates passed "
+            "and acceptance state is complete"
+        ),
+        implementation_commit="abc123",
+    )
+    manifest.record_issue_state(issue_index, "review_skipped")
+    requests: list[AgentRequest] = []
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            FakeBackend(requests, reports=[]),
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    resumed_manifest = read_manifest(tmp_path)
+    issue_entry = resumed_manifest["selected_issues"][0]
+    assert requests == []
+    assert issue_entry["current_state"] == "review_skipped"
+    assert issue_entry["final_state"] == "review_skipped"
+    assert issue_entry["post_review_action"] is None
+    assert resumed_manifest["completed_iterations"] == 1
+    issue_text_after = issue_file.read_text(encoding="utf-8")
+    assert (
+        "Review findings: not run (review skipped after implementation commit"
+        in issue_text_after
+    )
 
 
 def test_run_iteration_interrupts_during_first_quality_gate_before_review(
@@ -6072,7 +6233,6 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
                 ]
             )
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -6435,7 +6595,6 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
                 ]
             ),
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -6485,9 +6644,8 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
         nonlocal run_count
         run_count += 1
         if run_count == 1:
-            mark_first_acceptance_completed(issue_file)
-        elif run_count == 2:
             add_open_review_note(issue_file, "Address reviewer follow-up")
+            mark_first_acceptance_completed(issue_file)
         elif run_count == 3:
             mark_first_acceptance_completed(issue_file)
 
@@ -6507,12 +6665,12 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
-    assert len(requests) == 4
+    assert len(requests) == 3
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["max_issue_cycles"] == 2
     assert issue_entry["remaining_issue_cycles"] == 0
-    assert issue_entry["current_state"] == "review_done"
-    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 2, 2]
+    assert issue_entry["current_state"] == "review_skipped"
+    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 2]
 
 
 def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
@@ -7164,13 +7322,12 @@ def test_run_loop_resumes_pending_post_review_cycle_advance_once(
     resumed_manifest = read_manifest(tmp_path)
     issue_entry = resumed_manifest["selected_issues"][0]
     assert [request.output_file.name for request in requests] == [
-        "iteration-001-implement-attempt-02.output",
-        "iteration-001-review-attempt-02.output",
+        "iteration-001-implement-attempt-02.output"
     ]
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["remaining_issue_cycles"] == 1
     assert issue_entry["post_review_action"] is None
-    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["final_state"] == "review_skipped"
 
 
 def test_validate_resume_plan_allows_pending_post_review_finalization(
@@ -7912,16 +8069,14 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         )
 
     assert resumed_manifest.completed_iterations == 1
-    assert [request.output_file.name for request in requests] == [
-        "iteration-001-review.output"
-    ]
+    assert requests == []
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
-        "implementation",
-        "review",
+        "implementation"
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
+    assert issue_entry["final_state"] == "review_skipped"
 
 
 def test_run_loop_resume_reuses_provider_backed_lock_identity(
@@ -8056,7 +8211,6 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
                 ]
             ),
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
         "jeeves_core.execution.loop.parse_review_report",
@@ -8320,7 +8474,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                 if request.output_file.name.startswith("iteration-002")
                 else "Extract loop and CLI entrypoint"
             )
-            if stage == "Implemented issue":
+            if stage != "Implemented issue":
                 mark_first_acceptance_completed(
                     second_issue_file
                     if request.output_file.name.startswith("iteration-002")
@@ -11302,8 +11456,7 @@ def test_run_loop_resumes_when_implementation_never_started(
 
     assert manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
-        "iteration-001-implement.output",
-        "iteration-001-review.output",
+        "iteration-001-implement.output"
     ]
 
 
@@ -12515,30 +12668,39 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
         encoding="utf-8",
     )
     requests: list[AgentRequest] = []
-    backend = FakeBackend(
-        requests,
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add resumable runs",
-                    "Branch: main",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add resumable runs",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
-    )
+    class Backend:
+        def __init__(self) -> None:
+            self._reports = [
+                "\n".join(
+                    [
+                        "Implemented issue: Add resumable runs",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                "\n".join(
+                    [
+                        "Reviewed issue: Add resumable runs",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                ),
+            ]
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes != ("Implemented issue",):
+                mark_first_acceptance_completed(worktree_issue_file)
+            return AgentResult(
+                returncode=0,
+                report=self._reports.pop(0),
+                usage=UsageTotals(total_tokens=3),
+                elapsed_seconds=0.25,
+            )
     interrupt_idle_wait(monkeypatch)
 
     with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
@@ -12546,7 +12708,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
             config,
             log,
             tmp_path,
-            backend,
+            Backend(),
             manifest,
             loop_module.validate_resume_plan(config, manifest),
         )
@@ -12637,30 +12799,39 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
         encoding="utf-8",
     )
     requests: list[AgentRequest] = []
-    backend = FakeBackend(
-        requests,
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add resumable runs",
-                    "Branch: main",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add resumable runs",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
-    )
+    class Backend:
+        def __init__(self) -> None:
+            self._reports = [
+                "\n".join(
+                    [
+                        "Implemented issue: Add resumable runs",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                "\n".join(
+                    [
+                        "Reviewed issue: Add resumable runs",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                ),
+            ]
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes != ("Implemented issue",):
+                mark_first_acceptance_completed(worktree_issue_file)
+            return AgentResult(
+                returncode=0,
+                report=self._reports.pop(0),
+                usage=UsageTotals(total_tokens=3),
+                elapsed_seconds=0.25,
+            )
     interrupt_idle_wait(monkeypatch)
 
     with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
@@ -12668,7 +12839,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
             config,
             log,
             tmp_path,
-            backend,
+            Backend(),
             manifest,
             loop_module.validate_resume_plan(config, manifest),
         )
@@ -12759,30 +12930,40 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
         encoding="utf-8",
     )
     requests: list[AgentRequest] = []
-    backend = FakeBackend(
-        requests,
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Add resumable runs",
-                    "Branch: main",
-                    "Commit: abc123",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Add resumable runs",
-                    "Commit: abc123",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: mark_first_acceptance_completed(worktree_issue_file),
-    )
+
+    class Backend:
+        def __init__(self) -> None:
+            self._reports = [
+                "\n".join(
+                    [
+                        "Implemented issue: Add resumable runs",
+                        "Branch: main",
+                        "Commit: abc123",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                ),
+                "\n".join(
+                    [
+                        "Reviewed issue: Add resumable runs",
+                        "Commit: abc123",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                ),
+            ]
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes != ("Implemented issue",):
+                mark_first_acceptance_completed(worktree_issue_file)
+            return AgentResult(
+                returncode=0,
+                report=self._reports.pop(0),
+                usage=UsageTotals(total_tokens=3),
+                elapsed_seconds=0.25,
+            )
     interrupt_idle_wait(monkeypatch)
 
     with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
@@ -12790,7 +12971,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
             config,
             log,
             tmp_path,
-            backend,
+            Backend(),
             manifest,
             loop_module.validate_resume_plan(config, manifest),
         )
@@ -15326,7 +15507,7 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     class Backend:
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes == ("Implemented issue",):
+            if request.report_prefixes != ("Implemented issue",):
                 mark_first_acceptance_completed(workfile_path)
             report = (
                 "\n".join(

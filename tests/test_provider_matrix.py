@@ -781,7 +781,7 @@ def test_remote_provider_matrix_success_path_claims_before_backend_and_completes
     assert case.transport.comments == []
     assert "done" in case.transport.labels
     assert "claimed" not in case.transport.labels
-    assert len(requests) == 2
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
@@ -831,7 +831,10 @@ def test_remote_provider_matrix_publishes_one_completion_comment_when_enabled(
     assert completion_publication_marker("abc123") in case.transport.comments[0]
     assert "Implementation commit: `abc123`" in case.transport.comments[0]
     assert "Quality gates: none" in case.transport.comments[0]
-    assert "Review findings: none" in case.transport.comments[0]
+    assert (
+        "Review findings: not run (review skipped after implementation commit"
+        in case.transport.comments[0]
+    )
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
@@ -903,7 +906,6 @@ def test_remote_provider_matrix_repeats_issue_cycles_until_review_notes_close(
         run_count += 1
         if run_count == 1:
             mark_first_acceptance_completed(workfile)
-        elif run_count == 2:
             add_open_review_note(workfile, "Handle follow-up review work")
         elif run_count == 3:
             mark_first_acceptance_completed(workfile)
@@ -939,7 +941,7 @@ def test_remote_provider_matrix_repeats_issue_cycles_until_review_notes_close(
             issue_lifecycle=case.selection.lifecycle,
         )
 
-    assert len(requests) == 4
+    assert len(requests) == 3
     assert len(case.transport.comments) == 1
     if provider_name == "jira":
         assert case.transport.mutations == ["add:claimed", "remove:claimed", "add:done"]
@@ -1191,7 +1193,7 @@ def test_remote_provider_matrix_resume_states(
         assert "add:claimed" not in resumed_case.transport.mutations
         assert "done" in resumed_case.transport.labels
         assert "claimed" not in resumed_case.transport.labels
-        assert len(requests) == 2
+        assert len(requests) == 1
     else:
         assert "add:claimed" not in resumed_case.transport.mutations
         if provider_name == "jira":

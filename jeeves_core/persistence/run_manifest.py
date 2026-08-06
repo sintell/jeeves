@@ -48,6 +48,7 @@ def issue_machine_status(state: str) -> str:
         "selected": "selected",
         "implementation_running": "in_progress",
         "implementation_done": "completed",
+        "review_skipped": "completed",
         "review_running": "in_progress",
         "review_done": "reviewed",
         "failed": "failed",
@@ -380,6 +381,8 @@ class RunManifest:
             "acceptance_issue_status": acceptance_issue_status,
             "implementation_branch": None,
             "implementation_commit": None,
+            "review_status": None,
+            "review_skip_reason": None,
             "review_commit": None,
             "postconditions": [],
             "failure_category": None,
@@ -616,7 +619,7 @@ class RunManifest:
                 "recorded_at": _utc_now(),
             }
         )
-        if state in {"review_done", "failed", "interrupted"}:
+        if state in {"review_skipped", "review_done", "failed", "interrupted"}:
             issue_entry["final_state"] = state
         else:
             issue_entry["final_state"] = None
@@ -914,6 +917,8 @@ class RunManifest:
                 else parsed_report.commit
             )
         elif isinstance(parsed_report, ReviewReport):
+            issue_entry["review_status"] = "completed"
+            issue_entry["review_skip_reason"] = None
             issue_entry["review_commit"] = parsed_report.reviewed_commit
 
         self.emit_timeline_event(
@@ -943,6 +948,27 @@ class RunManifest:
                 stage_name=stage_name,
             )
 
+        self._write()
+
+    def record_review_skipped(
+        self,
+        issue_index: int,
+        *,
+        reason: str,
+        implementation_commit: str,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["review_status"] = "skipped"
+        issue_entry["review_skip_reason"] = reason
+        self.emit_timeline_event(
+            event_type="review_skipped",
+            payload={
+                "reason": reason,
+                "implementation_commit": implementation_commit,
+            },
+            issue_index=issue_index,
+            stage_name="implementation",
+        )
         self._write()
 
     def record_stage_backend_result(
