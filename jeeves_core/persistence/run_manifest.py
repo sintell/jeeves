@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, fields, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.core.config_schema import IssueSourceConfig
 from jeeves_core.core.redaction import Redactor, build_redactor
 from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.issues.identity import (
@@ -27,6 +26,11 @@ from jeeves_core.issues.tracker import (
     bootstrap_acceptance_criteria_records,
     manifest_acceptance_criteria_records,
     reconcile_acceptance_criteria_records,
+)
+from jeeves_core.persistence.manifest_codec import (
+    serialize_acceptance_criteria_items,
+    serialize_acceptance_records,
+    serialize_issue_source_config,
 )
 from jeeves_core.persistence.timeline import TimelineWriter
 
@@ -48,136 +52,6 @@ def issue_machine_status(state: str) -> str:
         "failed": "failed",
         "interrupted": "interrupted",
     }.get(state, state)
-
-
-def _serialize_acceptance_criteria_items(
-    acceptance_criteria_items: tuple[AcceptanceCriterionItem, ...],
-) -> list[dict[str, object]]:
-    return [asdict(item) for item in acceptance_criteria_items]
-
-
-def _serialize_acceptance_records(
-    acceptance_records: tuple[AcceptanceCriterionRecord, ...],
-) -> list[dict[str, object]]:
-    return [asdict(record) for record in acceptance_records]
-
-
-def _json_safe_value(value: object) -> object:
-    if is_dataclass(value):
-        return {
-            "__type__": "dataclass",
-            "module": type(value).__module__,
-            "qualname": type(value).__qualname__,
-            "fields": {
-                field.name: _json_safe_value(getattr(value, field.name))
-                for field in fields(value)
-            },
-        }
-    if isinstance(value, Path):
-        return {"__type__": "path", "value": str(value)}
-    if isinstance(value, tuple):
-        return {
-            "__type__": "tuple",
-            "items": [_json_safe_value(item) for item in value],
-        }
-    if isinstance(value, list):
-        return [_json_safe_value(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _json_safe_value(item) for key, item in value.items()}
-    return value
-
-
-def _restore_json_safe_value(value: object) -> object:
-    if isinstance(value, dict):
-        value_type = value.get("__type__")
-        if value_type == "path":
-            raw_path = value.get("value")
-            if not isinstance(raw_path, str) or not raw_path:
-                raise TypeError("manifest issue source path value must be non-empty")
-            return Path(raw_path)
-        if value_type == "tuple":
-            raw_items = value.get("items")
-            if not isinstance(raw_items, list):
-                raise TypeError("manifest issue source tuple items must be a list")
-            return tuple(_restore_json_safe_value(item) for item in raw_items)
-        if value_type == "dataclass":
-            module_name = value.get("module")
-            qualname = value.get("qualname")
-            raw_fields = value.get("fields")
-            if not isinstance(module_name, str) or not module_name:
-                raise TypeError("manifest dataclass module must be a non-empty string")
-            if not isinstance(qualname, str) or not qualname:
-                raise TypeError(
-                    "manifest dataclass qualname must be a non-empty string"
-                )
-            if not isinstance(raw_fields, dict):
-                raise TypeError("manifest dataclass fields must be an object")
-            dataclass_type: Any = importlib.import_module(module_name)
-            for attribute in qualname.split("."):
-                if attribute == "<locals>":
-                    raise TypeError(
-                        "manifest dataclass qualname cannot contain <locals>"
-                    )
-                dataclass_type = getattr(dataclass_type, attribute)
-            if not isinstance(dataclass_type, type) or not is_dataclass(dataclass_type):
-                raise TypeError("manifest dataclass class must be a dataclass type")
-            return cast(
-                Any,
-                dataclass_type(
-                    **{
-                        str(field_name): _restore_json_safe_value(field_value)
-                        for field_name, field_value in raw_fields.items()
-                    }
-                ),
-            )
-        return {str(key): _restore_json_safe_value(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_restore_json_safe_value(item) for item in value]
-    return value
-
-
-def serialize_issue_source_config(issue_source: IssueSourceConfig) -> dict[str, object]:
-    if not is_dataclass(issue_source):
-        raise TypeError("issue source must be a dataclass instance")
-    return {
-        "module": type(issue_source).__module__,
-        "qualname": type(issue_source).__qualname__,
-        "fields": {
-            field.name: _json_safe_value(getattr(issue_source, field.name))
-            for field in fields(issue_source)
-        },
-    }
-
-
-def deserialize_issue_source_config(payload: object) -> IssueSourceConfig:
-    if not isinstance(payload, dict):
-        raise TypeError("manifest issue source entry must be an object")
-    module_name = payload.get("module")
-    qualname = payload.get("qualname")
-    fields = payload.get("fields")
-    if not isinstance(module_name, str) or not module_name:
-        raise TypeError("manifest issue source module must be a non-empty string")
-    if not isinstance(qualname, str) or not qualname:
-        raise TypeError("manifest issue source qualname must be a non-empty string")
-    if not isinstance(fields, dict):
-        raise TypeError("manifest issue source fields must be an object")
-    issue_source_class: Any = importlib.import_module(module_name)
-    for attribute in qualname.split("."):
-        if attribute == "<locals>":
-            raise TypeError("manifest issue source qualname cannot contain <locals>")
-        issue_source_class = getattr(issue_source_class, attribute)
-    if not isinstance(issue_source_class, type) or not issubclass(
-        issue_source_class, IssueSourceConfig
-    ):
-        raise TypeError(
-            "manifest issue source class must be an IssueSourceConfig subclass"
-        )
-    restored_fields = {
-        str(field_name): _restore_json_safe_value(field_value)
-        for field_name, field_value in fields.items()
-    }
-    issue_source_factory = cast(Any, issue_source_class)
-    return cast(IssueSourceConfig, issue_source_factory(**restored_fields))
 
 
 @dataclass(frozen=True)
@@ -488,13 +362,13 @@ class RunManifest:
             "worktree_path": (
                 None if worktree_path is None else self._relative_path(worktree_path)
             ),
-            "acceptance_state": _serialize_acceptance_records(acceptance_records),
-            "acceptance_criteria_items": _serialize_acceptance_criteria_items(
+            "acceptance_state": serialize_acceptance_records(acceptance_records),
+            "acceptance_criteria_items": serialize_acceptance_criteria_items(
                 active_acceptance_criteria_items(acceptance_records)
                 if acceptance_records
                 else acceptance_criteria_items
             ),
-            "source_acceptance_criteria_items": _serialize_acceptance_criteria_items(
+            "source_acceptance_criteria_items": serialize_acceptance_criteria_items(
                 acceptance_criteria_items
             ),
             "acceptance_issue_status": acceptance_issue_status,
@@ -599,14 +473,14 @@ class RunManifest:
             issue_status=acceptance_issue_status,
             previous_source_items=previous_source_items,
         )
-        issue_entry["acceptance_state"] = _serialize_acceptance_records(
+        issue_entry["acceptance_state"] = serialize_acceptance_records(
             acceptance_records
         )
-        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
+        issue_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
             active_acceptance_criteria_items(acceptance_records)
         )
         issue_entry["source_acceptance_criteria_items"] = (
-            _serialize_acceptance_criteria_items(acceptance_criteria_items)
+            serialize_acceptance_criteria_items(acceptance_criteria_items)
         )
         issue_entry["acceptance_issue_status"] = acceptance_issue_status
         self._write()
@@ -636,10 +510,10 @@ class RunManifest:
         acceptance_records: tuple[AcceptanceCriterionRecord, ...],
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["acceptance_state"] = _serialize_acceptance_records(
+        issue_entry["acceptance_state"] = serialize_acceptance_records(
             acceptance_records
         )
-        issue_entry["acceptance_criteria_items"] = _serialize_acceptance_criteria_items(
+        issue_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
             active_acceptance_criteria_items(acceptance_records)
         )
         self._write()
@@ -1238,5 +1112,5 @@ class RunManifest:
         if parsed_report is None:
             return None
         if is_dataclass(parsed_report):
-            return asdict(parsed_report)  # type: ignore[arg-type]
+            return asdict(cast(Any, parsed_report))
         return str(parsed_report)

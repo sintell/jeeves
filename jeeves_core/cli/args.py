@@ -21,10 +21,8 @@ from jeeves_core.core.config import (
     load_issue_source_from_json_config,
 )
 from jeeves_core.core.errors import die
-from jeeves_core.persistence.run_manifest import (
-    RunManifest,
-    deserialize_issue_source_config,
-)
+from jeeves_core.persistence.manifest_codec import deserialize_issue_source_config
+from jeeves_core.persistence.run_manifest import RunManifest
 
 
 def positive_int(value: str) -> int:
