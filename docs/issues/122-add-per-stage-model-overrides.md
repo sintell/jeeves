@@ -1,13 +1,13 @@
 # Issue 122: Add per-stage model overrides
 
 - **Type**: Harness configuration
-- **Status**: Open
+- **Status**: Done
 - **Problem**: Jeeves currently uses one OpenCode model for every model-backed stage. The new pipeline needs a stronger model for planning and may use model calls for commit messages and PR text without forcing implementation and review to use the same model.
 - **What to build**: Add typed per-stage model override configuration and pass the selected model through `AgentRequest` so model-backed stage runners can choose a model per prompt.
 - **Decomposition check**: This issue only adds model selection plumbing. It does not add planning, commit-message generation, or PR generation behavior, which keeps configuration and backend changes small and testable.
 - **Configuration**: Extend runtime/OpenCode configuration with explicit optional model overrides such as `planning`, `implementation`, `review`, `commit_message`, `pr_title`, and `pr_body`, plus a default model fallback. Keep names stage-oriented rather than provider-oriented.
 - **Action plan**: Reshape OpenCode config around default model plus typed per-stage overrides, load new fields from CLI and JSON config, thread optional request model through stage execution into OpenCode backend, record selected model in execution metadata, and cover fallback plus override behavior with tests before running pytest, ruff, and mypy.
-- **Results**: Added typed OpenCode stage model overrides in config and JSON loading, threaded optional request model through iteration and backend execution, recorded selected stage model in manifest/timeline metadata, preserved resume behavior with serialized OpenCode config, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added typed OpenCode stage model overrides in config and JSON loading, threaded optional request model through iteration and backend execution, recorded selected stage model in manifest/timeline metadata, preserved resume behavior with serialized OpenCode config, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Nuances**: The backend should keep using the default model when a request does not specify an override. Model override values should appear in manifest or timeline metadata when useful for debugging, but secrets and provider tokens must not be exposed. Avoid compatibility shims for old flat config internals; update callers to the new config shape directly.
 - **Acceptance criteria**:
   - [ ] Config schema supports optional per-stage model overrides with a default model fallback.
