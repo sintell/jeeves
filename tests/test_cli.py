@@ -468,6 +468,19 @@ def test_help_output() -> None:
     assert "does not imply editing remote issue bodies" in result.stdout
 
 
+def test_package_module_help_output() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "jeeves_core.cli", "--help"],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Run opencode against incomplete issues" in result.stdout
+
+
 def test_cli_module_import_does_not_require_textual() -> None:
     script = "\n".join(
         [
