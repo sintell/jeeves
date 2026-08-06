@@ -1,0 +1,21 @@
+# Issue 116: Split CLI runtime flow into entrypoint submodules
+
+- **Type**: Refactor
+- **Status**: Open
+- **Blocked by**: Issue 112, Issue 115
+- **Problem**: `cli.py` currently combines argument parsing, config construction, startup recovery, dry-run planning, TUI worker wiring, and main runtime execution. This makes the entrypoint hard to navigate and obscures the distinction between input parsing and runtime control.
+- **What to build**: Split CLI concerns under `jeeves_core/cli/` into focused modules such as `args.py`, `config.py`, `startup_recovery.py`, `dry_run.py`, `tui_runner.py`, and `main.py`.
+- **Nuances**: Keep the top-level CLI entry module thin. Parsing and validation should be easy to read without scrolling through runtime worker logic. Startup recovery should stay grouped together because it is a separate concern from both argument parsing and TUI execution.
+- **Action plan**: Split `jeeves_core.cli.main` into focused `jeeves_core/cli/` modules for argument parsing/config loading, startup recovery, dry-run planning, TUI runner wiring, and runtime launch orchestration; keep `main.py` as thin re-export plus entry orchestration layer; preserve existing flags and config semantics; run `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split CLI flow across `jeeves_core/cli/args.py`, `dry_run.py`, `startup_recovery.py`, and `tui_runner.py`, with `main.py` reduced to entry orchestration and compatibility wrappers. Kept CLI flags/config semantics stable, preserved TUI/startup-recovery behavior, and passed `poetry run pytest tests/test_cli.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] CLI code lives under `jeeves_core/cli/`.
+  - [x] Argument parsing is separated from runtime execution.
+  - [x] Startup lock recovery is separated from dry-run and normal launch flow.
+  - [x] TUI worker wiring is separated from plain CLI parsing.
+  - [x] The top-level CLI entrypoint is substantially smaller and easier to scan.
+  - [x] Most new CLI modules stay near the 250-300 line target where practical.
+  - [x] `poetry run pytest tests/test_cli.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not change CLI flags or configuration semantics in this issue.
