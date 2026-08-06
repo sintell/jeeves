@@ -15,11 +15,11 @@ from jeeves_core.issues.models import (
     PlannedIssueEntry,
     RemoteLabelPolicy,
 )
-from jeeves_core.issues.remote_provider import (
-    next_remote_issue_selection,
-    next_remote_issue_selection_for_planning,
-    next_remote_issue_selection_with_lock,
-    planned_remote_issue_entries,
+from jeeves_core.providers.remote import (
+    find_next_remote_issue,
+    find_next_remote_issue_for_planning,
+    find_next_remote_issue_with_lock,
+    planned_remote_issue_snapshot,
 )
 
 ISSUE_WORKFILE_DIRECTORY = "issue-workfiles"
@@ -84,36 +84,15 @@ def planned_issue_snapshot(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
-    if config.github is not None:
-        return planned_remote_issue_entries(
-            config,
-            provider_key="github",
-            label_prefix="GitHub",
-            limit=limit,
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.forgejo is not None:
-        return planned_remote_issue_entries(
-            config,
-            provider_key="forgejo",
-            label_prefix="Forgejo",
-            limit=limit,
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.jira is not None:
-        return planned_remote_issue_entries(
-            config,
-            provider_key="jira",
-            label_prefix="JIRA",
-            limit=limit,
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
+    remote_snapshot = planned_remote_issue_snapshot(
+        config,
+        limit=limit,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
+    if remote_snapshot:
+        return remote_snapshot
     return local_markdown_issue_provider(config).planned_issue_snapshot(
         limit=limit,
         lock_manager=lock_manager,
@@ -123,24 +102,9 @@ def planned_issue_snapshot(
 
 
 def find_next_issue(config: IssueSourceConfig) -> IssueSelection | None:
-    if config.github is not None:
-        return next_remote_issue_selection(
-            config,
-            provider_key="github",
-            label_prefix="GitHub",
-        )
-    if config.forgejo is not None:
-        return next_remote_issue_selection(
-            config,
-            provider_key="forgejo",
-            label_prefix="Forgejo",
-        )
-    if config.jira is not None:
-        return next_remote_issue_selection(
-            config,
-            provider_key="jira",
-            label_prefix="JIRA",
-        )
+    remote_issue = find_next_remote_issue(config)
+    if remote_issue is not None:
+        return remote_issue
     return local_markdown_issue_provider(config).find_next_issue()
 
 
@@ -151,33 +115,14 @@ def find_next_issue_with_lock(
     owner: IssueLockOwner,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
-    if config.github is not None:
-        return next_remote_issue_selection_with_lock(
-            config,
-            provider_key="github",
-            label_prefix="GitHub",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.forgejo is not None:
-        return next_remote_issue_selection_with_lock(
-            config,
-            provider_key="forgejo",
-            label_prefix="Forgejo",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.jira is not None:
-        return next_remote_issue_selection_with_lock(
-            config,
-            provider_key="jira",
-            label_prefix="JIRA",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
+    remote_issue = find_next_remote_issue_with_lock(
+        config,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
+    if remote_issue is not None:
+        return remote_issue
     return local_markdown_issue_provider(config).find_next_issue_with_lock(
         lock_manager=lock_manager,
         owner=owner,
@@ -192,33 +137,14 @@ def find_next_issue_for_planning(
     owner: IssueLockOwner | None = None,
     include_issue: IssueSectionFilter | None = None,
 ) -> IssueSelection | None:
-    if config.github is not None:
-        return next_remote_issue_selection_for_planning(
-            config,
-            provider_key="github",
-            label_prefix="GitHub",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.forgejo is not None:
-        return next_remote_issue_selection_for_planning(
-            config,
-            provider_key="forgejo",
-            label_prefix="Forgejo",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
-    if config.jira is not None:
-        return next_remote_issue_selection_for_planning(
-            config,
-            provider_key="jira",
-            label_prefix="JIRA",
-            lock_manager=lock_manager,
-            owner=owner,
-            include_issue=include_issue,
-        )
+    remote_issue = find_next_remote_issue_for_planning(
+        config,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
+    if remote_issue is not None:
+        return remote_issue
     return local_markdown_issue_provider(config).find_next_issue_for_planning(
         lock_manager=lock_manager,
         owner=owner,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+from dataclasses import dataclass
 from typing import Any
 
 from jeeves_core.core.config import IssueSourceConfig
@@ -25,6 +26,24 @@ from jeeves_core.issues.models import (
     IssueTask,
     PlannedIssueEntry,
 )
+
+
+@dataclass(frozen=True)
+class RemoteProviderBinding:
+    provider_key: str
+    label_prefix: str
+
+
+def configured_remote_provider(
+    config: IssueSourceConfig,
+) -> RemoteProviderBinding | None:
+    if config.github is not None:
+        return RemoteProviderBinding(provider_key="github", label_prefix="GitHub")
+    if config.forgejo is not None:
+        return RemoteProviderBinding(provider_key="forgejo", label_prefix="Forgejo")
+    if config.jira is not None:
+        return RemoteProviderBinding(provider_key="jira", label_prefix="JIRA")
+    return None
 
 
 def provider_runtime(provider_key: str) -> tuple[type[Any], type[Any]]:
@@ -337,3 +356,76 @@ def next_remote_issue_selection_for_planning(
     if conflicts:
         raise ActionableIssueLocksError(tuple(conflicts))
     return None
+
+
+def planned_remote_issue_snapshot(
+    config: IssueSourceConfig,
+    *,
+    limit: int | None = None,
+    lock_manager: IssueLockManager | None = None,
+    owner: IssueLockOwner | None = None,
+    include_issue: IssueSectionFilter | None = None,
+) -> tuple[PlannedIssueEntry, ...]:
+    binding = configured_remote_provider(config)
+    if binding is None:
+        return ()
+    return planned_remote_issue_entries(
+        config,
+        provider_key=binding.provider_key,
+        label_prefix=binding.label_prefix,
+        limit=limit,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
+
+
+def find_next_remote_issue(config: IssueSourceConfig) -> IssueSelection | None:
+    binding = configured_remote_provider(config)
+    if binding is None:
+        return None
+    return next_remote_issue_selection(
+        config,
+        provider_key=binding.provider_key,
+        label_prefix=binding.label_prefix,
+    )
+
+
+def find_next_remote_issue_with_lock(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner,
+    include_issue: IssueSectionFilter | None = None,
+) -> IssueSelection | None:
+    binding = configured_remote_provider(config)
+    if binding is None:
+        return None
+    return next_remote_issue_selection_with_lock(
+        config,
+        provider_key=binding.provider_key,
+        label_prefix=binding.label_prefix,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
+
+
+def find_next_remote_issue_for_planning(
+    config: IssueSourceConfig,
+    *,
+    lock_manager: IssueLockManager,
+    owner: IssueLockOwner | None = None,
+    include_issue: IssueSectionFilter | None = None,
+) -> IssueSelection | None:
+    binding = configured_remote_provider(config)
+    if binding is None:
+        return None
+    return next_remote_issue_selection_for_planning(
+        config,
+        provider_key=binding.provider_key,
+        label_prefix=binding.label_prefix,
+        lock_manager=lock_manager,
+        owner=owner,
+        include_issue=include_issue,
+    )
