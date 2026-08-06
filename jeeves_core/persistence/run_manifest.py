@@ -11,13 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from jeeves_core.core.config_schema import IssueSourceConfig
 from jeeves_core.core.redaction import Redactor, build_redactor
 from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
-from jeeves_core.issues.identity import (
-    IssueProviderRef,
-    issue_identity_key,
-    issue_provider_ref_to_dict,
-)
-from jeeves_core.issues.locks import IssueLockLease
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
     acceptance_criteria_items_from_mapping_list,
@@ -27,6 +21,12 @@ from jeeves_core.issues.tracker import (
     manifest_acceptance_criteria_records,
     reconcile_acceptance_criteria_records,
 )
+from jeeves_core.issues.identity import (
+    IssueProviderRef,
+    issue_identity_key,
+    issue_provider_ref_to_dict,
+)
+from jeeves_core.issues.locks import IssueLockLease
 from jeeves_core.persistence.manifest_codec import (
     serialize_acceptance_criteria_items,
     serialize_acceptance_records,

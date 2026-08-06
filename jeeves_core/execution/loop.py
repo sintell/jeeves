@@ -33,11 +33,13 @@ from jeeves_core.execution.finalization import (
 )
 from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.execution.iteration import (
-    load_stage_issue_text,
-    record_issue_failure,
     run_selected_iteration,
 )
-from jeeves_core.execution.iteration import (
+from jeeves_core.execution.iteration_support import (
+    load_stage_issue_text,
+    record_issue_failure,
+)
+from jeeves_core.execution.iteration_support import (
     resolve_issue_work_context as iteration_resolve_issue_work_context,
 )
 from jeeves_core.execution.quality_gates import (
@@ -77,9 +79,17 @@ from jeeves_core.execution.worktree import (
     pushd,
     read_existing_worktree_issue_file,
 )
+from jeeves_core.issues.acceptance import (
+    AcceptanceCriterionRecord,
+    acceptance_origin_for_provider_type,
+    active_acceptance_criteria_items,
+    bootstrap_acceptance_criteria_records,
+    manifest_acceptance_criteria_records,
+)
 from jeeves_core.issues.identity import (
     IssueProviderRef,
 )
+from jeeves_core.issues.local_provider import issue_source_description
 from jeeves_core.issues.locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
@@ -87,21 +97,17 @@ from jeeves_core.issues.locks import (
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues.tracker import (
-    AcceptanceCriterionRecord,
+from jeeves_core.issues.models import (
     IssueClaimResult,
     IssueLifecycle,
     IssueLifecycleError,
     IssueSection,
     IssueSelection,
     PlannedIssueEntry,
-    acceptance_origin_for_provider_type,
-    active_acceptance_criteria_items,
-    bootstrap_acceptance_criteria_records,
+)
+from jeeves_core.issues.parsing import (
     find_issue_section_by_heading_in_text,
     is_actionable_issue_section,
-    issue_source_description,
-    manifest_acceptance_criteria_records,
     parse_issue_text,
 )
 from jeeves_core.persistence.run_manifest import RunManifest

@@ -267,7 +267,7 @@ class TuiPlannedTaskRefresher:
         )
 
     def _provider_waiting_message(self, error: ProviderHttpError) -> str:
-        from jeeves_core.issues.tracker import issue_source_description
+        from jeeves_core.issues.local_provider import issue_source_description
 
         provider_description = issue_source_description(self._config.issue_source)
         if self._config.issue_source.github is not None:

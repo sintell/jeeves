@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 
 from jeeves_core.execution.issue_work import IssueWorkContext
-from jeeves_core.issues.markdown import synthesize_issue_text_acceptance
 from jeeves_core.issues.models import RemoteLabelPolicy
+from jeeves_core.issues.parsing import synthesize_issue_text_acceptance
 
 ISSUE_WORKFILE_DIRECTORY = "issue-workfiles"
 
@@ -60,4 +60,3 @@ def materialize_remote_issue_work_context(
         execution_issue_text=selected_issue_text,
         mode="remote",
     )
-

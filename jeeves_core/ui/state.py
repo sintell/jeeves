@@ -17,9 +17,11 @@ from jeeves_core.execution.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
 )
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
+)
+from jeeves_core.issues.parsing import (
     find_issue_section_by_heading,
     find_unique_issue_section_by_display_title,
 )

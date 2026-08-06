@@ -10,11 +10,11 @@ from urllib import parse
 
 from jeeves_core.core.config import IssueSourceConfig, JiraIssueSourceConfig
 from jeeves_core.issues.identity import IssueProviderRef
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.models import (
     CompletionPublication,
     IssueLifecycleError,
-    render_completion_publication,
 )
+from jeeves_core.issues.results import render_completion_publication
 from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,

@@ -10,7 +10,7 @@ from typing import Any, Iterator
 import uvicorn
 from mcp.server.mcpserver import MCPServer
 
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionRecord,
     AcceptanceCriterionState,
     add_acceptance_criterion_record,

@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.issue_work import IssueWorkContext
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
 )

@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.issues.acceptance import AcceptanceCriterionItem
 from jeeves_core.issues.identity import IssueProviderRef
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.models import (
     CompletionPublication,
     IssueLifecycleError,
-    render_completion_publication,
 )
+from jeeves_core.issues.parsing import parse_issue_text
+from jeeves_core.issues.results import render_completion_publication
 from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,
@@ -132,8 +134,6 @@ class GitHubIssueProvider:
         return self._workfile_root / owner / repo / f"{issue.number}.md"
 
     def materialized_issue_text(self, issue: GitHubIssue) -> str:
-        from jeeves_core.issues.tracker import AcceptanceCriterionItem, parse_issue_text
-
         parsed = parse_issue_text(
             f"# Issue {issue.display_ref}: {issue.title}\n\n{issue.body}"
         )

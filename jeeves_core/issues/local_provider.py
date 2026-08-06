@@ -12,14 +12,6 @@ from jeeves_core.issues.locks import (
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues.markdown import (
-    ensure_local_issue_file_acceptance,
-    is_actionable_issue_section,
-    issue_heading_native_id,
-    issue_priority_matches,
-    parse_issue_sections,
-    parse_issue_text,
-)
 from jeeves_core.issues.models import (
     NEXT_ISSUE_PRIORITY,
     IssueLifecycle,
@@ -33,6 +25,15 @@ from jeeves_core.issues.models import (
     LocalMarkdownIssueRef,
     PlannedIssueEntry,
 )
+from jeeves_core.issues.parsing import (
+    ensure_local_issue_file_acceptance,
+    is_actionable_issue_section,
+    issue_heading_native_id,
+    issue_priority_matches,
+    parse_issue_sections,
+    parse_issue_text,
+)
+from jeeves_core.issues.results import publish_local_issue_result
 
 
 def local_issue_ref(issue_file: Path, issue_heading: str) -> IssueRef:
@@ -349,7 +350,6 @@ def _local_issue_lifecycle(
 ) -> IssueLifecycle:
     if not config.publish_result_enabled:
         return IssueLifecycle()
-    from jeeves_core.issues.markdown import publish_local_issue_result
 
     return IssueLifecycle(
         publish_result=lambda publication: publish_local_issue_result(

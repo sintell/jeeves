@@ -19,13 +19,13 @@ from jeeves_core.core.observer import (
     utc_timestamp,
 )
 from jeeves_core.execution.loop import issue_lock_manager
-from jeeves_core.issues.locks import InspectedIssueLock
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
     active_acceptance_criteria_items,
     manifest_acceptance_criteria_records,
 )
+from jeeves_core.issues.locks import InspectedIssueLock
 from jeeves_core.persistence.run_manifest import RunManifest
 
 

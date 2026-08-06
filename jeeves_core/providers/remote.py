@@ -14,7 +14,6 @@ from jeeves_core.issues.locks import (
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues.markdown import parse_issue_text
 from jeeves_core.issues.models import (
     CompletionPublication,
     IssueClaimResult,
@@ -26,6 +25,7 @@ from jeeves_core.issues.models import (
     IssueTask,
     PlannedIssueEntry,
 )
+from jeeves_core.issues.parsing import parse_issue_text
 
 
 @dataclass(frozen=True)

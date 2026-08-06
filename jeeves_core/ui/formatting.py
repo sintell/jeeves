@@ -7,7 +7,7 @@ from rich.text import Text
 from textual.binding import Binding
 
 from jeeves_core.core.reports import UsageTotals
-from jeeves_core.issues.tracker import AcceptanceCriterionRecord
+from jeeves_core.issues.acceptance import AcceptanceCriterionRecord
 
 from .state import TuiLogEntry, TuiTaskState
 

@@ -7,7 +7,7 @@ from typing import Literal
 
 from jeeves_core.core.git_refs import git_commit_exists, resolve_git_commit
 from jeeves_core.core.reports import ImplementationReport, ReviewReport
-from jeeves_core.issues.tracker import extract_issue_by_title
+from jeeves_core.issues.parsing import extract_issue_by_title
 
 
 @dataclass(frozen=True)

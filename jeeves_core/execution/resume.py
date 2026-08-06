@@ -21,14 +21,13 @@ from jeeves_core.issues.identity import (
     issue_identity_key,
     issue_provider_ref_from_mapping,
 )
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.models import (
     CompletionPublication,
     IssueClaimResult,
     IssueLifecycle,
     IssueLifecycleError,
-    extract_issue_by_title,
-    parse_issue_sections,
 )
+from jeeves_core.issues.parsing import extract_issue_by_title, parse_issue_sections
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.providers.http import ProviderHttpError
 

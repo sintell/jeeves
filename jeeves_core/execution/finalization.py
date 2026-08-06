@@ -6,16 +6,15 @@ from typing import Callable, Literal, cast
 from jeeves_core.core.config import Config
 from jeeves_core.core.errors import die
 from jeeves_core.execution.issue_work import IssueWorkContext
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import active_acceptance_criteria_items
+from jeeves_core.issues.models import (
     CompletionPublication,
     IssueLifecycle,
     IssueLifecycleError,
     IssueSelection,
-    active_acceptance_criteria_items,
-    extract_issue_by_title,
-    parse_issue_text,
-    publish_local_issue_result,
 )
+from jeeves_core.issues.parsing import extract_issue_by_title, parse_issue_text
+from jeeves_core.issues.results import publish_local_issue_result
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.providers.http import ProviderHttpError

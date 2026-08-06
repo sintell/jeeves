@@ -5,13 +5,13 @@ from typing import TYPE_CHECKING, Any
 
 from jeeves_core.core.observer import AgentTodoItem
 from jeeves_core.core.reports import UsageTotals
-from jeeves_core.issues.identity import normalized_issue_file
-from jeeves_core.issues.tracker import (
+from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
     active_acceptance_criteria_items,
     manifest_acceptance_criteria_records,
 )
+from jeeves_core.issues.identity import normalized_issue_file
 
 if TYPE_CHECKING:
     from .state import TuiTaskState

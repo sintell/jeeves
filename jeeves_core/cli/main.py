@@ -72,11 +72,11 @@ from jeeves_core.execution.loop import (
     validate_resume_plan,
     worktree_issue_actionable_filter,
 )
-from jeeves_core.issues.tracker import (
-    IssueLifecycle,
+from jeeves_core.issues.local_provider import (
     build_local_issue_work_context,
     issue_source_description,
 )
+from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.providers.selection import (
