@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -187,6 +187,7 @@ class IssueSourceConfig:
 @dataclass(frozen=True)
 class JeevesJsonConfig:
     providers: dict[str, IssueSourceConfig]
+    opencode: "OpenCodeConfig" = field(default_factory=lambda: OpenCodeConfig())
 
 
 @dataclass(frozen=True)
@@ -227,7 +228,38 @@ class RuntimeConfig:
 
 @dataclass(frozen=True)
 class OpenCodeConfig:
-    model: str
+    model: str = "openai/gpt-5.4"
+    model_overrides: "OpenCodeModelOverrides" = field(
+        default_factory=lambda: OpenCodeModelOverrides()
+    )
+
+    def model_for_stage(self, stage_name: str) -> str:
+        return self.model_overrides.for_stage(stage_name) or self.model
+
+
+@dataclass(frozen=True)
+class OpenCodeModelOverrides:
+    planning: str | None = None
+    implementation: str | None = None
+    review: str | None = None
+    commit_message: str | None = None
+    pr_title: str | None = None
+    pr_body: str | None = None
+
+    def for_stage(self, stage_name: str) -> str | None:
+        if stage_name == "planning":
+            return self.planning
+        if stage_name == "implementation":
+            return self.implementation
+        if stage_name == "review":
+            return self.review
+        if stage_name == "commit_message":
+            return self.commit_message
+        if stage_name == "pr_title":
+            return self.pr_title
+        if stage_name == "pr_body":
+            return self.pr_body
+        return None
 
 
 @dataclass(init=False, frozen=True)

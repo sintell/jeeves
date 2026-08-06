@@ -37,6 +37,7 @@ from jeeves_core.core.config import (
     IssueSourceConfig,
     JiraIssueSourceConfig,
     OpenCodeConfig,
+    OpenCodeModelOverrides,
     RuntimeConfig,
 )
 from jeeves_core.core.errors import die
@@ -129,6 +130,7 @@ def make_config(
     budgets: BudgetConfig | None = None,
     quality_gates: tuple[str, ...] = (),
     redaction_patterns: tuple[str, ...] = (),
+    model_overrides: OpenCodeModelOverrides | None = None,
 ) -> Config:
     return Config(
         issue_source=IssueSourceConfig(
@@ -149,7 +151,10 @@ def make_config(
             quality_gates=quality_gates,
             redaction_patterns=redaction_patterns,
         ),
-        opencode=OpenCodeConfig(model=model),
+        opencode=OpenCodeConfig(
+            model=model,
+            model_overrides=model_overrides or OpenCodeModelOverrides(),
+        ),
     )
 
 
@@ -611,6 +616,10 @@ def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
     config_path = write_provider_config(
         tmp_path,
         {
+            "opencode": {
+                "model": "openai/gpt-5.5",
+                "implementation": "openai/gpt-5.4-mini",
+            },
             "providers": {
                 "github-main": {
                     "kind": "github",
@@ -637,6 +646,12 @@ def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
             done_label="custom/done",
             publish_result=True,
             token_env="ACME_GITHUB_TOKEN",
+        ),
+    )
+    assert config.opencode == OpenCodeConfig(
+        model="openai/gpt-5.5",
+        model_overrides=OpenCodeModelOverrides(
+            implementation="openai/gpt-5.4-mini"
         ),
     )
 
@@ -1254,6 +1269,12 @@ def test_parse_args_resume_uses_serialized_issue_source_when_config_file_is_gone
             ),
         )
     )
+    manifest.record_opencode_config(
+        OpenCodeConfig(
+            model="openai/gpt-5.5",
+            model_overrides=OpenCodeModelOverrides(review="openai/o3"),
+        )
+    )
     config_path.unlink()
 
     config = parse_args(["--resume", str(manifest.path)])
@@ -1266,6 +1287,10 @@ def test_parse_args_resume_uses_serialized_issue_source_when_config_file_is_gone
             eligibility_labels=("ready", "backend"),
             token_env="ACME_GITHUB_TOKEN",
         ),
+    )
+    assert config.opencode == OpenCodeConfig(
+        model="openai/gpt-5.5",
+        model_overrides=OpenCodeModelOverrides(review="openai/o3"),
     )
 
 
@@ -5295,6 +5320,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-implement.prompt.md",
             "raw_output_path": "iteration-001-implement.output",
+            "selected_model": "openai/gpt-5.4",
             "final_report_text": expected_reports[0],
             "parsed_report": {
                 "issue_title": "Isolate OpenCode backend",
@@ -5327,6 +5353,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             "attempt_number": 1,
             "prompt_snapshot_path": "iteration-001-review.prompt.md",
             "raw_output_path": "iteration-001-review.output",
+            "selected_model": "openai/gpt-5.4",
             "final_report_text": expected_reports[1],
             "parsed_report": {
                 "issue_title": "Isolate OpenCode backend",
@@ -7572,10 +7599,11 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
         {
             "stage_name": "implementation",
             "cycle_number": 1,
-            "attempt_number": 1,
-            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-            "raw_output_path": "iteration-001-implement.output",
-            "final_report_text": None,
+                "attempt_number": 1,
+                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+                "raw_output_path": "iteration-001-implement.output",
+                "selected_model": "openai/gpt-5.4",
+                "final_report_text": None,
             "parsed_report": None,
             "token_usage": None,
             "elapsed_time_seconds": None,
@@ -8232,10 +8260,11 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
         {
             "stage_name": "implementation",
             "cycle_number": 1,
-            "attempt_number": 1,
-            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-            "raw_output_path": "iteration-001-implement.output",
-            "final_report_text": None,
+                "attempt_number": 1,
+                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+                "raw_output_path": "iteration-001-implement.output",
+                "selected_model": "openai/gpt-5.4",
+                "final_report_text": None,
             "parsed_report": None,
             "token_usage": None,
             "elapsed_time_seconds": None,
@@ -14248,10 +14277,11 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
         {
             "stage_name": "implementation",
             "cycle_number": 1,
-            "attempt_number": 1,
-            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-            "raw_output_path": "iteration-001-implement.output",
-            "final_report_text": None,
+                "attempt_number": 1,
+                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
+                "raw_output_path": "iteration-001-implement.output",
+                "selected_model": "openai/gpt-5.4",
+                "final_report_text": None,
             "parsed_report": None,
             "token_usage": {
                 "input_tokens": 0,
@@ -15351,6 +15381,74 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     assert issue_entry["issue_file"] == "issue-workfiles/issue-091.md"
     assert issue_entry["original_issue_file"] is None
     assert issue_entry["execution_issue_file"] == "issue-workfiles/issue-091.md"
+
+
+def test_run_iteration_passes_stage_model_override_to_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit",
+        lambda _cwd=None: "abc123abc123abc123abc123abc123abc123abcd",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
+        lambda _root, commit: commit,
+    )
+    issue_file = tmp_path / "122-issue.md"
+    issue_text = "# Issue 122: Model overrides\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        model="openai/gpt-5.5",
+        model_overrides=OpenCodeModelOverrides(implementation="openai/o3"),
+    )
+    requests: list[AgentRequest] = []
+
+    class Backend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            report = (
+                "\n".join(
+                    [
+                        "Implemented issue: Model overrides",
+                        "Branch: main",
+                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+                if request.report_prefixes == ("Implemented issue",)
+                else "\n".join(
+                    [
+                        "Reviewed issue: Model overrides",
+                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(config, log, tmp_path, Backend(), 1, issue_file, issue_text)
+
+    assert [request.model for request in requests] == ["openai/o3", "openai/gpt-5.5"]
+    stage_entries = read_manifest(tmp_path)["selected_issues"][0]["stages"]
+    assert [entry["selected_model"] for entry in stage_entries] == [
+        "openai/o3",
+        "openai/gpt-5.5",
+    ]
 
 
 def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it(

@@ -19,9 +19,13 @@ from jeeves_core.core.config import (
     RuntimeConfig,
     WorktreeConfig,
     load_issue_source_from_json_config,
+    load_opencode_from_json_config,
 )
 from jeeves_core.core.errors import die
-from jeeves_core.persistence.manifest_codec import deserialize_issue_source_config
+from jeeves_core.persistence.manifest_codec import (
+    deserialize_issue_source_config,
+    deserialize_opencode_config,
+)
 from jeeves_core.persistence.run_manifest import RunManifest
 
 
@@ -131,7 +135,7 @@ def _stored_resume_parser(
     parser.set_defaults(display_mode="auto")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--dry-run-artifact-dir", type=Path)
-    parser.add_argument("--model", default="openai/gpt-5.4")
+    parser.add_argument("--model")
     parser.add_argument("--max-stage-tokens", type=positive_int)
     parser.add_argument("--max-run-tokens", type=positive_int)
     parser.add_argument("--max-stage-cost", type=positive_float)
@@ -327,7 +331,24 @@ def _runtime_and_opencode_from_args(
     dry_run: bool | None = None,
     dry_run_artifact_dir: Path | None | object = _UNSET,
     resume_manifest: Path | None | object = _UNSET,
+    stored_opencode: OpenCodeConfig | None = None,
 ) -> tuple[RuntimeConfig, OpenCodeConfig]:
+    config_path = args.config
+    if config_path is not None and base_dir is not None:
+        config_path = _resolve_path_arg(str(config_path), base_dir=base_dir)
+    config_opencode = stored_opencode or OpenCodeConfig()
+    if (
+        stored_opencode is None
+        and config_path is not None
+        and args.provider is not None
+    ):
+        try:
+            config_opencode = load_opencode_from_json_config(config_path)
+        except JeevesConfigError as error:
+            if resume_manifest is not _UNSET and "config file not found" in str(error):
+                config_opencode = OpenCodeConfig()
+            else:
+                raise argparse.ArgumentError(None, str(error)) from error
     quality_gates_file = args.quality_gates_file
     if quality_gates_file is not None and base_dir is not None:
         quality_gates_file = _resolve_path_arg(
@@ -374,7 +395,10 @@ def _runtime_and_opencode_from_args(
                 cleanup=args.cleanup_worktree,
             ),
         ),
-        OpenCodeConfig(model=args.model),
+        OpenCodeConfig(
+            model=args.model or config_opencode.model,
+            model_overrides=config_opencode.model_overrides,
+        ),
     )
 
 
@@ -439,6 +463,13 @@ def config_from_resume_manifest(
         except argparse.ArgumentError as error:
             on_error(str(error))
             raise AssertionError("unreachable") from error
+    stored_opencode: OpenCodeConfig | None = None
+    if manifest.opencode_payload is not None:
+        try:
+            stored_opencode = deserialize_opencode_config(manifest.opencode_payload)
+        except (AttributeError, ImportError, TypeError, ValueError) as error:
+            on_error(f"stored OpenCode config cannot be restored: {error}")
+            raise AssertionError("unreachable") from error
     try:
         runtime, opencode = _runtime_and_opencode_from_args(
             resume_args,
@@ -446,6 +477,7 @@ def config_from_resume_manifest(
             dry_run=dry_run,
             dry_run_artifact_dir=dry_run_artifact_dir,
             resume_manifest=resume_manifest,
+            stored_opencode=stored_opencode,
         )
     except argparse.ArgumentError as error:
         on_error(str(error))
@@ -512,7 +544,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
         type=Path,
         help="print planned artifact destinations under PATH without creating files",
     )
-    parser.add_argument("--model", default="openai/gpt-5.4")
+    parser.add_argument("--model")
     parser.add_argument("--max-stage-tokens", type=positive_int)
     parser.add_argument("--max-run-tokens", type=positive_int)
     parser.add_argument("--max-stage-cost", type=positive_float)

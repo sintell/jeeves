@@ -127,11 +127,13 @@ def run_stage(
         )
     )
     prompt = spec.prompt_builder(config, issue_work_context, issue_text)
+    selected_model = config.opencode.model_for_stage(spec.name)
     if persisted_result is None:
         prompt_snapshot.write_text(prompt, encoding="utf-8")
         manifest.record_stage_start(
             issue_index,
             stage_name=spec.name,
+            selected_model=selected_model,
             cycle_number=manifest.issue_current_cycle(issue_index),
             prompt_snapshot=prompt_snapshot,
             raw_output=output_tmp,
@@ -202,6 +204,7 @@ def run_stage(
                         prompt=prompt,
                         report_prefixes=spec.expected_report_prefixes,
                         output_file=output_tmp,
+                        model=selected_model,
                         cwd=manifest.execution_cwd,
                         timeline_event_recorder=(
                             lambda event_type, payload: manifest.emit_timeline_event(

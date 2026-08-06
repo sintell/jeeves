@@ -4,6 +4,7 @@ from jeeves_core.core.config_loader import (
     JeevesConfigError,
     load_issue_source_from_json_config,
     load_jeeves_json_config,
+    load_opencode_from_json_config,
 )
 from jeeves_core.core.config_schema import (
     ISSUE_SOURCE_POLL_SECONDS,
@@ -18,6 +19,7 @@ from jeeves_core.core.config_schema import (
     JeevesJsonConfig,
     JiraIssueSourceConfig,
     OpenCodeConfig,
+    OpenCodeModelOverrides,
     ProviderKind,
     RuntimeConfig,
     WorktreeConfig,
@@ -48,6 +50,8 @@ __all__ = [
     "WorktreeConfig",
     "load_issue_source_from_json_config",
     "load_jeeves_json_config",
+    "load_opencode_from_json_config",
+    "OpenCodeModelOverrides",
     "provider_registry",
     "validate_display_mode",
 ]

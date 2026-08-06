@@ -50,6 +50,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     manifest.record_stage_start(
         issue_index,
         stage_name="implementation",
+        selected_model="openai/o3",
         prompt_snapshot=tmp_path / "iteration-003-implement.prompt.md",
         raw_output=tmp_path / "iteration-003-implement.output",
     )
@@ -157,6 +158,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "cycle_number": 1,
         "prompt_snapshot_path": "iteration-003-implement.prompt.md",
         "raw_output_path": "iteration-003-implement.output",
+        "selected_model": "openai/o3",
     }
     assert timeline[2]["payload"] == {
         "artifact_type": "prompt_snapshot",
@@ -233,6 +235,7 @@ def test_record_stage_finish_emits_stage_failure_event_for_failed_stage(
     manifest.record_stage_start(
         issue_index,
         stage_name="review",
+        selected_model="openai/gpt-5.4",
         prompt_snapshot=tmp_path / "iteration-003-review.prompt.md",
         raw_output=tmp_path / "iteration-003-review.output",
     )

@@ -10,6 +10,8 @@ from jeeves_core.core.config_schema import (
     IssueSourceConfig,
     JeevesJsonConfig,
     JiraIssueSourceConfig,
+    OpenCodeConfig,
+    OpenCodeModelOverrides,
 )
 
 
@@ -121,6 +123,72 @@ def _resolve_provider_path(
     if provider_path.is_absolute():
         return provider_path
     return (path.parent / provider_path).resolve()
+
+
+def _optional_root_string(
+    data: dict[str, object],
+    field_name: str,
+    *,
+    path: Path,
+    default: str | None = None,
+) -> str | None:
+    value = data.get(field_name, default)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise _config_error(
+            path,
+            f"config field {field_name!r} must be a non-empty string",
+        )
+    return value
+
+
+def _load_opencode_config(data: dict[str, object], *, path: Path) -> OpenCodeConfig:
+    opencode_value = data.get("opencode")
+    if opencode_value is None:
+        return OpenCodeConfig()
+    opencode_data = _require_object(
+        opencode_value,
+        path=path,
+        context="config field 'opencode'",
+    )
+    model = _optional_root_string(
+        opencode_data,
+        "model",
+        path=path,
+        default=OpenCodeConfig().model,
+    )
+    allowed_fields = {
+        "model",
+        "planning",
+        "implementation",
+        "review",
+        "commit_message",
+        "pr_title",
+        "pr_body",
+    }
+    unknown_fields = sorted(set(opencode_data) - allowed_fields)
+    if unknown_fields:
+        raise _config_error(
+            path,
+            "config field 'opencode' contains unknown fields: "
+            + ", ".join(repr(name) for name in unknown_fields),
+        )
+    return OpenCodeConfig(
+        model=model or OpenCodeConfig().model,
+        model_overrides=OpenCodeModelOverrides(
+            planning=_optional_root_string(opencode_data, "planning", path=path),
+            implementation=_optional_root_string(
+                opencode_data, "implementation", path=path
+            ),
+            review=_optional_root_string(opencode_data, "review", path=path),
+            commit_message=_optional_root_string(
+                opencode_data, "commit_message", path=path
+            ),
+            pr_title=_optional_root_string(opencode_data, "pr_title", path=path),
+            pr_body=_optional_root_string(opencode_data, "pr_body", path=path),
+        ),
+    )
 
 
 def _issue_source_from_provider_entry(
@@ -354,7 +422,10 @@ def load_jeeves_json_config(path: Path) -> JeevesJsonConfig:
             provider_data,
             path=path,
         )
-    return JeevesJsonConfig(providers=resolved)
+    return JeevesJsonConfig(
+        providers=resolved,
+        opencode=_load_opencode_config(data, path=path),
+    )
 
 
 def load_issue_source_from_json_config(
@@ -370,3 +441,7 @@ def load_issue_source_from_json_config(
             config_path,
             f"unknown provider {provider_name!r}; available providers: {available}",
         ) from error
+
+
+def load_opencode_from_json_config(config_path: Path) -> OpenCodeConfig:
+    return load_jeeves_json_config(config_path).opencode

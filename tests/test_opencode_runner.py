@@ -566,6 +566,77 @@ def test_runner_sets_opencode_config_content_for_subprocess(
     }
 
 
+def test_runner_uses_request_model_override_for_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeSession:
+        def stream_output(self, on_line: object, _output_file: Path) -> None:
+            assert callable(on_line)
+            on_line(
+                '{"type":"text","part":{"type":"text",'
+                '"text":"Implemented issue: Done"}}\n'
+            )
+
+        def wait(self) -> int:
+            return 0
+
+        def stop(self) -> None:
+            raise AssertionError("stop should not be called")
+
+        def close(self) -> None:
+            return None
+
+    def fake_start(
+        command: list[str], *, env: dict[str, str] | None = None
+    ) -> FakeSession:
+        seen["command"] = command
+        seen["env"] = env
+        return FakeSession()
+
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        fake_start,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+        )
+        result = runner.run(
+            AgentRequest(
+                prompt="prompt",
+                report_prefixes=("Implemented issue",),
+                output_file=tmp_path / "output.log",
+                model="openai/o3",
+            )
+        )
+
+    assert result.returncode == 0
+    assert seen["command"] == [
+        "opencode",
+        "run",
+        "--attach",
+        "http://127.0.0.1:4321",
+        "--dir",
+        str(Path.cwd()),
+        "--model",
+        "openai/o3",
+        "--format",
+        "json",
+        "prompt",
+    ]
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"])["model"] == "openai/o3"
+
+
 def test_runner_merges_inherited_opencode_config_content_for_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

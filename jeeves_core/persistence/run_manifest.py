@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jeeves_core.core.config_schema import IssueSourceConfig
+from jeeves_core.core.config_schema import IssueSourceConfig, OpenCodeConfig
 from jeeves_core.core.redaction import Redactor, build_redactor
 from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.issues.acceptance import (
@@ -31,6 +31,7 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_acceptance_criteria_items,
     serialize_acceptance_records,
     serialize_issue_source_config,
+    serialize_opencode_config,
 )
 from jeeves_core.persistence.timeline import TimelineWriter
 
@@ -107,6 +108,7 @@ class RunManifest:
             "budget_config": None,
             "quality_gate_config": [],
             "issue_source": None,
+            "opencode": None,
             "selected_issues": [],
         }
         self._write()
@@ -243,6 +245,10 @@ class RunManifest:
     @property
     def issue_source_payload(self) -> object | None:
         return self._data.get("issue_source")
+
+    @property
+    def opencode_payload(self) -> object | None:
+        return self._data.get("opencode")
 
     @property
     def run_id(self) -> str:
@@ -566,6 +572,10 @@ class RunManifest:
         self._data["issue_source"] = serialize_issue_source_config(issue_source)
         self._write()
 
+    def record_opencode_config(self, opencode: OpenCodeConfig) -> None:
+        self._data["opencode"] = serialize_opencode_config(opencode)
+        self._write()
+
     def record_execution_context(
         self,
         *,
@@ -817,6 +827,7 @@ class RunManifest:
         issue_index: int,
         *,
         stage_name: str,
+        selected_model: str | None = None,
         cycle_number: int = 1,
         prompt_snapshot: Path,
         raw_output: Path,
@@ -829,6 +840,7 @@ class RunManifest:
                 "attempt_number": attempt_number,
                 "prompt_snapshot_path": self._relative_path(prompt_snapshot),
                 "raw_output_path": self._relative_path(raw_output),
+                "selected_model": selected_model,
                 "final_report_text": None,
                 "parsed_report": None,
                 "token_usage": None,
@@ -847,6 +859,7 @@ class RunManifest:
                 "cycle_number": cycle_number,
                 "prompt_snapshot_path": self._relative_path(prompt_snapshot),
                 "raw_output_path": self._relative_path(raw_output),
+                "selected_model": selected_model,
             },
             issue_index=issue_index,
             stage_name=stage_name,

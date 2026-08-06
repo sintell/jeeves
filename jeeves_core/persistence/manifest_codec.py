@@ -5,7 +5,7 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from jeeves_core.core.config_schema import IssueSourceConfig
+from jeeves_core.core.config_schema import IssueSourceConfig, OpenCodeConfig
 from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
@@ -140,3 +140,47 @@ def deserialize_issue_source_config(payload: object) -> IssueSourceConfig:
     }
     issue_source_factory = cast(Any, issue_source_class)
     return cast(IssueSourceConfig, issue_source_factory(**restored_fields))
+
+
+def serialize_opencode_config(opencode: OpenCodeConfig) -> dict[str, object]:
+    if not is_dataclass(opencode):
+        raise TypeError("OpenCode config must be a dataclass instance")
+    return {
+        "module": type(opencode).__module__,
+        "qualname": type(opencode).__qualname__,
+        "fields": {
+            field.name: _json_safe_value(getattr(opencode, field.name))
+            for field in fields(opencode)
+        },
+    }
+
+
+def deserialize_opencode_config(payload: object) -> OpenCodeConfig:
+    if not isinstance(payload, dict):
+        raise TypeError("manifest OpenCode config entry must be an object")
+    module_name = payload.get("module")
+    qualname = payload.get("qualname")
+    raw_fields = payload.get("fields")
+    if not isinstance(module_name, str) or not module_name:
+        raise TypeError("manifest OpenCode config module must be a non-empty string")
+    if not isinstance(qualname, str) or not qualname:
+        raise TypeError("manifest OpenCode config qualname must be a non-empty string")
+    if not isinstance(raw_fields, dict):
+        raise TypeError("manifest OpenCode config fields must be an object")
+    opencode_class: Any = importlib.import_module(module_name)
+    for attribute in qualname.split("."):
+        if attribute == "<locals>":
+            raise TypeError("manifest OpenCode config qualname cannot contain <locals>")
+        opencode_class = getattr(opencode_class, attribute)
+    if not isinstance(opencode_class, type) or not issubclass(
+        opencode_class, OpenCodeConfig
+    ):
+        raise TypeError(
+            "manifest OpenCode config class must be an OpenCodeConfig subclass"
+        )
+    restored_fields = {
+        str(field_name): _restore_json_safe_value(field_value)
+        for field_name, field_value in raw_fields.items()
+    }
+    opencode_factory = cast(Any, opencode_class)
+    return cast(OpenCodeConfig, opencode_factory(**restored_fields))

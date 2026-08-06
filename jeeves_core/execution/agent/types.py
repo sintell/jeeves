@@ -14,6 +14,7 @@ class AgentRequest:
     prompt: str
     report_prefixes: tuple[str, ...]
     output_file: Path
+    model: str | None = None
     cwd: Path = field(default_factory=Path.cwd)
     timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
     observer: HarnessObserver | None = None

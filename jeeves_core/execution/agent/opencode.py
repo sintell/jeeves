@@ -424,6 +424,7 @@ class OpenCodeRunner:
         started_at = time.monotonic()
         returncode = 1
         self._cancel_requested.clear()
+        selected_model = request.model or self._opencode_config.model
 
         with LiveMessageRenderer() as live_renderer:
             collector = RunCollector(
@@ -443,8 +444,8 @@ class OpenCodeRunner:
             session: PtyProcessSession | None = None
             try:
                 session = PtyProcessSession.start(
-                    self._command(request.prompt, request.cwd),
-                    env=self._environment(),
+                    self._command(request.prompt, request.cwd, model=selected_model),
+                    env=self._environment(model=selected_model),
                 )
                 self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
@@ -546,19 +547,19 @@ class OpenCodeRunner:
             ),
         )
 
-    def _command(self, prompt: str, cwd: Path) -> list[str]:
+    def _command(self, prompt: str, cwd: Path, *, model: str) -> list[str]:
         return build_opencode_command(
             self._server_url,
-            self._opencode_config.model,
+            model,
             prompt,
             cwd=cwd,
         )
 
-    def _environment(self) -> dict[str, str]:
+    def _environment(self, *, model: str) -> dict[str, str]:
         env = os.environ.copy()
         if self._acceptance_mcp_url is not None:
             env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
-                model=self._opencode_config.model,
+                model=model,
                 acceptance_mcp_url=self._acceptance_mcp_url,
                 existing_config_content=env.get("OPENCODE_CONFIG_CONTENT"),
             )
@@ -633,6 +634,7 @@ class OpenCodeBackend:
                 prompt=request.prompt,
                 report_prefixes=request.report_prefixes,
                 output_file=request.output_file,
+                model=request.model,
                 cwd=request.cwd,
                 timeline_event_recorder=request.timeline_event_recorder,
                 observer=self._observer,
