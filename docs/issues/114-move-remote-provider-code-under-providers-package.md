@@ -7,7 +7,7 @@
 - **What to build**: Move GitHub, Forgejo, JIRA, and shared HTTP transport code under `jeeves_core/providers/`, and leave `jeeves_core/issues/` responsible only for provider-neutral issue concepts.
 - **Nuances**: Provider-specific lifecycle helpers, publication behavior, and materialization flow should live with provider code or in a small provider-shared module. Avoid new cycles between `issues` and `providers`. Prefer explicit provider-local helpers over another cross-cutting utility bucket.
 - **Action plan**: Move remaining issue-selection dispatch entry points from `jeeves_core/issues/selection.py` into provider-owned selection surface under `jeeves_core/providers/`; update runtime and test imports to use provider-owned dispatch while keeping issue-domain helpers provider-neutral; verify `jeeves_core/issues/` no longer imports `jeeves_core.providers`; run `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
-- **Results**: Moved remote selection and lifecycle flow from `jeeves_core/issues/remote_provider.py` into `jeeves_core/providers/remote.py`, moved issue-selection dispatch entry points into new `jeeves_core/providers/selection.py`, updated runtime and test imports to use provider-owned dispatch, confirmed `jeeves_core/issues/` no longer imports provider modules, and passed target pytest, Ruff, and mypy gates.
+- **Results**: Moved remote selection and lifecycle flow from `jeeves_core/issues/remote_provider.py` into `jeeves_core/providers/remote.py`, moved issue-selection dispatch entry points into new `jeeves_core/providers/selection.py`, updated runtime and test imports to use provider-owned dispatch, restored the `jeeves_core.issues.tracker` compatibility exports for selection helpers, confirmed `jeeves_core/issues/` no longer imports provider modules, and passed target pytest, Ruff, and mypy gates.
 - **Acceptance criteria**:
   - [x] Remote provider implementations live under `jeeves_core/providers/`.
   - [x] Shared provider HTTP transport lives under `jeeves_core/providers/`.
@@ -18,4 +18,5 @@
   - [x] `poetry run ruff check .` passes.
   - [x] `poetry run mypy` passes.
   - [x] [Review note] Move the remote-provider dispatch entry points out of `jeeves_core/issues/selection.py` so the `issues` package no longer imports `jeeves_core.providers.remote`.
+  - [x] [Review note] Restore or deliberately retire the `jeeves_core.issues.tracker` compatibility exports for `find_next_issue`, `find_next_issue_with_lock`, `find_next_issue_for_planning`, and `planned_issue_snapshot`, because moving those definitions out of `jeeves_core/issues/selection.py` removed them from the compatibility surface.
 - **Non-goals**: Do not change provider features, request semantics, or user-facing config in this issue.
