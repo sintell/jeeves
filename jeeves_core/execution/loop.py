@@ -87,18 +87,20 @@ from jeeves_core.issues.tracker import (
     bootstrap_acceptance_criteria_records,
     extract_issue_by_title,
     find_issue_section_by_heading_in_text,
-    find_next_issue_with_lock,
     is_actionable_issue_section,
     issue_source_description,
     manifest_acceptance_criteria_records,
     parse_issue_sections,
     parse_issue_text,
-    planned_issue_snapshot,
     publish_local_issue_result,
 )
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.providers.http import ProviderHttpError
+from jeeves_core.providers.selection import (
+    find_next_issue_with_lock,
+    planned_issue_snapshot,
+)
 
 
 @dataclass

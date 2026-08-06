@@ -34,7 +34,6 @@ from jeeves_core.issues.tracker import (
     ensure_local_issue_file_acceptance,
     extract_issue_by_title,
     extract_next_issue,
-    find_next_issue,
     issue_heading_native_id,
     issue_source_description,
     local_issue_ref,
@@ -43,7 +42,6 @@ from jeeves_core.issues.tracker import (
     materialize_remote_issue_work_context,
     parse_issue_sections,
     parse_issue_sections_text,
-    planned_issue_snapshot,
     publish_local_issue_result,
     reconcile_acceptance_criteria_records,
     remote_issue_matches_labels,
@@ -66,6 +64,7 @@ from jeeves_core.providers.jira import (
     JiraIssueProvider,
     JiraProviderConfig,
 )
+from jeeves_core.providers.selection import find_next_issue, planned_issue_snapshot
 
 
 def write_issues(tmp_path: Path, content: str) -> Path:

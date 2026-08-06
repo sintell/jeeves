@@ -74,10 +74,8 @@ from jeeves_core.issues.tracker import (
     IssueLifecycle,
     active_acceptance_criteria_items,
     build_local_issue_work_context,
-    find_next_issue_for_planning,
     issue_source_description,
     manifest_acceptance_criteria_records,
-    planned_issue_snapshot,
 )
 from jeeves_core.persistence.run_manifest import (
     RunManifest,
@@ -85,6 +83,10 @@ from jeeves_core.persistence.run_manifest import (
 )
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.providers.http import ProviderHttpError
+from jeeves_core.providers.selection import (
+    find_next_issue_for_planning,
+    planned_issue_snapshot,
+)
 from jeeves_core.ui.state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None

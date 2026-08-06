@@ -19,7 +19,10 @@ from jeeves_core.issues.locks import (
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues.tracker import find_next_issue_with_lock, planned_issue_snapshot
+from jeeves_core.providers.selection import (
+    find_next_issue_with_lock,
+    planned_issue_snapshot,
+)
 
 
 def write_issue(path: Path, content: str) -> Path:

@@ -24,9 +24,7 @@ from jeeves_core.execution.loop import InterruptedRunError, run_iteration, run_l
 from jeeves_core.issues.tracker import (
     SYNTHETIC_ACCEPTANCE_TEXT,
     completion_publication_marker,
-    find_next_issue,
     parse_issue_text,
-    planned_issue_snapshot,
 )
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
@@ -34,6 +32,7 @@ from jeeves_core.providers.forgejo import forgejo_provider_error_message
 from jeeves_core.providers.github import github_provider_error_message
 from jeeves_core.providers.http import JsonResponse, ProviderHttpError
 from jeeves_core.providers.jira import jira_provider_error_message
+from jeeves_core.providers.selection import find_next_issue, planned_issue_snapshot
 
 
 @pytest.fixture(autouse=True)
