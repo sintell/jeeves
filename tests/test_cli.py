@@ -14824,6 +14824,67 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
     assert expected_error in capsys.readouterr().err
 
 
+def test_run_iteration_accepts_backtick_wrapped_implementation_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.loop.current_git_branch",
+        lambda: "issue-14-report-parsing",
+    )
+    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    issue_file = tmp_path / "014-issue.md"
+    issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Add structured final report parsing",
+                    "Branch: `issue-14-report-parsing`",
+                    "Commit: abc123",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add structured final report parsing",
+                    "Commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+        )
+
+    stderr = capsys.readouterr().err
+    assert "validation_failed" not in stderr
+    assert "invalid_report" not in stderr
+
+
 def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

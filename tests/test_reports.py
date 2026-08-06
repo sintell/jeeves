@@ -215,6 +215,22 @@ def test_validate_implementation_report_accepts_unambiguous_short_commit() -> No
     )
 
 
+def test_validate_implementation_report_accepts_backtick_wrapped_commit() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Example",
+            branch="feature/report-parser",
+            commit="`abc123`",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Example",
+        branch="feature/report-parser",
+        commit="abc123",
+    )
+
+
 def test_validate_implementation_report_skips_branch_match_for_detached_head() -> None:
     validate_implementation_report(
         ImplementationReport(
@@ -227,6 +243,22 @@ def test_validate_implementation_report_skips_branch_match_for_detached_head() -
         ),
         issue_title="Example",
         branch="",
+        commit="abc123",
+    )
+
+
+def test_validate_implementation_report_accepts_backtick_wrapped_branch() -> None:
+    validate_implementation_report(
+        ImplementationReport(
+            issue_title="Example",
+            branch="`feature/report-parser`",
+            commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+        ),
+        issue_title="Example",
+        branch="feature/report-parser",
         commit="abc123",
     )
 
@@ -357,4 +389,17 @@ def test_validate_review_report_accepts_unambiguous_short_commit() -> None:
             "abc123": "abc123def456",
             "abc123def456": "abc123def456",
         }.get(commit),
+    )
+
+
+def test_validate_review_report_accepts_backtick_wrapped_commit() -> None:
+    validate_review_report(
+        ReviewReport(
+            issue_title="Example",
+            reviewed_commit="`abc123`",
+            findings="none",
+            review_notes="none",
+        ),
+        issue_title="Example",
+        commit="abc123",
     )

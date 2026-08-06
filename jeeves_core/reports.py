@@ -199,7 +199,7 @@ def parse_review_report(report: str) -> ReviewReport:
 
 
 def _validate_field(stage: str, field: str, actual: str, expected: str) -> None:
-    if actual.strip() != expected.strip():
+    if _normalized_field_value(actual) != _normalized_field_value(expected):
         raise ReportValidationError(
             stage=stage,
             field=field,
@@ -208,8 +208,12 @@ def _validate_field(stage: str, field: str, actual: str, expected: str) -> None:
         )
 
 
+def _normalized_field_value(value: str) -> str:
+    return value.strip().strip("`").strip()
+
+
 def _normalized_issue_title(value: str) -> str:
-    title = value.strip()
+    title = _normalized_field_value(value)
     match = ISSUE_TITLE_PREFIX_RE.match(title)
     if match is not None:
         return match.group("title").strip()
@@ -237,8 +241,8 @@ def _validate_commit_field(
     expected: str,
     resolve_commit: CommitResolver | None,
 ) -> None:
-    actual_commit = actual.strip()
-    expected_commit = expected.strip()
+    actual_commit = actual.strip().strip("`")
+    expected_commit = expected.strip().strip("`")
     if actual_commit == expected_commit:
         return
     if resolve_commit is None:
