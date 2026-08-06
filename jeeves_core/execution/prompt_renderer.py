@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict, is_dataclass
-from importlib.resources import files
+from importlib.resources import as_file, files
 from typing import Mapping, Protocol, runtime_checkable
 
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 TEMPLATE_PACKAGE = "jeeves_core.execution.prompt_templates"
 
@@ -32,9 +32,11 @@ def render_prompt_template(
     template_name: str,
     context: PromptTemplateContext | object,
 ) -> str:
-    template_source = files(TEMPLATE_PACKAGE).joinpath(template_name).read_text(
-        encoding="utf-8"
-    )
-    environment = Environment(undefined=StrictUndefined)
-    template = environment.from_string(template_source)
-    return template.render(**_template_context_values(context))
+    with as_file(files(TEMPLATE_PACKAGE)) as template_root:
+        environment = Environment(
+            loader=FileSystemLoader(str(template_root)),
+            undefined=StrictUndefined,
+            keep_trailing_newline=True,
+        )
+        template = environment.get_template(template_name)
+        return template.render(**_template_context_values(context))

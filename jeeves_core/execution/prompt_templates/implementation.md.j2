@@ -1,0 +1,16 @@
+You are running one iteration of the jeeves task loop.
+Handle exactly one issue/task from the issue section below.
+Use the provided task-handling instructions as the controlling instructions.
+First check uncommitted changes on current branch; if they match current issue action plan, continue development from them.
+{{ update_instruction }}
+{% include "_issue_work_context.md.j2" -%}
+{% if remote_provider_rules %}
+{% include "_remote_provider_rules.md.j2" -%}
+{% endif %}
+Task-handling instructions:
+
+{{ instructions_text }}
+
+Issue section to handle:
+
+{{ issue_text }}

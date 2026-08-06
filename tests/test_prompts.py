@@ -29,14 +29,38 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
         instructions, local_issue_work_context(issue_file), issue_text
     )
 
-    assert "Task-handling instructions:" in prompt
-    assert "Line one\nImplemented issue: <selected issue title>" in prompt
-    assert f"Issue file path: {issue_file}" in prompt
-    assert f"Issue source ref: {issue_file}" in prompt
-    assert "Issue provider type: local" in prompt
-    assert f"Editable workfile path: {issue_file.resolve()}" in prompt
-    assert issue_text in prompt
-    assert "Implemented issue" in prompt
+    expected_lines = [
+        "You are running one iteration of the jeeves task loop.",
+        "Handle exactly one issue/task from the issue section below.",
+        (
+            "Use the provided task-handling instructions as the controlling "
+            "instructions."
+        ),
+        (
+            "First check uncommitted changes on current branch; if they match "
+            "current issue action plan, continue development from them."
+        ),
+        (
+            "If the task is completed, update the issue file with Results as "
+            "appropriate."
+        ),
+        f"Issue file path: {issue_file}",
+        f"Issue source ref: {issue_file}",
+        "Issue provider type: local",
+        f"Editable workfile path: {issue_file.resolve()}",
+        "",
+        "Task-handling instructions:",
+        "",
+        "Line one",
+        "Implemented issue: <selected issue title>",
+        "",
+        "Issue section to handle:",
+        "",
+        issue_text,
+        "",
+    ]
+
+    assert prompt == "\n".join(expected_lines)
     assert "completed acceptance criteria as appropriate" not in prompt
     assert IMPLEMENTATION_REPORT_PREFIXES == ("Implemented issue",)
 
@@ -56,14 +80,77 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 
     prompt = build_review_prompt(local_issue_work_context(issue_file), issue_text)
 
-    assert "Review only the latest commit on the current branch (HEAD)." in prompt
-    assert "`acceptance_list` or `acceptance_summary`" in prompt
-    assert "Use acceptance MCP tools as authoritative checklist" in prompt
-    assert "creating new review follow-up criteria through `acceptance_add`" in prompt
-    assert "- [ ] [Review note] <fix needed>" in prompt
-    assert f"Issue file path: {issue_file}" in prompt
-    assert issue_text in prompt
-    assert "Reviewed issue: <selected issue title>" in prompt
+    expected_lines = [
+        "/caveman-review",
+        "You are running the review stage of one jeeves task loop iteration.",
+        "Review only the latest commit on the current branch (HEAD).",
+        (
+            "Do not edit code. Do not commit. Only update the provided issue "
+            "section in the issue file when needed."
+        ),
+        (
+            "Use git and repository context to inspect the latest commit diff "
+            "and relevant surrounding code."
+        ),
+        (
+            "Read harness-owned acceptance state with `acceptance_list` or "
+            "`acceptance_summary` before substantial review work starts."
+        ),
+        (
+            "Use acceptance MCP tools as authoritative checklist: mirror "
+            "every still-open criterion into `todowrite` before substantial "
+            "review work starts, and mark each todo completed only when that "
+            "exact criterion has actually been handled."
+        ),
+        (
+            "Report high and medium priority issues by creating new review "
+            "follow-up criteria through `acceptance_add`, not by relying on "
+            "markdown-only unchecked bullets."
+        ),
+        (
+            "Each added criterion must be a directly actionable review note; "
+            "if local markdown history needs to reflect it, use this format:"
+        ),
+        "- [ ] [Review note] <fix needed>",
+        (
+            "Do not add low priority issues, nits, style-only comments, or "
+            "praise as acceptance criteria."
+        ),
+        (
+            "Update only human-readable history in markdown, such as short "
+            "gist in issue Results field."
+        ),
+        (
+            "If there are no high or medium priority issues, add 'Review notes: "
+            "none' to Results and add no acceptance criteria."
+        ),
+        f"Issue file path: {issue_file}",
+        f"Issue source ref: {issue_file}",
+        "Issue provider type: local",
+        f"Editable workfile path: {issue_file.resolve()}",
+        "",
+        "Issue section to review:",
+        "",
+        issue_text,
+        "",
+        "When finished, report in this format only:",
+        "",
+        "Reviewed issue: <selected issue title>",
+        "Commit: <reviewed commit hash>",
+        (
+            "Findings: <high/medium findings added as review-note criteria, "
+            "or none>"
+        ),
+        "Review notes: <gist added to issue Results>",
+        "",
+        (
+            "First line must start with `Reviewed issue`. Do not output any "
+            "other final-report format."
+        ),
+        "",
+    ]
+
+    assert prompt == "\n".join(expected_lines)
     assert REVIEW_REPORT_PREFIXES == ("Reviewed issue",)
 
 
