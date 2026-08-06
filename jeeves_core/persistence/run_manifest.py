@@ -33,6 +33,7 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_issue_source_config,
     serialize_opencode_config,
 )
+from jeeves_core.persistence.stage_artifacts import StageArtifactStore
 from jeeves_core.persistence.timeline import TimelineWriter
 
 if TYPE_CHECKING:
@@ -59,6 +60,7 @@ def issue_machine_status(state: str) -> str:
 @dataclass(frozen=True)
 class PersistedStageBackendResult:
     attempt_number: int
+    attempt_dir: Path
     prompt_snapshot: Path
     raw_output: Path
     returncode: int
@@ -276,6 +278,35 @@ class RunManifest:
             if stage_entry["stage_name"] == stage_name:
                 return stage_entry
         raise KeyError(stage_name)
+
+    def _stage_artifacts(self, stage_entry: dict[str, object]) -> dict[str, object]:
+        artifacts = stage_entry.setdefault("artifacts", {})
+        if not isinstance(artifacts, dict):
+            raise TypeError("manifest stage artifacts must be an object")
+        return artifacts
+
+    def _record_stage_artifact(
+        self,
+        *,
+        stage_entry: dict[str, object],
+        artifact_name: str,
+        artifact_path: Path,
+    ) -> None:
+        self._stage_artifacts(stage_entry)[artifact_name] = self._relative_path(
+            artifact_path
+        )
+
+    def stage_artifact_path(
+        self, issue_index: int, stage_name: str, artifact_name: str
+    ) -> Path | None:
+        try:
+            stage_entry = self._stage_entry(issue_index, stage_name)
+        except KeyError:
+            return None
+        artifacts = stage_entry.get("artifacts")
+        if not isinstance(artifacts, dict):
+            return None
+        return self._resolve_recorded_path(artifacts.get(artifact_name))
 
     def stage_attempt_count(self, issue_index: int, stage_name: str) -> int:
         return sum(
@@ -823,6 +854,41 @@ class RunManifest:
             artifact_type="quality_gate_stderr",
             path=stderr_path,
         )
+        try:
+            stage_entry = self._stage_entry(issue_index, "quality_gates")
+        except KeyError:
+            stage_entry = None
+        if isinstance(stage_entry, dict):
+            checkpoint_path = self.stage_artifact_path(
+                issue_index, "quality_gates", "checkpoints"
+            )
+            if checkpoint_path is not None:
+                with checkpoint_path.open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        json.dumps(
+                            {
+                                "command": command,
+                                "cycle_number": cycle_number,
+                                "elapsed_time_seconds": elapsed_seconds,
+                                "exit_code": exit_code,
+                                "status": status,
+                                "stderr_path": self._relative_path(stderr_path),
+                                "stdout_path": self._relative_path(stdout_path),
+                            },
+                            sort_keys=True,
+                        )
+                        + "\n"
+                    )
+                self._record_stage_artifact(
+                    stage_entry=stage_entry,
+                    artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_stdout",
+                    artifact_path=stdout_path,
+                )
+                self._record_stage_artifact(
+                    stage_entry=stage_entry,
+                    artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_stderr",
+                    artifact_path=stderr_path,
+                )
         self._write()
 
     def record_stage_start(
@@ -830,55 +896,74 @@ class RunManifest:
         issue_index: int,
         *,
         stage_name: str,
+        stage_kind: str = "model",
         selected_model: str | None = None,
         cycle_number: int = 1,
-        prompt_snapshot: Path,
-        raw_output: Path,
+        attempt_dir: Path | None = None,
+        artifacts: dict[str, Path] | None = None,
+        prompt_snapshot: Path | None = None,
+        raw_output: Path | None = None,
         attempt_number: int = 1,
     ) -> None:
-        self._stage_entries(issue_index).append(
-            {
-                "stage_name": stage_name,
-                "cycle_number": cycle_number,
-                "attempt_number": attempt_number,
-                "prompt_snapshot_path": self._relative_path(prompt_snapshot),
-                "raw_output_path": self._relative_path(raw_output),
-                "selected_model": selected_model,
-                "final_report_text": None,
-                "parsed_report": None,
-                "token_usage": None,
-                "elapsed_time_seconds": None,
-                "postconditions": [],
-                "backend_return_code": None,
-                "failure_category": None,
-                "failure_message": None,
-                "status": "running",
+        if artifacts is None:
+            if prompt_snapshot is None or raw_output is None:
+                raise TypeError(
+                    "record_stage_start requires artifacts or prompt/raw output paths"
+                )
+            inferred_attempt_dir = attempt_dir or prompt_snapshot.parent
+            artifacts = {
+                "input": inferred_attempt_dir / "input.json",
+                "prompt": prompt_snapshot,
+                "output": raw_output,
             }
-        )
+            attempt_dir = inferred_attempt_dir
+        elif attempt_dir is None:
+            raise TypeError("record_stage_start requires attempt_dir with artifacts")
+        stage_entry = {
+            "stage_name": stage_name,
+            "stage_kind": stage_kind,
+            "cycle_number": cycle_number,
+            "attempt_number": attempt_number,
+            "attempt_dir": self._relative_path(attempt_dir),
+            "artifacts": {
+                name: self._relative_path(path) for name, path in artifacts.items()
+            },
+            "selected_model": selected_model,
+            "final_report_text": None,
+            "parsed_report": None,
+            "token_usage": None,
+            "elapsed_time_seconds": None,
+            "postconditions": [],
+            "backend_return_code": None,
+            "failure_category": None,
+            "failure_message": None,
+            "started_at": _utc_now(),
+            "finished_at": None,
+            "status": "running",
+        }
+        self._stage_entries(issue_index).append(stage_entry)
         self.emit_timeline_event(
             event_type="stage_start",
             payload={
+                "stage_kind": stage_kind,
                 "attempt_number": attempt_number,
                 "cycle_number": cycle_number,
-                "prompt_snapshot_path": self._relative_path(prompt_snapshot),
-                "raw_output_path": self._relative_path(raw_output),
+                "attempt_dir": self._relative_path(attempt_dir),
+                "artifacts": {
+                    name: self._relative_path(path) for name, path in artifacts.items()
+                },
                 "selected_model": selected_model,
             },
             issue_index=issue_index,
             stage_name=stage_name,
         )
-        self._emit_artifact_event(
-            issue_index=issue_index,
-            stage_name=stage_name,
-            artifact_type="prompt_snapshot",
-            path=prompt_snapshot,
-        )
-        self._emit_artifact_event(
-            issue_index=issue_index,
-            stage_name=stage_name,
-            artifact_type="raw_output",
-            path=raw_output,
-        )
+        for artifact_name, path in artifacts.items():
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                artifact_type=artifact_name,
+                path=path,
+            )
         self._write()
 
     def record_stage_finish(
@@ -905,6 +990,56 @@ class RunManifest:
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
         stage_entry["failure_category"] = failure_category
         stage_entry["failure_message"] = failure_message
+        stage_entry["finished_at"] = _utc_now()
+
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        if attempt_dir is not None:
+            store = StageArtifactStore(attempt_dir)
+            if final_report_text is not None:
+                final_report_path = store.write_text(
+                    "final-report.txt", final_report_text, atomic=True
+                )
+                self._record_stage_artifact(
+                    stage_entry=stage_entry,
+                    artifact_name="final_report",
+                    artifact_path=final_report_path,
+                )
+                self._emit_artifact_event(
+                    issue_index=issue_index,
+                    stage_name=stage_name,
+                    artifact_type="final_report",
+                    path=final_report_path,
+                )
+            serialized_report = self._serialize_parsed_report(parsed_report)
+            if isinstance(serialized_report, dict):
+                parsed_report_path = store.write_json(
+                    "parsed-report.json", serialized_report, atomic=True
+                )
+                self._record_stage_artifact(
+                    stage_entry=stage_entry,
+                    artifact_name="parsed_report",
+                    artifact_path=parsed_report_path,
+                )
+                self._emit_artifact_event(
+                    issue_index=issue_index,
+                    stage_name=stage_name,
+                    artifact_type="parsed_report",
+                    path=parsed_report_path,
+                )
+            result_path = store.write_json(
+                "result.json", self._stage_result_payload(stage_entry), atomic=True
+            )
+            self._record_stage_artifact(
+                stage_entry=stage_entry,
+                artifact_name="result",
+                artifact_path=result_path,
+            )
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                artifact_type="result",
+                path=result_path,
+            )
 
         issue_entry = self._issue_entry(issue_index)
         issue_entry["failure_category"] = failure_category
@@ -986,6 +1121,22 @@ class RunManifest:
         stage_entry["final_report_text"] = final_report_text
         stage_entry["token_usage"] = None if usage is None else asdict(usage)
         stage_entry["elapsed_time_seconds"] = elapsed_seconds
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        if attempt_dir is not None and final_report_text is not None:
+            final_report_path = StageArtifactStore(attempt_dir).write_text(
+                "final-report.txt", final_report_text, atomic=True
+            )
+            self._record_stage_artifact(
+                stage_entry=stage_entry,
+                artifact_name="final_report",
+                artifact_path=final_report_path,
+            )
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                artifact_type="final_report",
+                path=final_report_path,
+            )
         self.emit_timeline_event(
             event_type="stage_backend_result",
             payload={
@@ -1048,16 +1199,16 @@ class RunManifest:
             return None
 
         attempt_number = stage_entry.get("attempt_number")
-        prompt_snapshot = self._resolve_recorded_path(
-            stage_entry.get("prompt_snapshot_path")
-        )
-        raw_output = self._resolve_recorded_path(stage_entry.get("raw_output_path"))
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        prompt_snapshot = self.stage_artifact_path(issue_index, stage_name, "prompt")
+        raw_output = self.stage_artifact_path(issue_index, stage_name, "output")
         returncode = stage_entry.get("backend_return_code")
         final_report_text = stage_entry.get("final_report_text")
         usage_value = stage_entry.get("token_usage")
         elapsed_seconds = stage_entry.get("elapsed_time_seconds")
         if (
             not isinstance(attempt_number, int)
+            or attempt_dir is None
             or prompt_snapshot is None
             or raw_output is None
             or not isinstance(returncode, int)
@@ -1070,6 +1221,7 @@ class RunManifest:
 
         return PersistedStageBackendResult(
             attempt_number=attempt_number,
+            attempt_dir=attempt_dir,
             prompt_snapshot=prompt_snapshot,
             raw_output=raw_output,
             returncode=returncode,
@@ -1089,6 +1241,7 @@ class RunManifest:
         stage_entry["status"] = "interrupted"
         stage_entry["failure_category"] = "interrupted"
         stage_entry["failure_message"] = failure_message
+        stage_entry["finished_at"] = _utc_now()
 
         issue_entry = self._issue_entry(issue_index)
         issue_entry["failure_category"] = "interrupted"
@@ -1103,6 +1256,22 @@ class RunManifest:
             issue_index=issue_index,
             stage_name=stage_name,
         )
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        if attempt_dir is not None:
+            result_path = StageArtifactStore(attempt_dir).write_json(
+                "result.json", self._stage_result_payload(stage_entry), atomic=True
+            )
+            self._record_stage_artifact(
+                stage_entry=stage_entry,
+                artifact_name="result",
+                artifact_path=result_path,
+            )
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                artifact_type="result",
+                path=result_path,
+            )
         self._write()
 
     def record_completed_iterations(self, completed: int) -> None:
@@ -1153,3 +1322,23 @@ class RunManifest:
         if is_dataclass(parsed_report):
             return asdict(cast(Any, parsed_report))
         return str(parsed_report)
+
+    def _stage_result_payload(self, stage_entry: dict[str, object]) -> dict[str, Any]:
+        return {
+            "attempt_dir": stage_entry.get("attempt_dir"),
+            "attempt_number": stage_entry.get("attempt_number"),
+            "artifacts": stage_entry.get("artifacts"),
+            "backend_return_code": stage_entry.get("backend_return_code"),
+            "cycle_number": stage_entry.get("cycle_number"),
+            "elapsed_time_seconds": stage_entry.get("elapsed_time_seconds"),
+            "failure_category": stage_entry.get("failure_category"),
+            "failure_message": stage_entry.get("failure_message"),
+            "finished_at": stage_entry.get("finished_at"),
+            "parsed_report": stage_entry.get("parsed_report"),
+            "selected_model": stage_entry.get("selected_model"),
+            "stage_kind": stage_entry.get("stage_kind"),
+            "stage_name": stage_entry.get("stage_name"),
+            "started_at": stage_entry.get("started_at"),
+            "status": stage_entry.get("status"),
+            "token_usage": stage_entry.get("token_usage"),
+        }

@@ -201,6 +201,49 @@ def patch_git_runtime(
     monkeypatch.setattr(loop_module, "build_git_runtime", lambda: git_runtime)
 
 
+def stage_attempt_dir(
+    root: Path, iteration_number: int, stage_slug: str, *, attempt_number: int = 1
+) -> Path:
+    name = f"iteration-{iteration_number:03d}-{stage_slug}"
+    if attempt_number > 1:
+        name += f"-attempt-{attempt_number:02d}"
+    return root / name
+
+
+def stage_attempt_artifact(
+    root: Path,
+    iteration_number: int,
+    stage_slug: str,
+    file_name: str,
+    *,
+    attempt_number: int = 1,
+) -> Path:
+    return stage_attempt_dir(
+        root,
+        iteration_number,
+        stage_slug,
+        attempt_number=attempt_number,
+    ) / file_name
+
+
+def relative_stage_attempt_artifact(
+    iteration_number: int,
+    stage_slug: str,
+    file_name: str,
+    *,
+    attempt_number: int = 1,
+) -> str:
+    return str(
+        stage_attempt_artifact(
+            Path("."),
+            iteration_number,
+            stage_slug,
+            file_name,
+            attempt_number=attempt_number,
+        )
+    )
+
+
 @dataclass(frozen=True)
 class ResumableIssueSourceConfig(IssueSourceConfig):
     completion_marker: Path | None = None
@@ -5278,23 +5321,27 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert requests[1].report_prefixes == ("Reviewed issue",)
     assert requests[0].prompt.startswith("You are running one iteration")
     assert requests[1].prompt.startswith("/caveman-review")
-    assert (tmp_path / "iteration-001-implement.prompt.md").read_text(
+    implementation_prompt = stage_attempt_artifact(
+        tmp_path, 1, "implement", "iteration-001-implement.prompt.md"
+    )
+    review_prompt = stage_attempt_artifact(
+        tmp_path, 1, "review", "iteration-001-review.prompt.md"
+    )
+    implementation_output = stage_attempt_artifact(
+        tmp_path, 1, "implement", "iteration-001-implement.output"
+    )
+    review_output = stage_attempt_artifact(
+        tmp_path, 1, "review", "iteration-001-review.output"
+    )
+    assert implementation_prompt.read_text(
         encoding="utf-8"
     ) == requests[0].prompt
-    assert (tmp_path / "iteration-001-review.prompt.md").read_text(
-        encoding="utf-8"
-    ) == requests[1].prompt
+    assert review_prompt.read_text(encoding="utf-8") == requests[1].prompt
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert (
-        f"Implementation prompt: {tmp_path / 'iteration-001-implement.prompt.md'}"
-        in log_text
-    )
-    assert (
-        f"Implementation output: {tmp_path / 'iteration-001-implement.output'}"
-        in log_text
-    )
-    assert f"Review prompt: {tmp_path / 'iteration-001-review.prompt.md'}" in log_text
-    assert f"Review output: {tmp_path / 'iteration-001-review.output'}" in log_text
+    assert f"Implementation prompt: {implementation_prompt}" in log_text
+    assert f"Implementation output: {implementation_output}" in log_text
+    assert f"Review prompt: {review_prompt}" in log_text
+    assert f"Review output: {review_output}" in log_text
     assert "Implementation branch: issue-14-report-parsing" in log_text
     assert "Implementation commit: abc123" in log_text
     assert "Review commit: abc123" in log_text
@@ -5356,70 +5403,76 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["budget_checks"] == []
     assert issue_entry["quality_gates"] == []
     assert issue_entry["postconditions"] == []
-    assert issue_entry["stages"] == [
-        {
-            "stage_name": "implementation",
-            "cycle_number": 1,
-            "attempt_number": 1,
-            "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-            "raw_output_path": "iteration-001-implement.output",
-            "selected_model": "openai/gpt-5.4",
-            "final_report_text": expected_reports[0],
-            "parsed_report": {
-                "issue_title": "Isolate OpenCode backend",
-                "branch": "issue-14-report-parsing",
-                "commit": "abc123",
-                "quality_gates": (
-                    "poetry run pytest; poetry run ruff check .; poetry run mypy"
-                ),
-                "assumptions": "none",
-                "follow_up": "none",
-            },
-            "token_usage": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "reasoning_tokens": 0,
-                "total_tokens": 3,
-                "cache_write_tokens": 0,
-                "cache_read_tokens": 0,
-            },
-            "elapsed_time_seconds": 0.25,
-            "postconditions": [],
-            "backend_return_code": 0,
-            "failure_category": None,
-            "failure_message": None,
-            "status": "completed",
-        },
-        {
-            "stage_name": "review",
-            "cycle_number": 1,
-            "attempt_number": 1,
-            "prompt_snapshot_path": "iteration-001-review.prompt.md",
-            "raw_output_path": "iteration-001-review.output",
-            "selected_model": "openai/gpt-5.4",
-            "final_report_text": expected_reports[1],
-            "parsed_report": {
-                "issue_title": "Isolate OpenCode backend",
-                "reviewed_commit": "abc123",
-                "findings": "none",
-                "review_notes": "none",
-            },
-            "token_usage": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "reasoning_tokens": 0,
-                "total_tokens": 3,
-                "cache_write_tokens": 0,
-                "cache_read_tokens": 0,
-            },
-            "elapsed_time_seconds": 0.25,
-            "postconditions": [],
-            "backend_return_code": 0,
-            "failure_category": None,
-            "failure_message": None,
-            "status": "completed",
-        },
-    ]
+    implementation_stage, review_stage = issue_entry["stages"]
+    assert implementation_stage["stage_name"] == "implementation"
+    assert implementation_stage["stage_kind"] == "model"
+    assert implementation_stage["attempt_dir"] == "iteration-001-implement"
+    assert implementation_stage["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "implement", "input.json"),
+        "output": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.output"
+        ),
+        "prompt": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.prompt.md"
+        ),
+        "recovery": relative_stage_attempt_artifact(
+            1, "implement", "recovery.md"
+        ),
+        "final_report": relative_stage_attempt_artifact(
+            1, "implement", "final-report.txt"
+        ),
+        "parsed_report": relative_stage_attempt_artifact(
+            1, "implement", "parsed-report.json"
+        ),
+        "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+    }
+    assert implementation_stage["selected_model"] == "openai/gpt-5.4"
+    assert implementation_stage["final_report_text"] == expected_reports[0]
+    assert implementation_stage["parsed_report"] == {
+        "issue_title": "Isolate OpenCode backend",
+        "branch": "issue-14-report-parsing",
+        "commit": "abc123",
+        "quality_gates": "poetry run pytest; poetry run ruff check .; poetry run mypy",
+        "assumptions": "none",
+        "follow_up": "none",
+    }
+    assert implementation_stage["status"] == "completed"
+    assert implementation_stage["backend_return_code"] == 0
+    assert implementation_stage["started_at"]
+    assert implementation_stage["finished_at"]
+
+    assert review_stage["stage_name"] == "review"
+    assert review_stage["stage_kind"] == "model"
+    assert review_stage["attempt_dir"] == "iteration-001-review"
+    assert review_stage["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "review", "input.json"),
+        "output": relative_stage_attempt_artifact(
+            1, "review", "iteration-001-review.output"
+        ),
+        "prompt": relative_stage_attempt_artifact(
+            1, "review", "iteration-001-review.prompt.md"
+        ),
+        "recovery": relative_stage_attempt_artifact(1, "review", "recovery.md"),
+        "final_report": relative_stage_attempt_artifact(
+            1, "review", "final-report.txt"
+        ),
+        "parsed_report": relative_stage_attempt_artifact(
+            1, "review", "parsed-report.json"
+        ),
+        "result": relative_stage_attempt_artifact(1, "review", "result.json"),
+    }
+    assert review_stage["selected_model"] == "openai/gpt-5.4"
+    assert review_stage["final_report_text"] == expected_reports[1]
+    assert review_stage["parsed_report"] == {
+        "issue_title": "Isolate OpenCode backend",
+        "reviewed_commit": "abc123",
+        "findings": "none",
+        "review_notes": "none",
+    }
+    assert review_stage["status"] == "completed"
+    assert review_stage["backend_return_code"] == 0
+    assert review_stage["started_at"]
+    assert review_stage["finished_at"]
 
 
 def test_record_issue_selection_stores_provider_identity_and_lock_metadata(
@@ -7781,8 +7834,13 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
 
     assert excinfo.value.stage == "implementation"
     assert excinfo.value.issue_heading == "# Issue 16: Add graceful interrupt cleanup"
-    assert (tmp_path / "iteration-001-implement.prompt.md").is_file()
-    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt = stage_attempt_artifact(
+        tmp_path, 1, "implement", "iteration-001-implement.prompt.md"
+    )
+    implementation_output = stage_attempt_artifact(
+        tmp_path, 1, "implement", "iteration-001-implement.output"
+    )
+    assert implementation_prompt.is_file()
     assert implementation_output.read_text(encoding="utf-8") == "partial output\n"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Interrupted: stage=implementation" in log_text
@@ -7795,25 +7853,36 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     assert issue_entry["failure_message"] == "interrupted during implementation"
     assert issue_entry["budget_checks"] == []
     assert issue_entry["quality_gates"] == []
-    assert issue_entry["stages"] == [
-        {
-            "stage_name": "implementation",
-            "cycle_number": 1,
-                "attempt_number": 1,
-                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-                "raw_output_path": "iteration-001-implement.output",
-                "selected_model": "openai/gpt-5.4",
-                "final_report_text": None,
-            "parsed_report": None,
-            "token_usage": None,
-            "elapsed_time_seconds": None,
-            "postconditions": [],
-            "backend_return_code": None,
-            "failure_category": "interrupted",
-            "failure_message": "interrupted during implementation",
-            "status": "interrupted",
-        }
-    ]
+    implementation_stage = issue_entry["stages"][0]
+    assert implementation_stage["stage_name"] == "implementation"
+    assert implementation_stage["stage_kind"] == "model"
+    assert implementation_stage["attempt_dir"] == "iteration-001-implement"
+    assert implementation_stage["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "implement", "input.json"),
+        "output": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.output"
+        ),
+        "prompt": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.prompt.md"
+        ),
+        "recovery": relative_stage_attempt_artifact(
+            1, "implement", "recovery.md"
+        ),
+        "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+    }
+    assert implementation_stage["selected_model"] == "openai/gpt-5.4"
+    assert implementation_stage["final_report_text"] is None
+    assert implementation_stage["parsed_report"] is None
+    assert implementation_stage["token_usage"] is None
+    assert implementation_stage["elapsed_time_seconds"] is None
+    assert implementation_stage["postconditions"] == []
+    assert implementation_stage["backend_return_code"] is None
+    assert implementation_stage["failure_category"] == "interrupted"
+    assert (
+        implementation_stage["failure_message"]
+        == "interrupted during implementation"
+    )
+    assert implementation_stage["status"] == "interrupted"
 
 
 def test_run_iteration_keeps_implementation_interrupt_context_after_backend_returns(
@@ -8453,25 +8522,36 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
     assert issue_entry["failure_category"] == "interrupted"
     assert issue_entry["failure_message"] == "interrupted during implementation"
     assert issue_entry["budget_checks"] == []
-    assert issue_entry["stages"] == [
-        {
-            "stage_name": "implementation",
-            "cycle_number": 1,
-                "attempt_number": 1,
-                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-                "raw_output_path": "iteration-001-implement.output",
-                "selected_model": "openai/gpt-5.4",
-                "final_report_text": None,
-            "parsed_report": None,
-            "token_usage": None,
-            "elapsed_time_seconds": None,
-            "postconditions": [],
-            "backend_return_code": None,
-            "failure_category": "interrupted",
-            "failure_message": "interrupted during implementation",
-            "status": "interrupted",
-        }
-    ]
+    implementation_stage = issue_entry["stages"][0]
+    assert implementation_stage["stage_name"] == "implementation"
+    assert implementation_stage["stage_kind"] == "model"
+    assert implementation_stage["attempt_dir"] == "iteration-001-implement"
+    assert implementation_stage["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "implement", "input.json"),
+        "output": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.output"
+        ),
+        "prompt": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.prompt.md"
+        ),
+        "recovery": relative_stage_attempt_artifact(
+            1, "implement", "recovery.md"
+        ),
+        "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+    }
+    assert implementation_stage["selected_model"] == "openai/gpt-5.4"
+    assert implementation_stage["final_report_text"] is None
+    assert implementation_stage["parsed_report"] is None
+    assert implementation_stage["token_usage"] is None
+    assert implementation_stage["elapsed_time_seconds"] is None
+    assert implementation_stage["postconditions"] == []
+    assert implementation_stage["backend_return_code"] is None
+    assert implementation_stage["failure_category"] == "interrupted"
+    assert (
+        implementation_stage["failure_message"]
+        == "interrupted during implementation"
+    )
+    assert implementation_stage["status"] == "interrupted"
 
 
 def test_run_loop_keeps_implementation_before_review_for_each_issue(
@@ -14184,12 +14264,14 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
         "iteration-001-review-attempt-02.output"
     ]
     resumed_manifest = read_manifest(tmp_path)
-    assert resumed_manifest["selected_issues"][0]["stages"][1]["raw_output_path"] == (
-        "iteration-001-review.output"
-    )
+    assert resumed_manifest["selected_issues"][0]["stages"][1]["artifacts"][
+        "output"
+    ] == "iteration-001-review.output"
     assert resumed_manifest["selected_issues"][0]["stages"][2]["attempt_number"] == 2
-    assert resumed_manifest["selected_issues"][0]["stages"][2]["raw_output_path"] == (
-        "iteration-001-review-attempt-02.output"
+    assert resumed_manifest["selected_issues"][0]["stages"][2]["artifacts"][
+        "output"
+    ] == relative_stage_attempt_artifact(
+        1, "review", "iteration-001-review-attempt-02.output", attempt_number=2
     )
 
 
@@ -14485,35 +14567,43 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
         "# Issue 22: Add stage state machine"
     )
     assert issue_entry["budget_checks"] == []
-    assert issue_entry["stages"] == [
-        {
-            "stage_name": "implementation",
-            "cycle_number": 1,
-                "attempt_number": 1,
-                "prompt_snapshot_path": "iteration-001-implement.prompt.md",
-                "raw_output_path": "iteration-001-implement.output",
-                "selected_model": "openai/gpt-5.4",
-                "final_report_text": None,
-            "parsed_report": None,
-            "token_usage": {
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "reasoning_tokens": 0,
-                "total_tokens": 1,
-                "cache_write_tokens": 0,
-                "cache_read_tokens": 0,
-            },
-            "elapsed_time_seconds": 0.1,
-            "postconditions": [],
-            "backend_return_code": 1,
-            "failure_category": "backend_run_failed",
-            "failure_message": (
-                "opencode implementation failed while handling: "
-                "# Issue 22: Add stage state machine"
-            ),
-            "status": "failed",
-        }
-    ]
+    implementation_stage = issue_entry["stages"][0]
+    assert implementation_stage["stage_name"] == "implementation"
+    assert implementation_stage["stage_kind"] == "model"
+    assert implementation_stage["attempt_dir"] == "iteration-001-implement"
+    assert implementation_stage["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "implement", "input.json"),
+        "output": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.output"
+        ),
+        "prompt": relative_stage_attempt_artifact(
+            1, "implement", "iteration-001-implement.prompt.md"
+        ),
+        "recovery": relative_stage_attempt_artifact(
+            1, "implement", "recovery.md"
+        ),
+        "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+    }
+    assert implementation_stage["selected_model"] == "openai/gpt-5.4"
+    assert implementation_stage["final_report_text"] is None
+    assert implementation_stage["parsed_report"] is None
+    assert implementation_stage["token_usage"] == {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 1,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 0,
+    }
+    assert implementation_stage["elapsed_time_seconds"] == 0.1
+    assert implementation_stage["postconditions"] == []
+    assert implementation_stage["backend_return_code"] == 1
+    assert implementation_stage["failure_category"] == "backend_run_failed"
+    assert implementation_stage["failure_message"] == (
+        "opencode implementation failed while handling: "
+        "# Issue 22: Add stage state machine"
+    )
+    assert implementation_stage["status"] == "failed"
 
 
 def test_run_iteration_classifies_missing_report_separately_from_backend_failure(
@@ -14571,7 +14661,7 @@ def test_run_iteration_classifies_missing_report_separately_from_backend_failure
     assert "category=missing_report" in log_text
     assert "issue_title='Add failure classification'" in log_text
     assert "stage=implementation" in log_text
-    assert "iteration-001-implement.output" in log_text
+    assert "iteration-001-implement/iteration-001-implement.output" in log_text
 
 
 def test_run_iteration_classifies_backend_start_failure_separately_from_run_failure(

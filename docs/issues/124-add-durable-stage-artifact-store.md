@@ -1,0 +1,23 @@
+# Issue 124: Add durable stage artifact store
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 121, Issue 123
+- **Problem**: Stage output is partially persisted today, but the persistence model is tied to model backend attempts and implementation/review assumptions. Upcoming procedural stages such as quality gates and commit need the same durable attempt records so Jeeves can survive process termination with minimal loss.
+- **What to build**: Add a stage artifact store that creates one durable attempt directory or record per stage attempt, writes inputs before work begins, streams or checkpoints outputs during work, and atomically records final stage results. The artifact store should support model-backed and procedural stages.
+- **Decomposition check**: This issue creates the generic persistence substrate only. Pipeline-driven resume, recovery prompt injection, commit idempotency, and planning task persistence are later issues that consume this substrate.
+- **Nuances**: The artifact layout should be predictable and reviewable, for example `input.json`, `prompt.md`, `output.txt`, `final-report.txt`, `parsed-report.json`, `result.json`, and `recovery.md`. Writes that mark a stage complete must be atomic. Do not leave compatibility branches for the older implementation/review-only artifact shape; migrate tests and manifest usage to the new stage-attempt abstraction.
+- **Action plan**: Add shared stage-attempt artifact store with per-attempt directories and atomic `result.json` writes, route implementation/review stages and quality gates through it, reshape manifest/timeline records around attempt directories plus named artifacts, cover successful and interrupted attempt persistence in tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added shared per-attempt artifact directories with durable `input.json`, recovery/checkpoint artifacts, and atomic `result.json` writes; routed implementation/review model stages plus procedural quality gates through shared stage-attempt persistence; updated manifest/timeline stage records to expose named artifacts and attempt metadata; expanded CLI/timeline coverage for completed, interrupted, resumed, and procedural attempts. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Acceptance criteria**:
+  - [ ] Every stage attempt records an input snapshot before stage work starts.
+  - [ ] Model stages write prompt and raw output artifacts through the shared artifact store.
+  - [ ] Procedural stages can write checkpoint and result artifacts through the same artifact store.
+  - [ ] Stage completion writes a normalized `result.json` or equivalent manifest-backed result atomically.
+  - [ ] Interrupted/running stage attempts retain enough metadata to build recovery context later.
+  - [ ] Existing prompt snapshots and raw backend output remain accessible from the manifest and timeline.
+  - [ ] Tests cover artifact creation for a successful model stage and an interrupted/incomplete stage.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not alter resume decisions yet. Do not implement commit or planning stages in this issue.

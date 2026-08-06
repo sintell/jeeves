@@ -143,6 +143,9 @@ def infer_resume_target(
             return "implementation_done", stage_index_by_name("review"), None, None
         return "selected", stage_index_by_name("implementation"), None, None
 
+    if stage_name == "quality_gates":
+        return "implementation_done", stage_index_by_name("review"), None, None
+
     if stage_name == "review":
         post_review_action = issue_entry.get("post_review_action")
         if not isinstance(post_review_action, str) or not post_review_action:

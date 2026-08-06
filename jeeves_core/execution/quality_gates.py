@@ -17,6 +17,7 @@ from jeeves_core.execution.contexts import IssueExecutionContext, ObserverRuntim
 from jeeves_core.execution.stages import IterationStateMachine
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
+from jeeves_core.persistence.stage_artifacts import StageArtifactStore
 
 
 @dataclass
@@ -213,6 +214,13 @@ def run_quality_gates(
         return
 
     cycle_number = manifest.issue_current_cycle(issue_index)
+    attempt_number = manifest.stage_attempt_count(issue_index, "quality_gates")
+    quality_gate_store = StageArtifactStore.for_attempt(
+        tmp_dir,
+        iteration_number,
+        "quality-gates",
+        attempt_number=max(attempt_number, 1),
+    )
     recorded_results = [
         result
         for result in manifest.quality_gate_results(issue_index)
@@ -236,6 +244,43 @@ def run_quality_gates(
     if recorded_results:
         log.line(
             f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
+        )
+    try:
+        manifest._stage_entry(issue_index, "quality_gates")
+    except KeyError:
+        quality_gate_store.ensure_exists()
+        input_path = quality_gate_store.write_json(
+            "input.json",
+            {
+                "commands": list(commands),
+                "cycle_number": cycle_number,
+                "issue_title": issue_title,
+                "iteration_number": iteration_number,
+                "stage_kind": "procedural",
+                "stage_name": "quality_gates",
+            },
+            atomic=True,
+        )
+        checkpoints_path = quality_gate_store.write_text(
+            "checkpoints.jsonl", "", atomic=True
+        )
+        recovery_path = quality_gate_store.write_text(
+            "recovery.md",
+            "# Recovery\n\n- Stage: quality_gates\n- Status: running\n",
+            atomic=True,
+        )
+        manifest.record_stage_start(
+            issue_index,
+            stage_name="quality_gates",
+            stage_kind="procedural",
+            cycle_number=cycle_number,
+            attempt_dir=quality_gate_store.attempt_dir,
+            artifacts={
+                "input": input_path,
+                "checkpoints": checkpoints_path,
+                "recovery": recovery_path,
+            },
+            attempt_number=max(attempt_number, 1),
         )
     for gate_index, command in enumerate(
         commands[len(recorded_results) :], start=len(recorded_results) + 1
@@ -287,6 +332,16 @@ def run_quality_gates(
                 stage=details.stage,
                 artifact_paths=details.artifact_paths,
             )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="quality_gates",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=None,
+        usage=None,
+        elapsed_seconds=None,
+    )
 
 
 def run_quality_gates_stage(
@@ -327,6 +382,11 @@ def run_quality_gates_stage(
         )
     except KeyboardInterrupt as exc:
         log_stage_interrupt(log, issue_heading=issue_heading, stage="quality_gates")
+        manifest.record_stage_interrupted(
+            issue_index,
+            stage_name="quality_gates",
+            failure_message="interrupted during quality_gates",
+        )
         record_issue_failure(
             manifest,
             issue_index,
@@ -352,6 +412,11 @@ def run_quality_gates_stage(
             ),
         ) from exc
     except InterruptedRunError:
+        manifest.record_stage_interrupted(
+            issue_index,
+            stage_name="quality_gates",
+            failure_message="interrupted during quality_gates",
+        )
         record_issue_failure(
             manifest,
             issue_index,
@@ -371,6 +436,18 @@ def run_quality_gates_stage(
         )
         raise
     except JeevesExit as error:
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name="quality_gates",
+            status="failed",
+            returncode=None,
+            final_report_text=None,
+            parsed_report=None,
+            usage=None,
+            elapsed_seconds=None,
+            failure_category=error.details.classification or "internal_error",
+            failure_message=error.details.message,
+        )
         record_issue_failure(
             manifest,
             issue_index,
@@ -392,9 +469,33 @@ def run_quality_gates_stage(
         )
         raise
     except SystemExit:
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name="quality_gates",
+            status="failed",
+            returncode=None,
+            final_report_text=None,
+            parsed_report=None,
+            usage=None,
+            elapsed_seconds=None,
+            failure_category="internal_error",
+            failure_message="quality gates exited unexpectedly",
+        )
         state_machine.transition("failed", stage_name="quality_gates")
         raise
     except Exception as error:
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name="quality_gates",
+            status="failed",
+            returncode=None,
+            final_report_text=None,
+            parsed_report=None,
+            usage=None,
+            elapsed_seconds=None,
+            failure_category="internal_error",
+            failure_message=f"internal harness error: {error}",
+        )
         record_issue_failure(
             manifest,
             issue_index,

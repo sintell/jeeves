@@ -117,10 +117,13 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "stage_start",
         "artifact",
         "artifact",
+        "artifact",
         "validation",
         "artifact",
         "artifact",
         "validation",
+        "artifact",
+        "artifact",
         "stage_finish",
         "failure",
     ]
@@ -154,21 +157,30 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
     }
     assert timeline[1]["stage_name"] == "implementation"
     assert timeline[1]["payload"] == {
+        "stage_kind": "model",
         "attempt_number": 1,
+        "attempt_dir": ".",
+        "artifacts": {
+            "input": "input.json",
+            "prompt": "iteration-003-implement.prompt.md",
+            "output": "iteration-003-implement.output",
+        },
         "cycle_number": 1,
-        "prompt_snapshot_path": "iteration-003-implement.prompt.md",
-        "raw_output_path": "iteration-003-implement.output",
         "selected_model": "openai/o3",
     }
     assert timeline[2]["payload"] == {
-        "artifact_type": "prompt_snapshot",
-        "path": "iteration-003-implement.prompt.md",
+        "artifact_type": "input",
+        "path": "input.json",
     }
     assert timeline[3]["payload"] == {
-        "artifact_type": "raw_output",
-        "path": "iteration-003-implement.output",
+        "artifact_type": "prompt",
+        "path": "iteration-003-implement.prompt.md",
     }
     assert timeline[4]["payload"] == {
+        "artifact_type": "output",
+        "path": "iteration-003-implement.output",
+    }
+    assert timeline[5]["payload"] == {
         "validator": "quality_gate",
         "cycle_number": 1,
         "command": "poetry run pytest",
@@ -178,15 +190,15 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "elapsed_time_seconds": 1.25,
         "status": "completed",
     }
-    assert timeline[5]["payload"] == {
+    assert timeline[6]["payload"] == {
         "artifact_type": "quality_gate_stdout",
         "path": "iteration-003-quality-gate-01.stdout",
     }
-    assert timeline[6]["payload"] == {
+    assert timeline[7]["payload"] == {
         "artifact_type": "quality_gate_stderr",
         "path": "iteration-003-quality-gate-01.stderr",
     }
-    assert timeline[7]["payload"] == {
+    assert timeline[8]["payload"] == {
         "validator": "postcondition",
         "status": "passed",
         "category": "note",
@@ -194,7 +206,15 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "timeline payload line 1\nAuthorization: Bearer [REDACTED]\n[REDACTED]"
         ),
     }
-    assert timeline[8]["payload"] == {
+    assert timeline[9]["payload"] == {
+        "artifact_type": "final_report",
+        "path": "final-report.txt",
+    }
+    assert timeline[10]["payload"] == {
+        "artifact_type": "result",
+        "path": "result.json",
+    }
+    assert timeline[11]["payload"] == {
         "status": "completed",
         "returncode": 0,
         "elapsed_time_seconds": 2.5,
@@ -209,7 +229,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "cache_read_tokens": 0,
         },
     }
-    assert timeline[9]["payload"] == {
+    assert timeline[12]["payload"] == {
         "scope": "issue",
         "failure_category": "validation_failed",
         "failure_message": "Authorization: Bearer [REDACTED]",

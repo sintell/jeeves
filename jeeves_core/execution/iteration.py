@@ -57,6 +57,7 @@ from jeeves_core.execution.stages import (
     validate_stage_postconditions,
 )
 from jeeves_core.issues.models import IssueLifecycle
+from jeeves_core.persistence.stage_artifacts import StageArtifactStore
 
 
 def run_stage(
@@ -80,39 +81,85 @@ def run_stage(
         if persisted_result is not None
         else manifest.stage_attempt_count(issue_index, spec.name) + 1
     )
-    prompt_snapshot = (
-        persisted_result.prompt_snapshot
+    artifact_store = (
+        StageArtifactStore(persisted_result.attempt_dir)
         if persisted_result is not None
-        else build_stage_artifact_path(
+        else StageArtifactStore.for_attempt(
             tmp_dir,
             iteration_number,
             spec.artifact_slug,
-            "prompt.md",
             attempt_number=attempt_number,
+        )
+    )
+    prompt_snapshot = (
+        persisted_result.prompt_snapshot
+        if persisted_result is not None
+        else artifact_store.path(
+            build_stage_artifact_path(
+                tmp_dir,
+                iteration_number,
+                spec.artifact_slug,
+                "prompt.md",
+                attempt_number=attempt_number,
+            ).name
         )
     )
     output_tmp = (
         persisted_result.raw_output
         if persisted_result is not None
-        else build_stage_artifact_path(
-            tmp_dir,
-            iteration_number,
-            spec.artifact_slug,
-            "output",
-            attempt_number=attempt_number,
+        else artifact_store.path(
+            build_stage_artifact_path(
+                tmp_dir,
+                iteration_number,
+                spec.artifact_slug,
+                "output",
+                attempt_number=attempt_number,
+            ).name
         )
     )
     prompt = spec.prompt_builder(config, issue.issue_work_context, issue_text)
     selected_model = config.opencode.model_for_stage(spec.name)
     if persisted_result is None:
-        prompt_snapshot.write_text(prompt, encoding="utf-8")
+        artifact_store.ensure_exists()
+        input_path = artifact_store.write_json(
+            "input.json",
+            {
+                "attempt_number": attempt_number,
+                "cycle_number": manifest.issue_current_cycle(issue_index),
+                "issue_file": str(issue.issue_file),
+                "issue_heading": issue.issue_heading,
+                "issue_title": issue.issue_title,
+                "iteration_number": iteration_number,
+                "selected_model": selected_model,
+                "stage_kind": "model",
+                "stage_name": spec.name,
+            },
+            atomic=True,
+        )
+        prompt_snapshot = artifact_store.write_text(
+            prompt_snapshot.name, prompt, atomic=True
+        )
+        recovery_path = artifact_store.write_text(
+            "recovery.md",
+            "# Recovery\n\n"
+            f"- Stage: {spec.name}\n"
+            "- Status: running\n"
+            f"- Attempt: {attempt_number}\n",
+            atomic=True,
+        )
         manifest.record_stage_start(
             issue_index,
             stage_name=spec.name,
+            stage_kind="model",
             selected_model=selected_model,
             cycle_number=manifest.issue_current_cycle(issue_index),
-            prompt_snapshot=prompt_snapshot,
-            raw_output=output_tmp,
+            attempt_dir=artifact_store.attempt_dir,
+            artifacts={
+                "input": input_path,
+                "output": output_tmp,
+                "prompt": prompt_snapshot,
+                "recovery": recovery_path,
+            },
             attempt_number=attempt_number,
         )
     emit_observer_event(
