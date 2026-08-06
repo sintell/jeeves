@@ -1,0 +1,22 @@
+# Issue 113: Split issue domain into cohesive submodules
+
+- **Type**: Refactor
+- **Status**: Done
+- **Blocked by**: Issue 112
+- **Problem**: `issues.py` currently mixes issue identity, lifecycle types, acceptance-state logic, markdown parsing, local provider behavior, selection flow, and conflict helpers in one large file. That makes the issue domain hard to read and turns one module into a dependency hub for nearly the whole system.
+- **What to build**: Replace the monolithic issue module with focused submodules such as `models.py`, `acceptance.py`, `markdown.py`, `selection.py`, `local_provider.py`, and `conflicts.py` under `jeeves_core/issues/`.
+- **Nuances**: Split by responsibility, not by arbitrary line count. Shared types should live in neutral issue-domain modules so `providers`, `execution`, `ui`, and `persistence` can depend on them without pulling in markdown parsing or provider selection logic. Keep naming explicit and domain-oriented.
+- **Action plan**: Finish split already started under `jeeves_core/issues/` by extracting shared models/lifecycle types, acceptance helpers, markdown parsing/synthesis, local selection/provider flow, and conflict/planning helpers out of `tracker.py`; keep public imports stable through package re-exports where needed; verify module sizes stay cohesive; run `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_tui_state.py tests/test_provider_matrix.py`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Split issue-domain code into focused modules under `jeeves_core/issues/`: shared lifecycle/task models in `models.py`, acceptance-state logic in `acceptance.py`, markdown parsing/synthesis in `parsing.py` and `results.py` behind `markdown.py`, generic remote selection flow in `remote_provider.py`, dispatch/materialization in `selection.py`, and lock conflict inspection in `conflicts.py`. Kept compatibility via thin `tracker.py` and `markdown.py` export shims. Quality gates passed: `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_tui_state.py tests/test_provider_matrix.py`, `poetry run ruff check .`, `poetry run mypy`.
+- **Acceptance criteria**:
+  - [x] `jeeves_core/issues.py` no longer exists as a monolithic module.
+  - [x] Issue lifecycle and identity types live in a dedicated issue-domain module.
+  - [x] Acceptance-state logic lives in a dedicated issue-domain module.
+  - [x] Markdown parsing and issue-text synthesis live in a dedicated issue-domain module.
+  - [x] Local issue selection and local provider behavior are separated from shared issue-domain types.
+  - [x] Lock/planning conflict helpers are separated from markdown parsing and lifecycle types.
+  - [x] Most issue-domain files are kept near the 250-300 line target where it does not force artificial splits.
+  - [x] `poetry run pytest tests/test_issues.py tests/test_cli.py tests/test_tui_state.py tests/test_provider_matrix.py` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
+- **Non-goals**: Do not redesign issue semantics. Do not add plugin loading or third-party provider extension points.
