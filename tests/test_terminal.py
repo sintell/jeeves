@@ -5,9 +5,8 @@ import sys
 import threading
 from pathlib import Path
 
-from jeeves_core import terminal
-from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import (
+from jeeves_core.core import terminal
+from jeeves_core.core.terminal import (
     BOLD,
     MUTED,
     RESET,
@@ -18,6 +17,7 @@ from jeeves_core.terminal import (
     suppress_terminal_output,
     terminal_output_suppressed,
 )
+from jeeves_core.persistence.runlog import LogWriter
 
 
 class FakeTTYStream:

@@ -7,8 +7,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from jeeves_core.issue_identity import normalized_issue_file
-from jeeves_core.issues import (
+from jeeves_core.core.observer import (
+    AgentTodoItem,
+    HarnessEvent,
+    PlannedTaskObserverEntry,
+)
+from jeeves_core.core.reports import UsageTotals, extract_report_block
+from jeeves_core.execution.prompts import (
+    IMPLEMENTATION_REPORT_PREFIXES,
+    REVIEW_REPORT_PREFIXES,
+)
+from jeeves_core.issues.identity import normalized_issue_file
+from jeeves_core.issues.tracker import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
     active_acceptance_criteria_items,
@@ -16,12 +26,6 @@ from jeeves_core.issues import (
     find_unique_issue_section_by_display_title,
     manifest_acceptance_criteria_records,
 )
-from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
-from jeeves_core.prompts import (
-    IMPLEMENTATION_REPORT_PREFIXES,
-    REVIEW_REPORT_PREFIXES,
-)
-from jeeves_core.reports import UsageTotals, extract_report_block
 
 TaskStatus = str
 StageStatus = str
@@ -877,7 +881,8 @@ class TuiSessionStateStore:
                 if (
                     not task.acceptance_criteria_items
                     and not has_persisted_acceptance_state
-                    and task.status in {
+                    and task.status
+                    in {
                         "in_progress",
                         "completed",
                     }

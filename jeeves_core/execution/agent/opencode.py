@@ -13,7 +13,24 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from jeeves_core.agent.events import (
+from jeeves_core.core.config import OpenCodeConfig, RuntimeConfig
+from jeeves_core.core.errors import die
+from jeeves_core.core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    emit_observer_event,
+    utc_timestamp,
+)
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.core.terminal import (
+    MUTED,
+    LiveMessageRenderer,
+    strip_ansi,
+    style,
+    terminal_output_suppressed,
+)
+from jeeves_core.execution.agent.events import (
     describe_opencode_output_line,
     event_live_message,
     event_report,
@@ -28,26 +45,9 @@ from jeeves_core.agent.events import (
     parse_opencode_event,
     timeline_entries_for_event,
 )
-from jeeves_core.agent.streaming import stream_process_output
-from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.config import OpenCodeConfig, RuntimeConfig
-from jeeves_core.errors import die
-from jeeves_core.observer import (
-    NO_OP_HARNESS_OBSERVER,
-    HarnessEvent,
-    HarnessObserver,
-    emit_observer_event,
-    utc_timestamp,
-)
-from jeeves_core.reports import UsageTotals
-from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import (
-    MUTED,
-    LiveMessageRenderer,
-    strip_ansi,
-    style,
-    terminal_output_suppressed,
-)
+from jeeves_core.execution.agent.streaming import stream_process_output
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.persistence.runlog import LogWriter
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")

@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from jeeves_core.observer import HarnessObserver
-from jeeves_core.reports import UsageTotals
+from jeeves_core.core.observer import HarnessObserver
+from jeeves_core.core.reports import UsageTotals
 
 
 @dataclass(frozen=True)

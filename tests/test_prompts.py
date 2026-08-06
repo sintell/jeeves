@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
-from jeeves_core.prompts import (
+from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
+from jeeves_core.execution.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
     build_prompt,
@@ -68,12 +68,11 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 
 
 def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> None:
-    from jeeves_core.instructions import DEFAULT_INSTRUCTIONS
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
 
     assert (
         "Use `acceptance_list` and `acceptance_summary`\n"
-        "as authoritative checklist"
-        in DEFAULT_INSTRUCTIONS
+        "as authoritative checklist" in DEFAULT_INSTRUCTIONS
     )
     assert (
         "mirror every still-open criterion into active\n`todowrite` list"

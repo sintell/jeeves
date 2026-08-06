@@ -6,14 +6,14 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import IssueProviderRef
-from jeeves_core.issues import (
+from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.issues.identity import IssueProviderRef
+from jeeves_core.issues.tracker import (
     CompletionPublication,
     IssueLifecycleError,
     render_completion_publication,
 )
-from jeeves_core.provider_http import (
+from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,
     ProviderHttpError,
@@ -148,7 +148,7 @@ class ForgejoIssueProvider:
         )
 
     def materialized_issue_text(self, issue: ForgejoIssue) -> str:
-        from jeeves_core.issues import AcceptanceCriterionItem, parse_issue_text
+        from jeeves_core.issues.tracker import AcceptanceCriterionItem, parse_issue_text
 
         parsed = parse_issue_text(
             f"# Issue {issue.display_ref}: {issue.title}\n\n{issue.body}"

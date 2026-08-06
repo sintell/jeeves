@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from jeeves_core.issue_work import IssueWorkContext
+from jeeves_core.execution.issue_work import IssueWorkContext
 
 IMPLEMENTATION_REPORT_PREFIXES = ("Implemented issue",)
 REVIEW_REPORT_PREFIXES = ("Reviewed issue",)

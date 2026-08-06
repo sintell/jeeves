@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jeeves_core.tempfiles import make_temp_dir
+from jeeves_core.core.tempfiles import make_temp_dir
 
 
 def test_make_temp_dir_removes_directory_after_context_when_keep_temp_is_false() -> (

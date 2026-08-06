@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from jeeves_core.instructions import DEFAULT_INSTRUCTIONS
+from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
 
 DisplayMode = Literal["auto", "plain", "tui"]
 ProviderKind = Literal["local_file", "local_dir", "github", "forgejo", "jira"]

@@ -15,11 +15,14 @@ from textual.css.query import NoMatches
 from textual.dom import DOMNode
 from textual.widgets import Static
 
-from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
-from jeeves_core.observer import AgentTodoItem
-from jeeves_core.reports import UsageTotals
-from jeeves_core.terminal import LiveMessageRenderer
-from jeeves_core.tui import (
+from jeeves_core.core.observer import AgentTodoItem
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.core.terminal import LiveMessageRenderer
+from jeeves_core.issues.tracker import (
+    AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
+)
+from jeeves_core.ui.app import (
     JeevesHarnessApp,
     TaskCard,
     _elapsed_seconds,
@@ -28,7 +31,7 @@ from jeeves_core.tui import (
     _format_task_summary,
     build_harness_app,
 )
-from jeeves_core.tui_state import (
+from jeeves_core.ui.state import (
     TuiLogEntry,
     TuiSessionStateStore,
     TuiStageState,
@@ -167,7 +170,7 @@ def _write_commit(repository_root: Path, name: str, content: str, message: str) 
 
 
 def test_tui_module_imports_cleanly() -> None:
-    module = importlib.import_module("jeeves_core.tui")
+    module = importlib.import_module("jeeves_core.ui.app")
 
     assert module.JeevesHarnessApp is JeevesHarnessApp
     assert module.build_harness_app is build_harness_app
@@ -1099,7 +1102,7 @@ def test_footer_shows_runtime_and_token_totals_for_current_task(
     monkeypatch,
 ) -> None:
     now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
-    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+    monkeypatch.setattr("jeeves_core.ui.app._utc_now", lambda: now)
 
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -1154,7 +1157,7 @@ def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
     def fake_now() -> datetime:
         return current_time
 
-    monkeypatch.setattr("jeeves_core.tui._utc_now", fake_now)
+    monkeypatch.setattr("jeeves_core.ui.app._utc_now", fake_now)
 
     async def run() -> None:
         nonlocal current_time
@@ -1197,7 +1200,7 @@ def test_footer_keeps_last_task_runtime_after_completion_until_next_task(
 
 def test_footer_shows_selected_completed_task_metrics(monkeypatch) -> None:
     now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
-    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+    monkeypatch.setattr("jeeves_core.ui.app._utc_now", lambda: now)
 
     async def run() -> None:
         store = TuiSessionStateStore()
@@ -1265,7 +1268,7 @@ def test_footer_same_file_selected_task_uses_selected_identity_not_current(
     monkeypatch,
 ) -> None:
     now = datetime(2026, 7, 26, 12, 0, 10, tzinfo=timezone.utc)
-    monkeypatch.setattr("jeeves_core.tui._utc_now", lambda: now)
+    monkeypatch.setattr("jeeves_core.ui.app._utc_now", lambda: now)
     shared_issue_file = Path("/tmp/issues/048.md")
 
     current_task = make_task(
@@ -1309,7 +1312,7 @@ def test_footer_timer_refreshes_without_backend_events(monkeypatch) -> None:
     def fake_now() -> datetime:
         return current_time
 
-    monkeypatch.setattr("jeeves_core.tui._utc_now", fake_now)
+    monkeypatch.setattr("jeeves_core.ui.app._utc_now", fake_now)
 
     async def run() -> None:
         nonlocal current_time

@@ -6,28 +6,31 @@ from pathlib import Path
 
 import pytest
 
-from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.config import (
+from jeeves_core.core.config import (
     Config,
     IssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
     WorktreeConfig,
 )
-from jeeves_core.errors import JeevesExit
-from jeeves_core.issue_identity import issue_identity_key
-from jeeves_core.issue_locks import IssueLockOwner
-from jeeves_core.issue_work import IssueWorkContext
-from jeeves_core.loop import (
+from jeeves_core.core.errors import JeevesExit
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.issue_work import IssueWorkContext
+from jeeves_core.execution.loop import (
     find_next_issue_for_execution,
     issue_lock_manager,
     resolve_issue_work_context,
     run_iteration,
 )
-from jeeves_core.reports import UsageTotals
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
-from jeeves_core.worktree import cleanup_worktree_execution, prepare_worktree_execution
+from jeeves_core.execution.worktree import (
+    cleanup_worktree_execution,
+    prepare_worktree_execution,
+)
+from jeeves_core.issues.identity import issue_identity_key
+from jeeves_core.issues.locks import IssueLockOwner
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def git(cwd: Path, *args: str) -> str:

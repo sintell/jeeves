@@ -12,7 +12,7 @@ textual = "^8.2.8"
 mcp = "^2.0.0"
 
 [tool.poetry.scripts]
-jeeves = "jeeves_core.cli:main"
+jeeves = "jeeves_core.cli.main:main"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.4.1"

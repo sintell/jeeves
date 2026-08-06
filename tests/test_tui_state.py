@@ -3,10 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
-from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
-from jeeves_core.observer import AgentTodoItem, HarnessEvent, PlannedTaskObserverEntry
-from jeeves_core.reports import UsageTotals
-from jeeves_core.tui_state import TuiSessionStateStore, TuiTaskState
+from jeeves_core.core.observer import (
+    AgentTodoItem,
+    HarnessEvent,
+    PlannedTaskObserverEntry,
+)
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.issues.tracker import (
+    AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
+)
+from jeeves_core.ui.state import TuiSessionStateStore, TuiTaskState
 
 HYDRATE_ISSUE_TITLE = "Hydrate missing TUI acceptance criteria from issue files"
 HYDRATE_ISSUE_HEADING = (
@@ -96,8 +103,9 @@ def test_planned_tasks_initialize_as_todo_in_source_order() -> None:
     )
 
 
-def test_planned_tasks_preserve_persisted_acceptance_records_and_cycle_metadata(
-) -> None:
+def test_planned_tasks_preserve_persisted_acceptance_records_and_cycle_metadata() -> (
+    None
+):
     store = TuiSessionStateStore()
     acceptance_records = (
         make_acceptance_record(

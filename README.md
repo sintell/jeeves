@@ -177,7 +177,7 @@ state for rest of run.
 ## Built-In Instructions
 
 Jeeves ships its default task-handling instructions in code via
-`jeeves_core.instructions.DEFAULT_INSTRUCTIONS`.
+`jeeves_core.core.instructions.DEFAULT_INSTRUCTIONS`.
 
 ## Development
 

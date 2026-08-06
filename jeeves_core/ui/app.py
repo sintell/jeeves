@@ -17,14 +17,14 @@ from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
 
-from jeeves_core.issues import AcceptanceCriterionRecord
-from jeeves_core.reports import UsageTotals
-from jeeves_core.tui_commit_report import (
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.issues.tracker import AcceptanceCriterionRecord
+from jeeves_core.ui.commit_report import (
     format_commit_report,
     load_commit_report_cache_state,
     load_commit_report_for_task,
 )
-from jeeves_core.tui_state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
+from jeeves_core.ui.state import TuiLogEntry, TuiSessionStateStore, TuiTaskState
 
 STATUS_LABELS = {
     "todo": "TODO",
@@ -1207,8 +1207,8 @@ class JeevesHarnessApp(App[None]):
             summary_lines.append(follow_up_line)
         summary_lines.extend(
             [
-            f"Current stage: {task.current_stage_name or 'none'}",
-            "View: details (press Tab for progress, r for commit report)",
+                f"Current stage: {task.current_stage_name or 'none'}",
+                "View: details (press Tab for progress, r for commit report)",
             ]
         )
         artifact_paths = self._artifact_paths_for_task(task)

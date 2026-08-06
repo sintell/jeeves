@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from jeeves_core.tui_commit_report import (
+from jeeves_core.ui.commit_report import (
     format_commit_report,
     load_commit_report_for_task,
 )

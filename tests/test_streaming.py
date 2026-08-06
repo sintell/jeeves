@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from jeeves_core.agent.streaming import stream_process_output
+from jeeves_core.execution.agent.streaming import stream_process_output
 
 
 def write_chunks(write_fd: int, *chunks: bytes) -> None:

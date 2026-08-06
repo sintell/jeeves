@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib import error, parse, request
 
-from jeeves_core.redaction import Redactor, build_redactor
+from jeeves_core.core.redaction import Redactor, build_redactor
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 _JSON_CONTENT_TYPES = ("application/json", "+json")

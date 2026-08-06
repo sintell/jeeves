@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from jeeves_core.reports import (
+from jeeves_core.core.reports import (
     ImplementationReport,
     ReportParseError,
     ReportValidationError,

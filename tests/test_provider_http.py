@@ -7,7 +7,7 @@ from urllib import error, request
 
 import pytest
 
-from jeeves_core.provider_http import (
+from jeeves_core.providers.http import (
     ProviderHttpClient,
     ProviderHttpError,
     build_provider_url,

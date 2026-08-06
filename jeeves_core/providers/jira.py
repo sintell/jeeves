@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Protocol
 from urllib import parse
 
-from jeeves_core.config import IssueSourceConfig, JiraIssueSourceConfig
-from jeeves_core.issue_identity import IssueProviderRef
-from jeeves_core.issues import (
+from jeeves_core.core.config import IssueSourceConfig, JiraIssueSourceConfig
+from jeeves_core.issues.identity import IssueProviderRef
+from jeeves_core.issues.tracker import (
     CompletionPublication,
     IssueLifecycleError,
     render_completion_publication,
 )
-from jeeves_core.provider_http import (
+from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,
     ProviderHttpError,

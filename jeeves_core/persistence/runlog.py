@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TextIO
 
-from jeeves_core.redaction import Redactor, build_redactor
+from jeeves_core.core.redaction import Redactor, build_redactor
 
 
 class LogWriter:

@@ -9,14 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import (
+from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.core.redaction import Redactor, build_redactor
+from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
+from jeeves_core.issues.identity import (
     IssueProviderRef,
     issue_identity_key,
     issue_provider_ref_to_dict,
 )
-from jeeves_core.issue_locks import IssueLockLease
-from jeeves_core.issues import (
+from jeeves_core.issues.locks import IssueLockLease
+from jeeves_core.issues.tracker import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
     acceptance_criteria_items_from_mapping_list,
@@ -26,12 +28,10 @@ from jeeves_core.issues import (
     manifest_acceptance_criteria_records,
     reconcile_acceptance_criteria_records,
 )
-from jeeves_core.redaction import Redactor, build_redactor
-from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
-from jeeves_core.timeline import TimelineWriter
+from jeeves_core.persistence.timeline import TimelineWriter
 
 if TYPE_CHECKING:
-    from jeeves_core.budgets import BudgetDecision
+    from jeeves_core.core.budgets import BudgetDecision
 
 
 def _utc_now() -> str:
@@ -621,9 +621,7 @@ class RunManifest:
             issue_entry.get("acceptance_state"),
             compatibility_items=issue_entry.get("acceptance_criteria_items"),
             issue_provider_type=(
-                issue_provider_type
-                if isinstance(issue_provider_type, str)
-                else None
+                issue_provider_type if isinstance(issue_provider_type, str) else None
             ),
             issue_status=(
                 acceptance_issue_status

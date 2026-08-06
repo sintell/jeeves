@@ -7,19 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import (
+from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.issues.identity import (
     IssueProviderRef,
     issue_identity_key,
     local_issue_provider_ref,
 )
-from jeeves_core.issue_locks import (
+from jeeves_core.issues.locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issues import find_next_issue_with_lock, planned_issue_snapshot
+from jeeves_core.issues.tracker import find_next_issue_with_lock, planned_issue_snapshot
 
 
 def write_issue(path: Path, content: str) -> Path:

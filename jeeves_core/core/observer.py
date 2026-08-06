@@ -5,9 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Protocol
 
-from jeeves_core.issue_work import IssueWorkContext
-from jeeves_core.issues import AcceptanceCriterionItem, AcceptanceCriterionRecord
-from jeeves_core.reports import UsageTotals
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.execution.issue_work import IssueWorkContext
+from jeeves_core.issues.tracker import (
+    AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
+)
 
 HarnessEventType = Literal[
     "session_started",

@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jeeves_core.issue_identity import (
+from jeeves_core.issues.identity import (
     IssueProviderRef,
     issue_identity_key,
     issue_provider_ref_from_mapping,

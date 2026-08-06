@@ -7,20 +7,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
-from jeeves_core.config import IssueSourceConfig
-from jeeves_core.issue_identity import (
+from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.execution.issue_work import IssueWorkContext
+from jeeves_core.issues.identity import (
     IssueProviderRef,
     local_issue_provider_ref,
     normalized_issue_file,
 )
-from jeeves_core.issue_locks import (
+from jeeves_core.issues.locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
     IssueLockLease,
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issue_work import IssueWorkContext
 
 TERMINAL_ISSUE_STATUSES = {
     "closed",
@@ -406,9 +406,7 @@ class AcceptanceCriterionItem:
     checked: bool
 
 
-AcceptanceCriterionKind = Literal[
-    "implementation", "review_note", "closeout"
-]
+AcceptanceCriterionKind = Literal["implementation", "review_note", "closeout"]
 AcceptanceCriterionOrigin = Literal[
     "issue_markdown", "provider_materialized", "model_update", "legacy_manifest"
 ]
@@ -1674,7 +1672,10 @@ def _github_issue_lifecycle(
     config: IssueSourceConfig, issue_ref: IssueProviderRef
 ) -> IssueLifecycle:
     def claim() -> IssueClaimResult:
-        from jeeves_core.github_issues import GitHubIssueProvider, IssueUnavailableError
+        from jeeves_core.providers.github import (
+            GitHubIssueProvider,
+            IssueUnavailableError,
+        )
 
         try:
             GitHubIssueProvider(config).claim(issue_ref)
@@ -1683,14 +1684,14 @@ def _github_issue_lifecycle(
         return IssueClaimResult(status="claimed")
 
     def complete() -> None:
-        from jeeves_core.github_issues import GitHubIssueProvider
+        from jeeves_core.providers.github import GitHubIssueProvider
 
         GitHubIssueProvider(config).complete(issue_ref)
 
     def publish_result(publication: CompletionPublication) -> None:
         if not config.publish_result_enabled:
             return
-        from jeeves_core.github_issues import GitHubIssueProvider
+        from jeeves_core.providers.github import GitHubIssueProvider
 
         GitHubIssueProvider(config).publish_result(issue_ref, publication)
 
@@ -1737,7 +1738,7 @@ def _github_issue_selection(
     provider: object | None = None,
     source_order: int = 1,
 ) -> IssueSelection:
-    from jeeves_core.github_issues import GitHubIssue, GitHubIssueProvider
+    from jeeves_core.providers.github import GitHubIssue, GitHubIssueProvider
 
     github_provider = provider if provider is not None else GitHubIssueProvider(config)
     github_issue = issue
@@ -1791,7 +1792,7 @@ def _github_issue_selection(
 def _iter_github_issue_selections(
     config: IssueSourceConfig,
 ) -> tuple[IssueSelection, ...]:
-    from jeeves_core.github_issues import GitHubIssueProvider
+    from jeeves_core.providers.github import GitHubIssueProvider
 
     provider = GitHubIssueProvider(config)
     return tuple(
@@ -1942,7 +1943,7 @@ def _jira_issue_lifecycle(
     config: IssueSourceConfig, issue_ref: IssueProviderRef
 ) -> IssueLifecycle:
     def claim() -> IssueClaimResult:
-        from jeeves_core.jira import IssueUnavailableError, JiraIssueProvider
+        from jeeves_core.providers.jira import IssueUnavailableError, JiraIssueProvider
 
         try:
             JiraIssueProvider(config).claim(issue_ref)
@@ -1951,14 +1952,14 @@ def _jira_issue_lifecycle(
         return IssueClaimResult(status="claimed")
 
     def complete() -> None:
-        from jeeves_core.jira import JiraIssueProvider
+        from jeeves_core.providers.jira import JiraIssueProvider
 
         JiraIssueProvider(config).complete(issue_ref)
 
     def publish_result(publication: CompletionPublication) -> None:
         if not config.publish_result_enabled:
             return
-        from jeeves_core.jira import JiraIssueProvider
+        from jeeves_core.providers.jira import JiraIssueProvider
 
         JiraIssueProvider(config).publish_result(issue_ref, publication)
 
@@ -1973,7 +1974,7 @@ def _forgejo_issue_lifecycle(
     config: IssueSourceConfig, issue_ref: IssueProviderRef
 ) -> IssueLifecycle:
     def claim() -> IssueClaimResult:
-        from jeeves_core.forgejo_issues import (
+        from jeeves_core.providers.forgejo import (
             ForgejoIssueProvider,
             IssueUnavailableError,
         )
@@ -1985,14 +1986,14 @@ def _forgejo_issue_lifecycle(
         return IssueClaimResult(status="claimed")
 
     def complete() -> None:
-        from jeeves_core.forgejo_issues import ForgejoIssueProvider
+        from jeeves_core.providers.forgejo import ForgejoIssueProvider
 
         ForgejoIssueProvider(config).complete(issue_ref)
 
     def publish_result(publication: CompletionPublication) -> None:
         if not config.publish_result_enabled:
             return
-        from jeeves_core.forgejo_issues import ForgejoIssueProvider
+        from jeeves_core.providers.forgejo import ForgejoIssueProvider
 
         ForgejoIssueProvider(config).publish_result(issue_ref, publication)
 
@@ -2039,7 +2040,7 @@ def _forgejo_issue_selection(
     provider: object | None = None,
     source_order: int = 1,
 ) -> IssueSelection:
-    from jeeves_core.forgejo_issues import ForgejoIssue, ForgejoIssueProvider
+    from jeeves_core.providers.forgejo import ForgejoIssue, ForgejoIssueProvider
 
     forgejo_provider = (
         provider if provider is not None else ForgejoIssueProvider(config)
@@ -2095,7 +2096,7 @@ def _forgejo_issue_selection(
 def _iter_forgejo_issue_selections(
     config: IssueSourceConfig,
 ) -> tuple[IssueSelection, ...]:
-    from jeeves_core.forgejo_issues import ForgejoIssueProvider
+    from jeeves_core.providers.forgejo import ForgejoIssueProvider
 
     provider = ForgejoIssueProvider(config)
     return tuple(
@@ -2278,7 +2279,7 @@ def _jira_issue_selection(
     provider: object | None = None,
     source_order: int = 1,
 ) -> IssueSelection:
-    from jeeves_core.jira import JiraIssue, JiraIssueProvider
+    from jeeves_core.providers.jira import JiraIssue, JiraIssueProvider
 
     jira_provider = provider if provider is not None else JiraIssueProvider(config)
     jira_issue = issue
@@ -2332,7 +2333,7 @@ def _jira_issue_selection(
 def _iter_jira_issue_selections(
     config: IssueSourceConfig,
 ) -> tuple[IssueSelection, ...]:
-    from jeeves_core.jira import JiraIssueProvider
+    from jeeves_core.providers.jira import JiraIssueProvider
 
     provider = JiraIssueProvider(config)
     return tuple(

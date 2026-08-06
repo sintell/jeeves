@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from jeeves_core.agent.events import process_opencode_output_line
-from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
-from jeeves_core.redaction import build_redactor
-from jeeves_core.reports import UsageTotals
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
+from jeeves_core.core.redaction import build_redactor
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.execution.agent.events import process_opencode_output_line
+from jeeves_core.issues.identity import IssueProviderRef, issue_identity_key
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def read_timeline(path: Path) -> list[dict[str, object]]:

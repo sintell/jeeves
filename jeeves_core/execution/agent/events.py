@@ -4,9 +4,9 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from jeeves_core.observer import AgentTodoItem
-from jeeves_core.reports import UsageTotals, extract_report_block
-from jeeves_core.runlog import LogWriter
+from jeeves_core.core.observer import AgentTodoItem
+from jeeves_core.core.reports import UsageTotals, extract_report_block
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def event_part_type(event: OpenCodeEvent) -> str:

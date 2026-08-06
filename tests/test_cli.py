@@ -16,11 +16,9 @@ from typing import Any, cast
 
 import pytest
 
-import jeeves_core.cli as cli_module
-import jeeves_core.loop as loop_module
-from jeeves_core.agent import opencode as opencode_module
-from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.cli import (
+import jeeves_core.cli.main as cli_module
+import jeeves_core.execution.loop as loop_module
+from jeeves_core.cli.main import (
     BackendCancellationHandle,
     MissingTuiDependencyError,
     StartupRecoveryQueue,
@@ -31,7 +29,7 @@ from jeeves_core.cli import (
     validate_config,
     validate_runtime_issue_source_support,
 )
-from jeeves_core.config import (
+from jeeves_core.core.config import (
     BudgetConfig,
     Config,
     ForgejoIssueSourceConfig,
@@ -41,10 +39,27 @@ from jeeves_core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.errors import die
-from jeeves_core.issue_identity import IssueProviderRef, issue_identity_key
-from jeeves_core.issue_locks import IssueLockManager, IssueLockOwner
-from jeeves_core.issues import (
+from jeeves_core.core.errors import die
+from jeeves_core.core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    emit_observer_event,
+    utc_timestamp,
+)
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.core.terminal import suppress_terminal_output
+from jeeves_core.execution.agent import opencode as opencode_module
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.loop import (
+    InterruptedRunError,
+    build_stage_artifact_path,
+    run_iteration,
+    run_loop,
+)
+from jeeves_core.issues.identity import IssueProviderRef, issue_identity_key
+from jeeves_core.issues.locks import IssueLockManager, IssueLockOwner
+from jeeves_core.issues.tracker import (
     SYNTHETIC_ACCEPTANCE_TEXT,
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
@@ -55,25 +70,10 @@ from jeeves_core.issues import (
     IssueWorkContext,
     parse_issue_text,
 )
-from jeeves_core.loop import (
-    InterruptedRunError,
-    build_stage_artifact_path,
-    run_iteration,
-    run_loop,
-)
-from jeeves_core.observer import (
-    NO_OP_HARNESS_OBSERVER,
-    HarnessEvent,
-    HarnessObserver,
-    emit_observer_event,
-    utc_timestamp,
-)
-from jeeves_core.provider_http import ProviderHttpError
-from jeeves_core.reports import UsageTotals
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import suppress_terminal_output
-from jeeves_core.tui_state import TuiSessionStateStore
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
+from jeeves_core.providers.http import ProviderHttpError
+from jeeves_core.ui.state import TuiSessionStateStore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -102,9 +102,12 @@ def isolate_cli_workspace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Path]:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
     )
     yield tmp_path
 
@@ -184,7 +187,7 @@ def write_provider_config(tmp_path: Path, payload: dict[str, Any]) -> Path:
 
 def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -477,7 +480,7 @@ def test_cli_module_import_does_not_require_textual() -> None:
             "        )",
             "    return original_import(name, *args, **kwargs)",
             "builtins.__import__ = blocked_import",
-            "import jeeves_core.cli",
+            "import jeeves_core.cli.main",
         ]
     )
     result = subprocess.run(
@@ -794,10 +797,10 @@ def test_main_routes_display_mode_before_starting_run(
     )
     routes: list[str] = []
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        "jeeves_core.cli.main._run_plain_startup_recovery_if_needed",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
@@ -810,8 +813,8 @@ def test_main_routes_display_mode_before_starting_run(
         routes.append("tui")
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
-    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+    monkeypatch.setattr("jeeves_core.cli.main._run_configured_main", fake_plain)
+    monkeypatch.setattr("jeeves_core.cli.main.run_with_tui", fake_tui)
 
     assert main(["ignored"]) == 0
     assert routes == ["plain"]
@@ -827,10 +830,10 @@ def test_main_routes_to_tui_when_display_mode_resolves_interactive(
     )
     routes: list[str] = []
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        "jeeves_core.cli.main._run_plain_startup_recovery_if_needed",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
@@ -843,8 +846,8 @@ def test_main_routes_to_tui_when_display_mode_resolves_interactive(
         routes.append("tui")
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
-    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+    monkeypatch.setattr("jeeves_core.cli.main._run_configured_main", fake_plain)
+    monkeypatch.setattr("jeeves_core.cli.main.run_with_tui", fake_tui)
 
     assert main(["ignored"]) == 0
     assert routes == ["tui"]
@@ -862,9 +865,11 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
     )
     routes: list[str] = []
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
     def fake_tui(_config: Config, **_kwargs: object) -> int:
@@ -875,10 +880,10 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
         routes.append("plain")
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
-    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fake_plain)
+    monkeypatch.setattr("jeeves_core.cli.main.run_with_tui", fake_tui)
+    monkeypatch.setattr("jeeves_core.cli.main._run_configured_main", fake_plain)
     monkeypatch.setattr(
-        "jeeves_core.cli.auto_resume_startup_issue_locks",
+        "jeeves_core.cli.main.auto_resume_startup_issue_locks",
         lambda *_args, **_kwargs: routes.append("recover"),
     )
 
@@ -903,8 +908,8 @@ def test_main_uses_isolated_repository_root_for_startup_recovery_by_default(
     )
     observed_roots: list[Path] = []
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr("sys.stdout.isatty", lambda: False)
 
     def fake_stale_startup_issue_locks(repository_root: Path) -> tuple[object, ...]:
@@ -914,11 +919,11 @@ def test_main_uses_isolated_repository_root_for_startup_recovery_by_default(
         return ()
 
     monkeypatch.setattr(
-        "jeeves_core.cli._stale_startup_issue_locks",
+        "jeeves_core.cli.main._stale_startup_issue_locks",
         fake_stale_startup_issue_locks,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main._run_configured_main",
         lambda *_args, **_kwargs: 0,
     )
 
@@ -938,18 +943,18 @@ def test_forced_tui_reports_missing_textual_dependency(
         display_mode="tui",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
 
     def fake_tui(_config: Config, **_kwargs: object) -> int:
         raise MissingTuiDependencyError
 
-    monkeypatch.setattr("jeeves_core.cli.run_with_tui", fake_tui)
+    monkeypatch.setattr("jeeves_core.cli.main.run_with_tui", fake_tui)
 
     def fail_plain(*_args: object, **_kwargs: object) -> int:
         raise AssertionError("plain mode should not run for explicit --tui")
 
-    monkeypatch.setattr("jeeves_core.cli._run_configured_main", fail_plain)
+    monkeypatch.setattr("jeeves_core.cli.main._run_configured_main", fail_plain)
 
     with pytest.raises(SystemExit) as excinfo:
         main(["ignored"])
@@ -1351,10 +1356,10 @@ def test_validate_config_rejects_cost_budget_without_pricing(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+        "jeeves_core.cli.main.in_git_repository", lambda cwd: cwd == Path.cwd()
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1380,9 +1385,9 @@ def test_validate_config_accepts_github_provider_with_credentials(
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.setenv("GITHUB_TOKEN", "secret")
 
@@ -1417,12 +1422,14 @@ def test_main_dry_run_allows_forgejo_provider(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.cli.print_dry_run_plan", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.print_dry_run_plan", lambda _config: None)
     for name, value in env_vars.items():
         monkeypatch.setenv(name, value)
 
@@ -1459,17 +1466,19 @@ def test_main_allows_forgejo_provider(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_plain_startup_recovery_if_needed",
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_plain_startup_recovery_if_needed",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main._run_configured_main",
         lambda *_args, **_kwargs: 0,
     )
     for name, value in env_vars.items():
@@ -1493,9 +1502,9 @@ def test_validate_config_rejects_missing_github_credentials(
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -1522,9 +1531,9 @@ def test_validate_config_rejects_missing_jira_credentials(
         opencode=OpenCodeConfig(model="openai/gpt-5.4"),
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.delenv("JIRA_EMAIL", raising=False)
     monkeypatch.delenv("JIRA_TOKEN", raising=False)
@@ -1567,10 +1576,10 @@ def test_validate_config_rejects_non_finite_budget_floats(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+        "jeeves_core.cli.main.in_git_repository", lambda cwd: cwd == Path.cwd()
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1596,10 +1605,10 @@ def test_validate_config_rejects_invalid_redaction_patterns(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+        "jeeves_core.cli.main.in_git_repository", lambda cwd: cwd == Path.cwd()
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1672,8 +1681,7 @@ def test_parse_args_rejects_missing_provider_pair(
 
     assert excinfo.value.code == 2
     assert (
-        "--config and --provider must be provided together"
-        in capsys.readouterr().err
+        "--config and --provider must be provided together" in capsys.readouterr().err
     )
 
 
@@ -1704,7 +1712,11 @@ def test_parse_args_rejects_invalid_provider_schema(
 ) -> None:
     config_path = write_provider_config(
         tmp_path,
-        {"providers": {"jira-main": {"kind": "jira", "base_url": "https://jira.example.com"}}},
+        {
+            "providers": {
+                "jira-main": {"kind": "jira", "base_url": "https://jira.example.com"}
+            }
+        },
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1769,10 +1781,10 @@ def test_validate_config_accepts_git_repo_with_readable_issue_file(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.cli.in_git_repository", lambda cwd: cwd == Path.cwd()
+        "jeeves_core.cli.main.in_git_repository", lambda cwd: cwd == Path.cwd()
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     validate_config(config)
@@ -1792,12 +1804,12 @@ def test_validate_config_rejects_non_git_workspace_before_opencode_check(
         keep_temp=False,
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: False)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: False)
 
     def fail_if_checked(_name: str) -> str:
         raise AssertionError("opencode availability checked before git preflight")
 
-    monkeypatch.setattr("jeeves_core.cli.shutil.which", fail_if_checked)
+    monkeypatch.setattr("jeeves_core.cli.main.shutil.which", fail_if_checked)
 
     with pytest.raises(SystemExit) as excinfo:
         validate_config(config)
@@ -1822,9 +1834,9 @@ def test_validate_config_reports_absolute_paths_for_unreadable_sources(
         keep_temp=False,
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1851,9 +1863,9 @@ def test_validate_config_rejects_non_traversable_issues_dir(
         keep_temp=False,
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     original_access = os.access
 
@@ -1868,7 +1880,7 @@ def test_validate_config_rejects_non_traversable_issues_dir(
         return original_iterdir(self)
 
     original_iterdir = Path.iterdir
-    monkeypatch.setattr("jeeves_core.cli.os.access", fake_access)
+    monkeypatch.setattr("jeeves_core.cli.main.os.access", fake_access)
     monkeypatch.setattr(Path, "iterdir", fake_iterdir)
 
     with pytest.raises(SystemExit) as excinfo:
@@ -1907,10 +1919,12 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
         if path.is_file()
     }
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     class FailingBackend:
@@ -1920,8 +1934,8 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     def fail_make_temp_dir(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("temp dir should not be created during dry run")
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
-    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fail_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FailingBackend)
+    monkeypatch.setattr("jeeves_core.cli.main.make_temp_dir", fail_make_temp_dir)
 
     result = main(
         [
@@ -1966,9 +1980,9 @@ def test_main_dry_run_returns_non_zero_when_normal_preflight_fails(
 ) -> None:
     missing_issue_file = tmp_path / "missing-issues.md"
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2006,9 +2020,11 @@ def test_build_dry_run_plan_uses_issue_work_context_workfile(
             + f"  - [ ] {SYNTHETIC_ACCEPTANCE_TEXT}\n"
         ),
     )
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.cli.find_next_issue_for_planning",
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.find_next_issue_for_planning",
         lambda *_args, **_kwargs: IssueSelection(
             issue_file=source_issue_file,
             text=issue_text,
@@ -2087,9 +2103,11 @@ def test_build_dry_run_plan_for_remote_provider_surfaces_metadata_without_claimi
         claim_calls += 1
         return IssueClaimResult(status="claimed")
 
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.cli.find_next_issue_for_planning",
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.find_next_issue_for_planning",
         lambda *_args, **_kwargs: IssueSelection(
             issue_file=tmp_path / "remote-source.md",
             text="# Issue 91: Remote provider task\n- **Status**: Open\n",
@@ -2134,10 +2152,12 @@ def test_main_dry_run_reports_no_actionable_issue_without_waiting(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     result = main(["--issues-file", str(issue_file), "--dry-run"])
@@ -2183,10 +2203,12 @@ def test_main_dry_run_skips_locked_issue_like_live_run(
         ),
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     result = main(
@@ -2236,10 +2258,12 @@ def test_main_dry_run_reports_issue_locked_when_all_actionable_issues_locked(
         ),
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2298,14 +2322,18 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
 
     observer = CollectingObserver()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.cli.print_dry_run_plan", fail_print_dry_run_plan)
-    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fail_make_temp_dir)
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.print_dry_run_plan", fail_print_dry_run_plan
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.make_temp_dir", fail_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
         main(
@@ -2354,10 +2382,12 @@ def test_main_dry_run_invalid_lock_audit_reports_manual_action_path(
     invalid_lock.parent.mkdir(parents=True, exist_ok=True)
     invalid_lock.write_text("{not-json}\n", encoding="utf-8")
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2407,17 +2437,22 @@ def test_main_resume_dry_run_skips_broad_startup_lock_audit(
         selected_commit="abc123",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda _cwd=None: "abc123"
     )
 
     result = main(["--resume", str(manifest.path), "--dry-run"])
@@ -2492,19 +2527,20 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
     )
     manifest.record_issue_state(issue_index, "implementation_done")
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda _cwd=None: "issue-24-resume",
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "def456"
+        "jeeves_core.execution.loop.current_git_commit", lambda _cwd=None: "def456"
     )
 
     result = main(["--resume", str(manifest.path), "--dry-run"])
@@ -2572,13 +2608,15 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
         return 0
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -2636,16 +2674,18 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
         raise AssertionError("backend should not start before missing-manifest audit")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.load_resume_manifest", fake_load_resume_manifest
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main", fail_run_configured_main
+        "jeeves_core.cli.main.load_resume_manifest", fake_load_resume_manifest
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main", fail_run_configured_main
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2699,10 +2739,12 @@ def test_provider_backed_startup_lock_audit_prints_provider_ref_and_workfile(
     lease.lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit):
@@ -2756,7 +2798,9 @@ def test_auto_resume_startup_runs_forgejo_provider_manifest(
     )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     runs: list[tuple[Config, list[str]]] = []
 
     def fake_run_configured_main(
@@ -2771,7 +2815,7 @@ def test_auto_resume_startup_runs_forgejo_provider_manifest(
         return 0
 
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -2846,7 +2890,7 @@ def test_main_plain_startup_auto_resumes_multiple_stale_locks_in_lock_path_order
         return 0
 
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -2912,13 +2956,15 @@ def test_main_plain_startup_mixed_queue_stops_before_any_resume_when_manifest_mi
         return 0
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -2966,13 +3012,15 @@ def test_main_plain_startup_skips_active_lock_recovery(
         return 0
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -3034,15 +3082,18 @@ def test_main_plain_startup_refuses_completed_stale_manifest_before_backend_star
             )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
         main(["--issues-file", str(first_issue)])
@@ -3091,12 +3142,14 @@ def test_main_plain_startup_classifies_invalid_stored_resume_args(
             )
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackend)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FailingBackend)
 
     with pytest.raises(SystemExit) as excinfo:
         main(["--issues-file", str(issue_file)])
@@ -3174,13 +3227,18 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda _cwd=None: "abc123"
     )
     issue_file = tmp_path / "070-issue.md"
     issue_file.write_text(
@@ -3258,13 +3316,13 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -3288,19 +3346,21 @@ def test_main_tui_startup_defers_stale_recovery_to_run_with_tui(
     )
     called: list[str] = []
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli.audit_startup_issue_locks",
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.audit_startup_issue_locks",
         lambda *_args, **_kwargs: called.append("audit"),
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.auto_resume_startup_issue_locks",
+        "jeeves_core.cli.main.auto_resume_startup_issue_locks",
         lambda *_args, **_kwargs: called.append("plain"),
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.run_with_tui",
+        "jeeves_core.cli.main.run_with_tui",
         lambda *_args, **_kwargs: 0,
     )
 
@@ -3313,7 +3373,9 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     alpha_issue = tmp_path / "071-alpha.md"
     beta_issue = tmp_path / "071-beta.md"
     alpha_issue.write_text(
@@ -3487,9 +3549,11 @@ def test_run_with_tui_auto_recovers_startup_queue_and_prehydrates_first_manifest
         finished.set()
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -3521,7 +3585,9 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -3616,9 +3682,11 @@ def test_run_with_tui_prehydrates_provider_backed_startup_recovery_from_workfile
         finished.set()
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -3640,7 +3708,9 @@ def test_run_with_tui_prehydrates_startup_recovery_from_structured_acceptance_st
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -3755,9 +3825,11 @@ def test_run_with_tui_prehydrates_startup_recovery_from_structured_acceptance_st
         finished.set()
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -3799,7 +3871,9 @@ def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_file = tmp_path / "071-missing-manifest.md"
     issue_file.write_text(
         "# Issue 71: TUI missing manifest cleanup\n\n- **Status**: Open\n",
@@ -3832,9 +3906,11 @@ def test_run_with_tui_missing_manifest_stale_lock_audits_before_backend_work(
         raise AssertionError("TUI app should not start before missing-manifest audit")
 
     monkeypatch.setattr(
-        "jeeves_core.cli.load_resume_manifest", fake_load_resume_manifest
+        "jeeves_core.cli.main.load_resume_manifest", fake_load_resume_manifest
     )
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fail_build_harness_app)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.build_harness_app", fail_build_harness_app
+    )
 
     with pytest.raises(SystemExit) as excinfo:
         run_with_tui(
@@ -3858,7 +3934,9 @@ def test_run_with_tui_quit_cancels_only_active_startup_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     alpha_issue = tmp_path / "071-alpha.md"
     beta_issue = tmp_path / "071-beta.md"
     alpha_issue.write_text(
@@ -3946,9 +4024,11 @@ def test_run_with_tui_quit_cancels_only_active_startup_recovery(
             threading.Event().wait(0.001)
         raise InterruptedRunError(teardown_caused=True)
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -3998,16 +4078,19 @@ def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
         selected_commit="abc123",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda _cwd=None: "abc123"
     )
 
     result = main(["--resume", str(manifest.path), "--dry-run"])
@@ -4111,9 +4194,11 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "issue-106"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "106-success.md"
     issue_file.write_text(
         "# Issue 106: Success path\n"
@@ -4133,9 +4218,7 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_success(
     runtime_events: list[tuple[str, int]] = []
 
     @contextmanager
-    def fake_runtime(
-        manifest: RunManifest, issue_index: int
-    ) -> Iterator[object]:
+    def fake_runtime(manifest: RunManifest, issue_index: int) -> Iterator[object]:
         assert manifest.issue_acceptance_records(issue_index)
         runtime_events.append(("start", issue_index))
         try:
@@ -4173,9 +4256,11 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "issue-106"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "106-failure.md"
     issue_file.write_text(
         "# Issue 106: Failure path\n"
@@ -4191,9 +4276,7 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_failure(
             raise RuntimeError("boom")
 
     @contextmanager
-    def fake_runtime(
-        _manifest: RunManifest, issue_index: int
-    ) -> Iterator[object]:
+    def fake_runtime(_manifest: RunManifest, issue_index: int) -> Iterator[object]:
         runtime_events.append(("start", issue_index))
         try:
             yield object()
@@ -4230,9 +4313,11 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_cancellation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-106"
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "issue-106"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "106-cancel.md"
     issue_file.write_text(
         "# Issue 106: Cancel path\n"
@@ -4248,9 +4333,7 @@ def test_run_iteration_stops_acceptance_mcp_runtime_after_cancellation(
             raise KeyboardInterrupt
 
     @contextmanager
-    def fake_runtime(
-        _manifest: RunManifest, issue_index: int
-    ) -> Iterator[object]:
+    def fake_runtime(_manifest: RunManifest, issue_index: int) -> Iterator[object]:
         runtime_events.append(("start", issue_index))
         try:
             yield object()
@@ -4905,7 +4988,7 @@ def test_tui_planned_task_refresher_polls_remote_sources_and_emits_snapshot_upda
     ]
 
     monkeypatch.setattr(
-        "jeeves_core.cli.planned_issue_snapshot",
+        "jeeves_core.cli.main.planned_issue_snapshot",
         lambda *_args, **_kwargs: cast(Any, snapshots.pop(0)),
     )
     refresher = TuiPlannedTaskRefresher(
@@ -4956,7 +5039,7 @@ def test_tui_planned_task_refresher_emits_waiting_state_for_remote_poll_errors(
             raise value
         return cast(Any, value)
 
-    monkeypatch.setattr("jeeves_core.cli.planned_issue_snapshot", fake_snapshot)
+    monkeypatch.setattr("jeeves_core.cli.main.planned_issue_snapshot", fake_snapshot)
     refresher = TuiPlannedTaskRefresher(
         config=config,
         state_store=TuiSessionStateStore(),
@@ -5010,7 +5093,7 @@ def test_tui_planned_task_refresher_emits_recovery_snapshot_after_remote_poll_er
             raise value
         return cast(Any, value)
 
-    monkeypatch.setattr("jeeves_core.cli.planned_issue_snapshot", fake_snapshot)
+    monkeypatch.setattr("jeeves_core.cli.main.planned_issue_snapshot", fake_snapshot)
     refresher = TuiPlannedTaskRefresher(
         config=config,
         state_store=TuiSessionStateStore(),
@@ -5051,10 +5134,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-14-report-parsing",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "011-issue.md"
     issue_text = "# Issue 11: Isolate OpenCode backend\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -5411,10 +5496,12 @@ def test_run_iteration_reloads_issue_section_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-18-stage-contracts",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "018-issue.md"
     issue_text = "\n".join(
         [
@@ -5483,7 +5570,7 @@ def test_run_iteration_reloads_issue_section_before_review(
             1,
             issue_file,
             issue_text,
-    )
+        )
 
     assert issue_text in requests[0].prompt
     assert (
@@ -5501,8 +5588,10 @@ def test_run_iteration_reloads_issue_section_before_review(
 def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / ".jeeves" / "github-issues" / "acme" / "widgets" / "401.md"
     issue_file.parent.mkdir(parents=True, exist_ok=True)
     issue_file.write_text(
@@ -5590,9 +5679,11 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -5637,14 +5728,17 @@ def test_run_iteration_without_quality_gates_keeps_default_behavior(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
 
     def fail_if_gate_runs(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("quality gates should not run by default")
 
-    monkeypatch.setattr("jeeves_core.loop.subprocess.run", fail_if_gate_runs)
+    monkeypatch.setattr("jeeves_core.execution.loop.subprocess.run", fail_if_gate_runs)
     issue_file = tmp_path / "027-issue.md"
     issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -5688,9 +5782,12 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     gate_events: list[str] = []
 
     def fake_run_quality_gate(
@@ -5789,9 +5886,12 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     gate_events: list[str] = []
 
     def fake_run_quality_gate(
@@ -5883,10 +5983,12 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-80-cancellable-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     gate_events: list[str] = []
     observer = CollectingObserver()
 
@@ -6138,9 +6240,11 @@ def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -6199,9 +6303,11 @@ def test_run_iteration_stops_when_run_token_budget_is_exceeded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -6253,9 +6359,11 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -6308,9 +6416,11 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-109-cycles"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-109-cycles"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "109-issue.md"
     issue_text = "\n".join(
         [
@@ -6368,8 +6478,12 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
 def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "issue-109-cap")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-109-cap"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "109-cap.md"
     issue_text = "\n".join(
         [
@@ -6415,12 +6529,16 @@ def test_validate_resume_plan_keeps_next_issue_cycle_after_review_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-resume",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume.md"
     issue_text = "\n".join(
         [
@@ -6526,12 +6644,16 @@ def test_validate_resume_plan_derives_pending_cycle_advance_after_review_done_ga
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-resume",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-gap.md"
     issue_text = "\n".join(
         [
@@ -6636,12 +6758,16 @@ def test_validate_resume_plan_fails_when_review_done_gap_hit_cycle_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-cap-gap"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-cap-gap",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-cap-gap.md"
     issue_text = "\n".join(
         [
@@ -6740,8 +6866,7 @@ def test_validate_resume_plan_fails_when_review_done_gap_hit_cycle_cap(
     assert manifest.issue_post_review_action(issue_index) is None
     assert manifest.issue_current_cycle(issue_index) == 1
     assert (
-        manifest.selected_issues[0]["failure_category"]
-        == "issue_cycle_limit_reached"
+        manifest.selected_issues[0]["failure_category"] == "issue_cycle_limit_reached"
     )
     assert manifest.selected_issues[0]["current_state"] == "failed"
 
@@ -6750,12 +6875,16 @@ def test_validate_resume_plan_preserves_pending_post_review_cycle_advance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-resume",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-pending-cycle.md"
     issue_text = "\n".join(
         [
@@ -6867,12 +6996,16 @@ def test_run_loop_resumes_pending_post_review_cycle_advance_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-resume"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-resume",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-cycle-run.md"
     issue_text = "\n".join(
         [
@@ -7004,12 +7137,16 @@ def test_validate_resume_plan_allows_pending_post_review_finalization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-finalize"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-finalize",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-finalization.md"
     issue_text = "\n".join(
         [
@@ -7115,12 +7252,16 @@ def test_validate_resume_plan_derives_pending_finalization_after_review_done_gap
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-finalize"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-finalize",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-finalization-gap.md"
     issue_text = "\n".join(
         [
@@ -7226,12 +7367,16 @@ def test_run_loop_retries_pending_post_review_finalization_without_rerunning_rev
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-109-finalize"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-109-finalize",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "109-resume-finalization-run.md"
     issue_text = "\n".join(
         [
@@ -7359,10 +7504,12 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7432,10 +7579,12 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7464,7 +7613,7 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
         on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.parse_implementation_report",
+        "jeeves_core.execution.loop.parse_implementation_report",
         lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
@@ -7506,12 +7655,14 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7539,7 +7690,7 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.parse_implementation_report",
+        "jeeves_core.execution.loop.parse_implementation_report",
         lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
     manifest = RunManifest(
@@ -7615,12 +7766,14 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7650,7 +7803,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.parse_implementation_report",
+        "jeeves_core.execution.loop.parse_implementation_report",
         lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
     manifest = RunManifest(
@@ -7702,7 +7855,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.parse_implementation_report",
+        "jeeves_core.execution.loop.parse_implementation_report",
         original_parse_implementation_report,
     )
     interrupt_idle_wait(monkeypatch)
@@ -7789,7 +7942,8 @@ def test_run_loop_resume_reuses_provider_backed_lock_identity(
         )
 
     monkeypatch.setattr(
-        "jeeves_core.loop.run_selected_iteration", interrupting_run_selected_iteration
+        "jeeves_core.execution.loop.run_selected_iteration",
+        interrupting_run_selected_iteration,
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
@@ -7822,10 +7976,12 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-16-graceful-interrupt-cleanup",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "016-issue.md"
     issue_text = "# Issue 16: Add graceful interrupt cleanup\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7862,7 +8018,7 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
         on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.parse_review_report",
+        "jeeves_core.execution.loop.parse_review_report",
         lambda _report: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
@@ -7889,10 +8045,12 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-23-run-manifest-review-fix",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "023-issue.md"
     issue_text = "# Issue 23: Add run manifest\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7920,7 +8078,7 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.load_stage_issue_text",
+        "jeeves_core.execution.loop.load_stage_issue_text",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
@@ -7953,10 +8111,12 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-25-failure-classification",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -7984,7 +8144,7 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.load_stage_issue_text",
+        "jeeves_core.execution.loop.load_stage_issue_text",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
 
@@ -8016,11 +8176,11 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-23-run-manifest-review-fix",
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_context",
+        "jeeves_core.execution.loop.current_git_context",
         lambda: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
     issue_file = tmp_path / "023-issue.md"
@@ -8079,10 +8239,12 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-12-loop-entrypoint",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     first_issue_file = tmp_path / "012-issue.md"
     first_issue_text = (
         "# Issue 12: Extract loop and CLI entrypoint\n- **Status**: Open\n"
@@ -8155,7 +8317,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
         return selections.pop(0)
 
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         fake_find_next_issue_with_lock,
     )
     interrupt_idle_wait(monkeypatch)
@@ -8182,11 +8344,16 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
 def test_main_emits_observer_events_for_successful_iteration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-38-observer-events",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n"
@@ -8209,7 +8376,7 @@ def test_main_emits_observer_events_for_successful_iteration(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
 
     def fake_run_loop(
         _config: Config,
@@ -8286,7 +8453,7 @@ def test_main_emits_observer_events_for_successful_iteration(
             )
         return 1
 
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     result = main(
         ["--issues-file", str(issue_file)],
@@ -8330,8 +8497,12 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "073-issue.md"
     issue_file.write_text(
         "# Issue 73: Wait for issue\n"
@@ -8408,7 +8579,7 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
         raise InterruptedRunError()
 
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         fake_wait_for_issue_source_poll,
     )
 
@@ -8432,8 +8603,12 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
 def test_run_loop_waits_for_issue_added_to_issues_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issues_dir = tmp_path / "issues"
     issues_dir.mkdir()
     config = make_config(
@@ -8504,7 +8679,7 @@ def test_run_loop_waits_for_issue_added_to_issues_dir(
         raise InterruptedRunError()
 
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         fake_wait_for_issue_source_poll,
     )
 
@@ -8524,8 +8699,12 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "073-issue.md"
     issue_file.write_text(
         "# Issue 73: First issue\n"
@@ -8638,7 +8817,7 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
         raise InterruptedRunError()
 
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         fake_wait_for_issue_source_poll,
     )
 
@@ -8660,8 +8839,12 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
 def test_run_loop_waits_while_all_actionable_issues_are_locked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "073-locked.md"
     issue_file.write_text(
         "# Issue 73: Locked issue\n"
@@ -8740,7 +8923,7 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
         raise InterruptedRunError()
 
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         fake_wait_for_issue_source_poll,
     )
 
@@ -8780,14 +8963,15 @@ def test_run_loop_waits_with_provider_description_for_remote_source(
     backend = FakeBackend([], reports=[])
 
     monkeypatch.setattr(
-        "jeeves_core.loop.current_planned_snapshot",
+        "jeeves_core.execution.loop.current_planned_snapshot",
         lambda **_kwargs: (),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_for_execution", lambda *_args, **_kwargs: None
+        "jeeves_core.execution.loop.find_next_issue_for_execution",
+        lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -8839,11 +9023,11 @@ def test_run_loop_waits_after_remote_poll_error_without_leaking_tokens(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.loop.current_planned_snapshot",
+        "jeeves_core.execution.loop.current_planned_snapshot",
         lambda **_kwargs: (_ for _ in ()).throw(redacted_error),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -8867,13 +9051,19 @@ def test_main_marks_idle_wait_interrupt_as_interrupted(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "073-idle.md"
     issue_file.write_text(
         "# Issue 73: Idle only\n"
@@ -8894,9 +9084,9 @@ def test_main_marks_idle_wait_interrupt_as_interrupted(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -8917,11 +9107,16 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-45-tui-runtime"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-45-tui-runtime",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "045-issue.md"
     issue_file.write_text(
         "# Issue 45: Integrate TUI with harness runtime\n"
@@ -8967,8 +9162,10 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
             run_callback=run_until_completed,
         )
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
 
     def fake_run_loop(
         _config: Config,
@@ -9041,7 +9238,7 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
             )
         return 1
 
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     result = main(
         ["--issues-file", str(issue_file), "--tui"],
@@ -9077,8 +9274,8 @@ def test_tui_mode_prints_final_failure_after_app_exit(
         display_mode="tui",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     worker_finished = threading.Event()
 
     def fake_build_harness_app(
@@ -9116,9 +9313,11 @@ def test_tui_mode_prints_final_failure_after_app_exit(
         finally:
             worker_finished.set()
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9193,9 +9392,11 @@ def test_run_with_tui_cancels_and_waits_when_app_exits_without_quit_request(
         except BaseException as error:
             result["value"] = error
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9222,8 +9423,8 @@ def test_tui_quit_requests_cancel_active_worker(
         display_mode="tui",
     )
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
 
     def fake_build_harness_app(
         state_store: TuiSessionStateStore | None = None,
@@ -9256,9 +9457,11 @@ def test_tui_quit_requests_cancel_active_worker(
             threading.Event().wait(0.001)
         raise InterruptedRunError()
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9320,12 +9523,14 @@ def test_run_with_tui_cleanup_after_quit_request_requests_cancel_once(
         raise InterruptedRunError()
 
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         counting_cancel,
     )
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9428,16 +9633,20 @@ def test_run_with_tui_quit_request_returns_before_backend_cancel_finishes(
         except BaseException as error:
             result["error"] = error
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main._stale_startup_issue_locks", lambda _root: ()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         blocking_cancel,
     )
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9515,12 +9724,16 @@ def test_run_with_tui_waits_for_worker_completion_after_quit_request(
         except BaseException as error:
             result["error"] = error
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main._stale_startup_issue_locks", lambda _root: ()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9614,9 +9827,11 @@ def test_run_with_tui_ctrl_q_does_not_deadlock_when_worker_dispatch_blocks(
         except BaseException as error:
             result["value"] = error
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9682,12 +9897,14 @@ def test_run_with_tui_returns_completed_worker_result_after_app_exit(
         cancel_calls += 1
 
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         counting_cancel,
     )
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9749,9 +9966,11 @@ def test_run_with_tui_reraises_unexpected_worker_error_after_app_exit(
         worker_released.set()
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9808,9 +10027,11 @@ def test_run_with_tui_preserves_app_error_over_teardown_worker_interrupt(
             threading.Event().wait(0.001)
         raise InterruptedRunError(teardown_caused=True)
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9864,9 +10085,11 @@ def test_run_with_tui_preserves_real_worker_error_over_app_error(
         worker_failed.set()
         raise RuntimeError("worker boom")
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -9944,14 +10167,16 @@ def test_run_with_tui_preserves_real_worker_interrupt_over_app_error(
         original_cancel(self)
         allow_worker_done_set.set()
 
-    monkeypatch.setattr("jeeves_core.cli.threading.Event", event_factory)
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr("jeeves_core.cli.main.threading.Event", event_factory)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         record_cancel,
     )
 
@@ -10017,13 +10242,15 @@ def test_run_with_tui_preserves_worker_interrupt_during_inflight_cancel(
         assert worker_unwinding.wait(timeout=5)
         original_cancel(self)
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         block_cancel_until_worker_interrupts,
     )
 
@@ -10092,13 +10319,15 @@ def test_run_with_tui_preserves_app_error_when_worker_interrupts_after_requested
         assert worker_interrupted.wait(timeout=5)
         assert allow_cancel_return.wait(timeout=5)
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         block_cancel_after_requested,
     )
 
@@ -10176,14 +10405,16 @@ def test_run_with_tui_preserves_real_worker_interrupt_if_catch_delayed_until_req
         cancel_requested.set()
         original_cancel(self)
 
-    monkeypatch.setattr("jeeves_core.cli.TuiWorkerResult", BlockingWorkerResult)
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
+    monkeypatch.setattr("jeeves_core.cli.main.TuiWorkerResult", BlockingWorkerResult)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
     monkeypatch.setattr(
-        "jeeves_core.cli.BackendCancellationHandle.cancel",
+        "jeeves_core.cli.main.BackendCancellationHandle.cancel",
         record_cancel,
     )
 
@@ -10256,10 +10487,12 @@ def test_run_with_tui_preserves_app_error_over_stage_interrupt_from_backend_canc
             return selections.pop(0)
         return None
 
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         fake_find_next_issue_with_lock,
     )
 
@@ -10319,16 +10552,20 @@ def test_tui_worker_suppression_does_not_swallow_main_thread_output(
         assert release_worker.wait(timeout=5)
         return 0
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli._stale_startup_issue_locks", lambda _root: ())
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.cli._load_startup_recovery_queue",
+        "jeeves_core.cli.main._stale_startup_issue_locks", lambda _root: ()
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._load_startup_recovery_queue",
         lambda _locks: StartupRecoveryQueue(recoveries=(), actionable_locks=()),
     )
-    monkeypatch.setattr("jeeves_core.cli.build_harness_app", fake_build_harness_app)
     monkeypatch.setattr(
-        "jeeves_core.cli._run_configured_main",
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
         fake_run_configured_main,
     )
 
@@ -10358,9 +10595,12 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-38-observer-events",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
 
     def fake_run_quality_gate(
         *,
@@ -10425,7 +10665,9 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
 def test_main_emits_single_failure_event_for_loop_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -10475,8 +10717,8 @@ def test_main_emits_single_failure_event_for_loop_failure(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     with pytest.raises(SystemExit):
         main(
@@ -10495,7 +10737,9 @@ def test_main_emits_single_failure_event_for_loop_failure(
 def test_main_emits_top_level_failure_event_for_resume_validation_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -10520,7 +10764,7 @@ def test_main_emits_top_level_failure_event_for_resume_validation_failure(
         )
 
     monkeypatch.setattr(
-        "jeeves_core.cli.validate_resume_plan", fake_validate_resume_plan
+        "jeeves_core.cli.main.validate_resume_plan", fake_validate_resume_plan
     )
 
     with pytest.raises(SystemExit):
@@ -10540,7 +10784,9 @@ def test_main_emits_top_level_failure_event_for_resume_validation_failure(
 def test_main_emits_top_level_failure_event_for_backend_startup_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -10558,7 +10804,7 @@ def test_main_emits_top_level_failure_event_for_backend_startup_error(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FailingBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FailingBackendContext)
 
     with pytest.raises(SystemExit):
         main(
@@ -10584,9 +10830,12 @@ def test_run_iteration_emits_interruption_event_without_opencode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-38-observer-events"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-38-observer-events",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_text = "# Issue 38: Add harness UI observer events\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -10629,7 +10878,9 @@ def test_run_iteration_emits_interruption_event_without_opencode(
 def test_main_classifies_observer_callback_errors_as_internal_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
     issue_file = tmp_path / "038-issue.md"
     issue_file.write_text(
         "# Issue 38: Add harness UI observer events\n- **Status**: Open\n",
@@ -10691,10 +10942,12 @@ def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal
             raise RuntimeError("boom")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.in_git_repository", lambda _cwd: True)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.in_git_repository", lambda _cwd: True)
     monkeypatch.setattr(
-        "jeeves_core.cli.shutil.which", lambda _name: "/usr/bin/opencode"
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.shutil.which", lambda _name: "/usr/bin/opencode"
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -10717,8 +10970,10 @@ def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal
 def test_run_loop_releases_issue_lock_after_completed_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "030-issue.md"
     issue_file.write_text(
         "\n".join(
@@ -10786,7 +11041,7 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
         None,
     ]
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: selections.pop(0),
     )
     interrupt_idle_wait(monkeypatch)
@@ -10804,8 +11059,12 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
 def test_run_loop_records_provider_metadata_from_selected_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_file = tmp_path / "094-remote.md"
     issue_text = (
         "# Issue 94: Remote provider identity\n"
@@ -10880,7 +11139,7 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
         None,
     ]
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: selections.pop(0),
     )
     interrupt_idle_wait(monkeypatch)
@@ -10924,10 +11183,12 @@ def test_run_loop_resumes_when_implementation_never_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -11008,12 +11269,14 @@ def test_run_loop_resumes_review_after_completed_implementation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-24-resume"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -11115,12 +11378,14 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-89-resume"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-89-resume"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -11273,11 +11538,15 @@ def test_main_resume_rehydrates_issue_lifecycle_for_run_loop(
         lifecycle.complete()
         return 1
 
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.validate_resume_plan", lambda *_args: object())
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.validate_resume_plan", lambda *_args: object()
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     assert main(["--resume", str(manifest.path)]) == 0
     assert completion_marker.read_text(encoding="utf-8") == "complete\n"
@@ -11395,11 +11664,15 @@ def test_main_resume_keeps_issue_source_auth_when_rehydrating_lifecycle(
         lifecycle.complete()
         return 1
 
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.validate_resume_plan", lambda *_args: object())
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.validate_resume_plan", lambda *_args: object()
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     assert main(["--resume", str(manifest.path)]) == 0
     assert completion_marker.read_text(encoding="utf-8") == "complete\nTOPSECRET-42\n"
@@ -11409,10 +11682,12 @@ def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matche
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "\n".join(
@@ -11473,10 +11748,12 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "# Issue 24: Add resumable runs\n- **Status**: Open\n",
@@ -11527,10 +11804,12 @@ def test_validate_resume_plan_allows_worktree_execution_path_when_original_match
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -11580,10 +11859,12 @@ def test_validate_resume_plan_rejects_worktree_resume_when_original_title_change
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -11637,10 +11918,12 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
         "# Issue 24: Add resumable runs\n- **Status**: Open\n",
@@ -11695,10 +11978,15 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -11728,22 +12016,22 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
     requests: list[AgentRequest] = []
 
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        "jeeves_core.providers.github.GitHubIssueProvider.get_issue",
         lambda _self, _issue_ref: cast(
             Any,
             type("RemoteIssue", (), {"labels": ("ready", "jeeves/in-progress")})(),
         ),
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.claim",
+        "jeeves_core.providers.github.GitHubIssueProvider.claim",
         lambda _self, claim_issue_ref: claim_calls.append(claim_issue_ref),
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.complete",
+        "jeeves_core.providers.github.GitHubIssueProvider.complete",
         lambda _self, _issue_ref: None,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_planned_snapshot",
+        "jeeves_core.execution.loop.current_planned_snapshot",
         lambda **_kwargs: (),
     )
     interrupt_idle_wait(monkeypatch)
@@ -11791,10 +12079,15 @@ def test_validate_resume_plan_refuses_remote_selected_resume_when_claim_label_re
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -11813,7 +12106,7 @@ def test_validate_resume_plan_refuses_remote_selected_resume_when_claim_label_re
         resume_manifest=manifest.path,
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        "jeeves_core.providers.github.GitHubIssueProvider.get_issue",
         lambda _self, _issue_ref: cast(
             Any,
             type("RemoteIssue", (), {"labels": ("ready",)})(),
@@ -11831,12 +12124,16 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda *_args: "issue-95-remote-review"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda *_args: "issue-95-remote-review",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "def456"
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -11897,18 +12194,18 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
     )
     requests: list[AgentRequest] = []
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        "jeeves_core.providers.github.GitHubIssueProvider.get_issue",
         lambda _self, _issue_ref: cast(
             Any,
             type("RemoteIssue", (), {"labels": ("ready", "jeeves/in-progress")})(),
         ),
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.complete",
+        "jeeves_core.providers.github.GitHubIssueProvider.complete",
         lambda _self, _issue_ref: None,
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_planned_snapshot",
+        "jeeves_core.execution.loop.current_planned_snapshot",
         lambda **_kwargs: (),
     )
     interrupt_idle_wait(monkeypatch)
@@ -11946,10 +12243,15 @@ def test_validate_resume_plan_refuses_remote_resume_without_provider_credentials
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -11979,10 +12281,15 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_ref = make_provider_ref(
         provider_name="github",
         provider_source="acme/widgets",
@@ -11999,7 +12306,7 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
         resume_manifest=manifest.path,
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.GitHubIssueProvider.get_issue",
+        "jeeves_core.providers.github.GitHubIssueProvider.get_issue",
         lambda _self, _issue_ref: cast(
             Any,
             type("RemoteIssue", (), {"labels": ("ready", "jeeves/done")})(),
@@ -12017,10 +12324,15 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda *_args: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda *_args: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     issue_ref = make_provider_ref(
         provider_name="jira",
         provider_source="https://jira.example.com",
@@ -12057,7 +12369,7 @@ def test_validate_resume_plan_wraps_jira_provider_http_error(
         )
 
     monkeypatch.setattr(
-        "jeeves_core.jira.JiraIssueProvider.fetch_issue",
+        "jeeves_core.providers.jira.JiraIssueProvider.fetch_issue",
         raise_provider_http_error,
     )
 
@@ -12074,10 +12386,12 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -12204,10 +12518,12 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -12324,10 +12640,12 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -12447,12 +12765,14 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-24-resume"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -12598,12 +12918,14 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-24-resume"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "docs" / "issues" / "024-issue.md"
     issue_file.parent.mkdir(parents=True)
     issue_file.write_text(
@@ -12730,12 +13052,15 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     gate_events: list[str] = []
 
     def fake_run_quality_gate(
@@ -12878,12 +13203,15 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
 
     def fake_run_quality_gate(
         *,
@@ -13023,12 +13351,15 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
 
     def fake_run_quality_gate(
         **_kwargs: object,
@@ -13157,12 +13488,15 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-27-quality-gates"
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-27-quality-gates",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     gate_events: list[str] = []
     interrupt_sent = False
 
@@ -13361,12 +13695,14 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-26-budgets"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-26-budgets"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "026-issue.md"
     issue_text = "# Issue 26: Add token and cost budgets\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -13470,12 +13806,14 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch", lambda: "issue-24-resume"
+        "jeeves_core.execution.loop.current_git_branch", lambda: "issue-24-resume"
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
     issue_file = tmp_path / "024-issue.md"
     issue_text = (
         "# Issue 24: Add resumable runs\n"
@@ -13605,12 +13943,14 @@ def test_validate_resume_plan_allows_detached_head_review_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "def456")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "")
     monkeypatch.setattr(
-        "jeeves_core.loop.git_branch_exists",
+        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.git_branch_exists",
         lambda repository_root, branch: (
             repository_root == tmp_path and branch == "issue-24-resume"
         ),
@@ -13737,13 +14077,15 @@ def test_main_refuses_unsafe_resume_without_starting_backend(
         def __exit__(self, *_args: object) -> None:
             backend_events.append("exit")
 
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "zzz999")
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "zzz999"
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
 
     with pytest.raises(SystemExit) as excinfo:
         jeeves.main(["--resume", str(manifest.path)])
@@ -13810,13 +14152,15 @@ def test_main_refuses_resume_from_failed_stage_without_starting_backend(
         def __exit__(self, *_args: object) -> None:
             backend_events.append("exit")
 
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda: tmp_path
+        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
 
     with pytest.raises(SystemExit) as excinfo:
         jeeves.main(["--resume", str(manifest.path)])
@@ -13830,10 +14174,12 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-22-stage-state-machine",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -13921,10 +14267,12 @@ def test_run_iteration_classifies_missing_report_separately_from_backend_failure
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-25-failure-classification",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -13977,10 +14325,12 @@ def test_run_iteration_classifies_backend_start_failure_separately_from_run_fail
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-25-failure-classification",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "025-issue.md"
     issue_text = "# Issue 25: Add failure classification\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14054,16 +14404,16 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter",
+        "jeeves_core.cli.main.LogWriter",
         lambda _path, redactor=None: LogWriter(
             tmp_path / "jeeves.log", redactor=redactor
         ),
     )
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
 
     def fake_completed_run_loop(
         _config: Config,
@@ -14077,7 +14427,7 @@ def test_main_creates_run_manifest_with_command_line_inputs(
         manifest.record_completed_iterations(2)
         return 2
 
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_completed_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_completed_run_loop)
 
     assert (
         jeeves.main(
@@ -14122,10 +14472,12 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-22-stage-state-machine",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14191,10 +14543,12 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-22-stage-state-machine",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14253,10 +14607,12 @@ def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-22-stage-state-machine",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "022-issue.md"
     issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14606,17 +14962,17 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
             stage="implementation",
         )
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter",
+        "jeeves_core.cli.main.LogWriter",
         lambda _path, redactor=None: LogWriter(
             tmp_path / "jeeves.log", redactor=redactor
         ),
     )
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     with pytest.raises(SystemExit) as excinfo:
         jeeves.main([])
@@ -14670,23 +15026,23 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
         def __exit__(self, *_args: object) -> None:
             return None
 
-    monkeypatch.setattr("jeeves_core.cli.parse_args", lambda _argv=None: config)
-    monkeypatch.setattr("jeeves_core.cli.validate_config", lambda _config: None)
-    monkeypatch.setattr("jeeves_core.cli.make_temp_dir", fake_make_temp_dir)
+    monkeypatch.setattr("jeeves_core.cli.main.parse_args", lambda _argv=None: config)
+    monkeypatch.setattr("jeeves_core.cli.main.validate_config", lambda _config: None)
+    monkeypatch.setattr("jeeves_core.cli.main.make_temp_dir", fake_make_temp_dir)
     monkeypatch.setattr(
-        "jeeves_core.cli.LogWriter",
+        "jeeves_core.cli.main.LogWriter",
         lambda _path, redactor=None: LogWriter(
             tmp_path / "jeeves.log", redactor=redactor
         ),
     )
-    monkeypatch.setattr("jeeves_core.cli.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
 
     def fake_run_loop(*_args: object, **_kwargs: object) -> int:
         nonlocal seen_tmp_dir
         seen_tmp_dir = cast(Path, _args[2])
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("jeeves_core.cli.run_loop", fake_run_loop)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
 
     with pytest.raises(SystemExit) as excinfo:
         jeeves.main([])
@@ -14711,10 +15067,12 @@ def test_run_iteration_fails_with_missing_required_report_field(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-14-report-parsing",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14791,10 +15149,12 @@ def test_run_iteration_fails_when_implementation_report_mismatches_loop_context(
     expected_error: str,
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-14-report-parsing",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14830,10 +15190,12 @@ def test_run_iteration_accepts_backtick_wrapped_implementation_branch(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-14-report-parsing",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -14888,13 +15250,15 @@ def test_run_iteration_accepts_backtick_wrapped_implementation_branch(
 def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit",
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit",
         lambda _cwd=None: "abc123abc123abc123abc123abc123abc123abcd",
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.resolve_repository_commit",
+        "jeeves_core.execution.loop.resolve_repository_commit",
         lambda _root, commit: commit,
     )
     source_issue_file = tmp_path / "091-source.md"
@@ -14985,10 +15349,14 @@ def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it
         "commit": "abc123abc123abc123abc123abc123abc123abcd",
     }
     implementation_commit = "def456def456def456def456def456def456def4"
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: state["branch"])
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: state["commit"])
     monkeypatch.setattr(
-        "jeeves_core.loop.resolve_repository_commit",
+        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
         lambda _root, commit: {
             state["commit"]: state["commit"],
             implementation_commit: implementation_commit,
@@ -15058,10 +15426,14 @@ def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head
         "branch": "issue-46-commit-validation",
         "commit": "abc123abc123abc123abc123abc123abc123abcd",
     }
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: state["branch"])
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: state["commit"])
     monkeypatch.setattr(
-        "jeeves_core.loop.resolve_repository_commit",
+        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
         lambda _root, commit: {
             "abc123abc123abc123abc123abc123abc123abcd": (
                 "abc123abc123abc123abc123abc123abc123abcd"
@@ -15132,10 +15504,14 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
         "branch": "issue-46-commit-validation",
         "commit": "abc123abc123abc123abc123abc123abc123abcd",
     }
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: state["branch"])
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: state["commit"])
     monkeypatch.setattr(
-        "jeeves_core.loop.resolve_repository_commit",
+        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
         lambda _root, commit: {
             state["commit"]: state["commit"],
             implementation_commit: implementation_commit,
@@ -15211,10 +15587,14 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
         "branch": "issue-46-commit-validation",
         "commit": "abc123abc123abc123abc123abc123abc123abcd",
     }
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: state["branch"])
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: state["commit"])
     monkeypatch.setattr(
-        "jeeves_core.loop.resolve_repository_commit",
+        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
         lambda _root, commit: {
             implementation_commit: implementation_commit,
             review_commit: review_commit,
@@ -15315,10 +15695,12 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
     expected_error: str,
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_branch",
+        "jeeves_core.execution.loop.current_git_branch",
         lambda: "issue-14-report-parsing",
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "014-issue.md"
     issue_text = "# Issue 14: Add structured final report parsing\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -15366,8 +15748,12 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
 def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda *_args: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda *_args: "abc123")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
     first_issue_file = tmp_path / "089-first.md"
     first_issue_text = "# Issue 89: Claimed elsewhere\n- **Status**: Open\n"
     first_issue_file.write_text(first_issue_text, encoding="utf-8")
@@ -15423,7 +15809,7 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
     )
 
     monkeypatch.setattr(
-        "jeeves_core.loop.find_next_issue_with_lock",
+        "jeeves_core.execution.loop.find_next_issue_with_lock",
         lambda *_args, **_kwargs: selections.pop(0),
     )
     interrupt_idle_wait(monkeypatch)
@@ -15441,8 +15827,10 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
 def test_run_iteration_fails_when_provider_claim_errors_before_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Claim failure\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -15481,8 +15869,10 @@ def test_run_iteration_fails_when_provider_claim_errors_before_backend(
 def test_run_iteration_calls_provider_completion_after_successful_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Completion success\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -15540,8 +15930,10 @@ def test_run_iteration_calls_provider_completion_after_successful_review(
 def test_run_iteration_leaves_claim_in_place_when_stage_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Failed implementation\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -15588,8 +15980,10 @@ def test_run_iteration_leaves_claim_in_place_when_stage_fails(
 def test_run_iteration_leaves_claim_in_place_when_interrupted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Interrupted implementation\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")
@@ -15626,8 +16020,10 @@ def test_run_iteration_leaves_claim_in_place_when_interrupted(
 def test_run_iteration_surfaces_provider_completion_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr("jeeves_core.loop.current_git_commit", lambda: "abc123")
+    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
     issue_file = tmp_path / "089-issue.md"
     issue_text = "# Issue 89: Completion failure\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")

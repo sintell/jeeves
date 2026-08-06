@@ -10,13 +10,13 @@ from typing import Any, Iterator
 import uvicorn
 from mcp.server.mcpserver import MCPServer
 
-from jeeves_core.issues import (
+from jeeves_core.issues.tracker import (
     AcceptanceCriterionRecord,
     AcceptanceCriterionState,
     add_acceptance_criterion_record,
     update_acceptance_criterion_record,
 )
-from jeeves_core.run_manifest import RunManifest
+from jeeves_core.persistence.run_manifest import RunManifest
 
 
 def _record_payload(record: AcceptanceCriterionRecord) -> dict[str, object]:

@@ -16,12 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
-from jeeves_core.agent.opencode import (
-    OpenCodeBackend,
-    build_opencode_command,
-    build_opencode_server_command,
-)
-from jeeves_core.config import (
+from jeeves_core.core.config import (
     ISSUE_SOURCE_POLL_SECONDS,
     BudgetConfig,
     Config,
@@ -35,24 +30,27 @@ from jeeves_core.config import (
     WorktreeConfig,
     load_issue_source_from_json_config,
 )
-from jeeves_core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.issue_locks import (
-    ActionableIssueLocksError,
-    InspectedIssueLock,
-    IssueLockOwner,
+from jeeves_core.core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    PlannedTaskObserverEntry,
+    emit_observer_event,
+    utc_timestamp,
 )
-from jeeves_core.issues import (
-    AcceptanceCriterionItem,
-    AcceptanceCriterionRecord,
-    IssueLifecycle,
-    active_acceptance_criteria_items,
-    build_local_issue_work_context,
-    find_next_issue_for_planning,
-    issue_source_description,
-    manifest_acceptance_criteria_records,
-    planned_issue_snapshot,
+from jeeves_core.core.redaction import build_redactor
+from jeeves_core.core.tempfiles import make_temp_dir
+from jeeves_core.core.terminal import (
+    capture_current_thread_output,
+    suppress_terminal_output,
 )
-from jeeves_core.loop import (
+from jeeves_core.execution.agent.opencode import (
+    OpenCodeBackend,
+    build_opencode_command,
+    build_opencode_server_command,
+)
+from jeeves_core.execution.loop import (
     PLANNED_TASK_PREVIEW_LIMIT,
     InterruptedRunError,
     ResumeValidationError,
@@ -65,24 +63,29 @@ from jeeves_core.loop import (
     validate_resume_plan,
     worktree_issue_actionable_filter,
 )
-from jeeves_core.observer import (
-    NO_OP_HARNESS_OBSERVER,
-    HarnessEvent,
-    HarnessObserver,
-    PlannedTaskObserverEntry,
-    emit_observer_event,
-    utc_timestamp,
+from jeeves_core.issues.locks import (
+    ActionableIssueLocksError,
+    InspectedIssueLock,
+    IssueLockOwner,
 )
-from jeeves_core.provider_http import ProviderHttpError
-from jeeves_core.redaction import build_redactor
-from jeeves_core.run_manifest import RunManifest, deserialize_issue_source_config
-from jeeves_core.runlog import LogWriter
-from jeeves_core.tempfiles import make_temp_dir
-from jeeves_core.terminal import (
-    capture_current_thread_output,
-    suppress_terminal_output,
+from jeeves_core.issues.tracker import (
+    AcceptanceCriterionItem,
+    AcceptanceCriterionRecord,
+    IssueLifecycle,
+    active_acceptance_criteria_items,
+    build_local_issue_work_context,
+    find_next_issue_for_planning,
+    issue_source_description,
+    manifest_acceptance_criteria_records,
+    planned_issue_snapshot,
 )
-from jeeves_core.tui_state import TuiSessionStateStore
+from jeeves_core.persistence.run_manifest import (
+    RunManifest,
+    deserialize_issue_source_config,
+)
+from jeeves_core.persistence.runlog import LogWriter
+from jeeves_core.providers.http import ProviderHttpError
+from jeeves_core.ui.state import TuiSessionStateStore
 
 build_harness_app: Callable[..., Any] | None = None
 
@@ -98,7 +101,7 @@ def _load_build_harness_app() -> Callable[..., Any]:
         return build_harness_app
 
     try:
-        from jeeves_core.tui import build_harness_app as loaded_build_harness_app
+        from jeeves_core.ui.app import build_harness_app as loaded_build_harness_app
     except ModuleNotFoundError as error:
         if error.name == "textual":
             raise MissingTuiDependencyError from error
@@ -627,8 +630,7 @@ def _legacy_issue_source_from_stored_args(
     if args.jira_base_url is None or args.jira_jql is None:
         raise argparse.ArgumentError(
             None,
-            "stored JIRA resume arguments require both --jira-base-url and "
-            "--jira-jql",
+            "stored JIRA resume arguments require both --jira-base-url and --jira-jql",
         )
     return IssueSourceConfig(
         issues_file=None,
@@ -1276,15 +1278,15 @@ class TuiPlannedTaskRefresher:
     def _provider_waiting_message(self, error: ProviderHttpError) -> str:
         provider_description = issue_source_description(self._config.issue_source)
         if self._config.issue_source.github is not None:
-            from jeeves_core.github_issues import github_provider_error_message
+            from jeeves_core.providers.github import github_provider_error_message
 
             detail = github_provider_error_message(error)
         elif self._config.issue_source.forgejo is not None:
-            from jeeves_core.forgejo_issues import forgejo_provider_error_message
+            from jeeves_core.providers.forgejo import forgejo_provider_error_message
 
             detail = forgejo_provider_error_message(error)
         elif self._config.issue_source.jira is not None:
-            from jeeves_core.jira import jira_provider_error_message
+            from jeeves_core.providers.jira import jira_provider_error_message
 
             detail = jira_provider_error_message(error)
         else:

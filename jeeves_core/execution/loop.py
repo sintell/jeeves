@@ -14,26 +14,66 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, Any, Literal, cast
 
-from jeeves_core.acceptance_mcp import start_acceptance_mcp_runtime
-from jeeves_core.agent.types import AgentBackend, AgentRequest, AgentResult
-from jeeves_core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
-from jeeves_core.config import ISSUE_SOURCE_POLL_SECONDS, Config
-from jeeves_core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.git_refs import resolve_git_commit
-from jeeves_core.issue_identity import (
+from jeeves_core.core.budgets import BudgetDecision, accumulated_usage, evaluate_budgets
+from jeeves_core.core.config import ISSUE_SOURCE_POLL_SECONDS, Config
+from jeeves_core.core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.core.git_refs import resolve_git_commit
+from jeeves_core.core.observer import (
+    NO_OP_HARNESS_OBSERVER,
+    HarnessEvent,
+    HarnessObserver,
+    PlannedTaskObserverEntry,
+    emit_observer_event,
+    utc_timestamp,
+)
+from jeeves_core.core.reports import (
+    ImplementationReport,
+    ReportParseError,
+    ReportValidationError,
+    ReviewReport,
+    UsageTotals,
+    format_report,
+    parse_implementation_report,
+    parse_review_report,
+    validate_implementation_report,
+    validate_review_report,
+)
+from jeeves_core.core.terminal import BOLD, MUTED, style
+from jeeves_core.execution.acceptance_mcp import start_acceptance_mcp_runtime
+from jeeves_core.execution.agent.types import AgentBackend, AgentRequest, AgentResult
+from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
+from jeeves_core.execution.postconditions import (
+    PostconditionResult,
+    git_branch_exists,
+    validate_implementation_postconditions,
+    validate_review_postconditions,
+)
+from jeeves_core.execution.prompts import (
+    IMPLEMENTATION_REPORT_PREFIXES,
+    REVIEW_REPORT_PREFIXES,
+    build_prompt,
+    build_review_prompt,
+)
+from jeeves_core.execution.worktree import (
+    WorktreeExecution,
+    cleanup_worktree_execution,
+    prepare_worktree_execution,
+    pushd,
+    read_existing_worktree_issue_file,
+)
+from jeeves_core.issues.identity import (
     IssueProviderRef,
     issue_identity_key,
     issue_provider_ref_from_mapping,
 )
-from jeeves_core.issue_locks import (
+from jeeves_core.issues.locks import (
     ActionableIssueLocksError,
     IssueLockConflict,
     IssueLockLease,
     IssueLockManager,
     IssueLockOwner,
 )
-from jeeves_core.issue_work import IssueWorkContext, local_issue_work_context
-from jeeves_core.issues import (
+from jeeves_core.issues.tracker import (
     AcceptanceCriterionRecord,
     CompletionPublication,
     IssueClaimResult,
@@ -56,49 +96,9 @@ from jeeves_core.issues import (
     planned_issue_snapshot,
     publish_local_issue_result,
 )
-from jeeves_core.observer import (
-    NO_OP_HARNESS_OBSERVER,
-    HarnessEvent,
-    HarnessObserver,
-    PlannedTaskObserverEntry,
-    emit_observer_event,
-    utc_timestamp,
-)
-from jeeves_core.postconditions import (
-    PostconditionResult,
-    git_branch_exists,
-    validate_implementation_postconditions,
-    validate_review_postconditions,
-)
-from jeeves_core.prompts import (
-    IMPLEMENTATION_REPORT_PREFIXES,
-    REVIEW_REPORT_PREFIXES,
-    build_prompt,
-    build_review_prompt,
-)
-from jeeves_core.provider_http import ProviderHttpError
-from jeeves_core.reports import (
-    ImplementationReport,
-    ReportParseError,
-    ReportValidationError,
-    ReviewReport,
-    UsageTotals,
-    format_report,
-    parse_implementation_report,
-    parse_review_report,
-    validate_implementation_report,
-    validate_review_report,
-)
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import BOLD, MUTED, style
-from jeeves_core.worktree import (
-    WorktreeExecution,
-    cleanup_worktree_execution,
-    prepare_worktree_execution,
-    pushd,
-    read_existing_worktree_issue_file,
-)
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
+from jeeves_core.providers.http import ProviderHttpError
 
 
 @dataclass
@@ -776,9 +776,7 @@ def planned_task_observer_entries(
         if isinstance(manifest_issue_entry, dict):
             acceptance_issue_status = (
                 cast(str, manifest_issue_entry.get("acceptance_issue_status"))
-                if isinstance(
-                    manifest_issue_entry.get("acceptance_issue_status"), str
-                )
+                if isinstance(manifest_issue_entry.get("acceptance_issue_status"), str)
                 else None
             )
             acceptance_records = manifest_acceptance_criteria_records(
@@ -941,15 +939,15 @@ def issue_source_poll_error_message(config: Config, error: ProviderHttpError) ->
 
 def provider_request_error_message(config: Config, error: ProviderHttpError) -> str:
     if config.issue_source.github is not None:
-        from jeeves_core.github_issues import github_provider_error_message
+        from jeeves_core.providers.github import github_provider_error_message
 
         return github_provider_error_message(error)
     elif config.issue_source.forgejo is not None:
-        from jeeves_core.forgejo_issues import forgejo_provider_error_message
+        from jeeves_core.providers.forgejo import forgejo_provider_error_message
 
         return forgejo_provider_error_message(error)
     elif config.issue_source.jira is not None:
-        from jeeves_core.jira import jira_provider_error_message
+        from jeeves_core.providers.jira import jira_provider_error_message
 
         return jira_provider_error_message(error)
     return error.message
@@ -1636,11 +1634,11 @@ def resume_provider_issue_lifecycle(
     resume_state: StageState,
 ) -> IssueLifecycle:
     if config.issue_source.github is not None:
-        from jeeves_core.github_issues import (
+        from jeeves_core.providers.github import (
             GitHubIssueProvider,
             github_provider_error_message,
         )
-        from jeeves_core.github_issues import (
+        from jeeves_core.providers.github import (
             IssueUnavailableError as GitHubIssueUnavailableError,
         )
 
@@ -1672,11 +1670,11 @@ def resume_provider_issue_lifecycle(
         )
 
     if config.issue_source.forgejo is not None:
-        from jeeves_core.forgejo_issues import (
+        from jeeves_core.providers.forgejo import (
             ForgejoIssueProvider,
             forgejo_provider_error_message,
         )
-        from jeeves_core.forgejo_issues import (
+        from jeeves_core.providers.forgejo import (
             IssueUnavailableError as ForgejoIssueUnavailableError,
         )
 
@@ -1708,7 +1706,10 @@ def resume_provider_issue_lifecycle(
         )
 
     if config.issue_source.jira is not None:
-        from jeeves_core.jira import JiraIssueProvider, jira_provider_error_message
+        from jeeves_core.providers.jira import (
+            JiraIssueProvider,
+            jira_provider_error_message,
+        )
 
         try:
             jira_provider = JiraIssueProvider(config.issue_source)

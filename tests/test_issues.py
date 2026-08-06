@@ -9,23 +9,18 @@ from typing import Any, cast
 
 import pytest
 
-from jeeves_core.acceptance_mcp import (
-    LocalHttpMcpRuntime,
-    ManifestAcceptanceStateService,
-    build_acceptance_mcp_server,
-)
-from jeeves_core.config import (
+from jeeves_core.core.config import (
     ForgejoIssueSourceConfig,
     GitHubIssueSourceConfig,
     IssueSourceConfig,
     JiraIssueSourceConfig,
 )
-from jeeves_core.forgejo_issues import ForgejoIssueProvider
-from jeeves_core.github_issues import (
-    SYNTHETIC_ACCEPTANCE_CRITERION,
-    GitHubIssueProvider,
+from jeeves_core.execution.acceptance_mcp import (
+    LocalHttpMcpRuntime,
+    ManifestAcceptanceStateService,
+    build_acceptance_mcp_server,
 )
-from jeeves_core.issues import (
+from jeeves_core.issues.tracker import (
     ISSUE_WORKFILE_DIRECTORY,
     RESULTS_BLOCK_END,
     RESULTS_BLOCK_START,
@@ -55,17 +50,22 @@ from jeeves_core.issues import (
     synthesize_issue_document_acceptance,
     update_issue_results_block,
 )
-from jeeves_core.jira import (
-    JiraAuth,
-    JiraIssueProvider,
-    JiraProviderConfig,
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.providers.forgejo import ForgejoIssueProvider
+from jeeves_core.providers.github import (
+    SYNTHETIC_ACCEPTANCE_CRITERION,
+    GitHubIssueProvider,
 )
-from jeeves_core.provider_http import (
+from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpError,
     build_provider_url,
 )
-from jeeves_core.run_manifest import RunManifest
+from jeeves_core.providers.jira import (
+    JiraAuth,
+    JiraIssueProvider,
+    JiraProviderConfig,
+)
 
 
 def write_issues(tmp_path: Path, content: str) -> Path:
@@ -700,8 +700,9 @@ def test_reconcile_acceptance_records_keeps_ids_and_marks_dropped_items() -> Non
     )
 
 
-def test_reconcile_acceptance_records_preserves_persisted_state_for_unchanged_items(
-    ) -> None:
+def test_reconcile_acceptance_records_preserves_persisted_state_for_unchanged_items() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -743,8 +744,9 @@ def test_reconcile_acceptance_records_preserves_persisted_state_for_unchanged_it
     assert records == existing
 
 
-def test_reconcile_acceptance_records_removes_manifest_only_records_deleted_in_markdown(
-    ) -> None:
+def test_reconcile_acceptance_records_removes_manifest_only_records_deleted_in_markdown() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -810,8 +812,9 @@ def test_reconcile_acceptance_records_removes_manifest_only_records_deleted_in_m
     )
 
 
-def test_reconcile_acceptance_records_prefers_source_backed_duplicate_for_deletion(
-    ) -> None:
+def test_reconcile_acceptance_records_prefers_source_backed_duplicate_for_deletion() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -867,8 +870,9 @@ def test_reconcile_acceptance_records_prefers_source_backed_duplicate_for_deleti
     )
 
 
-def test_reconcile_acceptance_records_prefers_active_duplicate_when_count_shrinks(
-) -> None:
+def test_reconcile_acceptance_records_prefers_active_duplicate_when_count_shrinks() -> (
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -909,8 +913,9 @@ def test_reconcile_acceptance_records_prefers_active_duplicate_when_count_shrink
     )
 
 
-def test_reconcile_acceptance_records_prefers_matching_checked_duplicate_on_collapse(
-) -> None:
+def test_reconcile_acceptance_records_prefers_matching_checked_duplicate_on_collapse() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -951,8 +956,9 @@ def test_reconcile_acceptance_records_prefers_matching_checked_duplicate_on_coll
     )
 
 
-def test_reconcile_acceptance_records_prefers_active_duplicates_when_count_stays_same(
-) -> None:
+def test_reconcile_acceptance_records_prefers_active_duplicates_when_count_stays_same() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -1019,8 +1025,9 @@ def test_reconcile_acceptance_records_prefers_active_duplicates_when_count_stays
     )
 
 
-def test_reconcile_acceptance_records_reactivates_all_dropped_same_count_duplicates(
-) -> None:
+def test_reconcile_acceptance_records_reactivates_all_dropped_same_count_duplicates() -> (  # noqa: E501
+    None
+):
     existing = (
         AcceptanceCriterionRecord(
             id="ac-0001",
@@ -1583,8 +1590,9 @@ def test_ensure_local_issue_file_acceptance_is_idempotent(tmp_path: Path) -> Non
     assert issues_file.read_text(encoding="utf-8") == first_text
 
 
-def test_update_issue_results_block_replaces_managed_result_and_keeps_human_notes(
-) -> None:
+def test_update_issue_results_block_replaces_managed_result_and_keeps_human_notes() -> (
+    None
+):
     updated = update_issue_results_block(
         textwrap.dedent(
             """
@@ -1602,8 +1610,7 @@ def test_update_issue_results_block_replaces_managed_result_and_keeps_human_note
         ).lstrip("\n"),
         issue_heading="# Issue 1: Publish local result",
         managed_result=(
-            "<!-- jeeves:completion-report task=abc123 -->\n"
-            "New managed text."
+            "<!-- jeeves:completion-report task=abc123 -->\nNew managed text."
         ),
     )
 
@@ -2059,7 +2066,7 @@ def test_github_issue_source_selection_uses_provider_identity(
         ),
     )
     monkeypatch.setattr(
-        "jeeves_core.github_issues.ProviderHttpClient", lambda **_kwargs: transport
+        "jeeves_core.providers.github.ProviderHttpClient", lambda **_kwargs: transport
     )
 
     selection = find_next_issue(config)
@@ -2368,7 +2375,7 @@ def test_forgejo_issue_source_selection_uses_provider_identity(
         ),
     )
     monkeypatch.setattr(
-        "jeeves_core.forgejo_issues.ProviderHttpClient", lambda **_kwargs: transport
+        "jeeves_core.providers.forgejo.ProviderHttpClient", lambda **_kwargs: transport
     )
 
     selection = find_next_issue(config)
@@ -2908,7 +2915,7 @@ def test_jira_issue_source_selection_uses_provider_identity(
         ),
     )
     monkeypatch.setattr(
-        "jeeves_core.jira.ProviderHttpClient", lambda **_kwargs: transport
+        "jeeves_core.providers.jira.ProviderHttpClient", lambda **_kwargs: transport
     )
 
     selection = find_next_issue(config)

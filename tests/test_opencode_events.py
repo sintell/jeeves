@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from jeeves_core.agent.events import (
+from jeeves_core.core.observer import AgentTodoItem
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.execution.agent.events import (
     OpenCodeEvent,
     describe_opencode_output_line,
     event_live_message,
@@ -19,9 +21,7 @@ from jeeves_core.agent.events import (
     log_opencode_event,
     parse_opencode_event,
 )
-from jeeves_core.observer import AgentTodoItem
-from jeeves_core.reports import UsageTotals
-from jeeves_core.runlog import LogWriter
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def test_parse_opencode_event_returns_event_for_valid_json() -> None:

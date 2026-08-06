@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from jeeves_core.config import BudgetConfig
-from jeeves_core.reports import UsageTotals
-from jeeves_core.run_manifest import RunManifest
+from jeeves_core.core.config import BudgetConfig
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.persistence.run_manifest import RunManifest
 
 BudgetMetric = Literal["tokens", "cost"]
 BudgetScope = Literal["stage", "run"]

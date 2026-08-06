@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from jeeves_core.redaction import build_redactor
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
+from jeeves_core.core.redaction import build_redactor
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def test_redactor_redacts_common_secrets_but_keeps_commits_and_issues() -> None:

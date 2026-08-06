@@ -7,10 +7,9 @@ from typing import Any, cast
 
 import pytest
 
-import jeeves_core.cli as cli_module
-import jeeves_core.loop as loop_module
-from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.config import (
+import jeeves_core.cli.main as cli_module
+import jeeves_core.execution.loop as loop_module
+from jeeves_core.core.config import (
     Config,
     ForgejoIssueSourceConfig,
     GitHubIssueSourceConfig,
@@ -19,21 +18,22 @@ from jeeves_core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.forgejo_issues import forgejo_provider_error_message
-from jeeves_core.github_issues import github_provider_error_message
-from jeeves_core.issues import (
+from jeeves_core.core.reports import UsageTotals
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.loop import InterruptedRunError, run_iteration, run_loop
+from jeeves_core.issues.tracker import (
     SYNTHETIC_ACCEPTANCE_TEXT,
     completion_publication_marker,
     find_next_issue,
     parse_issue_text,
     planned_issue_snapshot,
 )
-from jeeves_core.jira import jira_provider_error_message
-from jeeves_core.loop import InterruptedRunError, run_iteration, run_loop
-from jeeves_core.provider_http import JsonResponse, ProviderHttpError
-from jeeves_core.reports import UsageTotals
-from jeeves_core.run_manifest import RunManifest
-from jeeves_core.runlog import LogWriter
+from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
+from jeeves_core.providers.forgejo import forgejo_provider_error_message
+from jeeves_core.providers.github import github_provider_error_message
+from jeeves_core.providers.http import JsonResponse, ProviderHttpError
+from jeeves_core.providers.jira import jira_provider_error_message
 
 
 @pytest.fixture(autouse=True)
@@ -51,13 +51,21 @@ def isolate_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Path]:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("jeeves_core.cli.git_repository_root", lambda _cwd: tmp_path)
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_repository_root", lambda _cwd=None: tmp_path
+        "jeeves_core.cli.main.git_repository_root",
+        lambda _cwd: tmp_path,
     )
-    monkeypatch.setattr("jeeves_core.loop.current_git_branch", lambda _cwd=None: "main")
     monkeypatch.setattr(
-        "jeeves_core.loop.current_git_commit", lambda _cwd=None: "abc123"
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda _cwd=None: "main",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit",
+        lambda _cwd=None: "abc123",
     )
     yield tmp_path
 
@@ -97,8 +105,7 @@ def add_open_review_note(issue_file: Path, text: str) -> None:
     issue_file.write_text(
         issue_text.replace(
             "- **Acceptance criteria**:\n",
-            "- **Acceptance criteria**:\n"
-            + f"  - [ ] [Review note] {text}\n",
+            "- **Acceptance criteria**:\n" + f"  - [ ] [Review note] {text}\n",
             1,
         ),
         encoding="utf-8",
@@ -107,7 +114,7 @@ def add_open_review_note(issue_file: Path, text: str) -> None:
 
 def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "jeeves_core.loop.wait_for_issue_source_poll",
+        "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
     )
 
@@ -483,7 +490,8 @@ def build_provider_case(
         transport = GitHubMatrixTransport()
         monkeypatch.setenv("JEEVES_TEST_GITHUB_TOKEN", "token")
         monkeypatch.setattr(
-            "jeeves_core.github_issues.ProviderHttpClient", lambda **_kwargs: transport
+            "jeeves_core.providers.github.ProviderHttpClient",
+            lambda **_kwargs: transport,
         )
         config = Config(
             issue_source=IssueSourceConfig(
@@ -511,7 +519,8 @@ def build_provider_case(
         transport = ForgejoMatrixTransport()
         monkeypatch.setenv("JEEVES_TEST_FORGEJO_TOKEN", "token")
         monkeypatch.setattr(
-            "jeeves_core.forgejo_issues.ProviderHttpClient", lambda **_kwargs: transport
+            "jeeves_core.providers.forgejo.ProviderHttpClient",
+            lambda **_kwargs: transport,
         )
         config = Config(
             issue_source=IssueSourceConfig(
@@ -540,7 +549,7 @@ def build_provider_case(
         transport = JiraMatrixTransport()
         monkeypatch.setenv("JEEVES_TEST_JIRA_BEARER", "token")
         monkeypatch.setattr(
-            "jeeves_core.jira.ProviderHttpClient", lambda **_kwargs: transport
+            "jeeves_core.providers.jira.ProviderHttpClient", lambda **_kwargs: transport
         )
         config = Config(
             issue_source=IssueSourceConfig(
@@ -1163,7 +1172,7 @@ def test_remote_provider_matrix_resume_states(
         on_run=lambda: mark_first_acceptance_completed(workfile),
     )
     monkeypatch.setattr(
-        "jeeves_core.loop.current_planned_snapshot", lambda **_kwargs: ()
+        "jeeves_core.execution.loop.current_planned_snapshot", lambda **_kwargs: ()
     )
     interrupt_idle_wait(monkeypatch)
 

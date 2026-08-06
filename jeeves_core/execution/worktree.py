@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from jeeves_core.config import WorktreeConfig
-from jeeves_core.errors import die
+from jeeves_core.core.config import WorktreeConfig
+from jeeves_core.core.errors import die
 
 ISSUE_NUMBER_RE = re.compile(r"^#*\s*Issue\s+(\d+):\s+(.+?)\s*$")
 SLUG_PART_RE = re.compile(r"[^a-z0-9]+")

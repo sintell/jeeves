@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from jeeves_core.redaction import Redactor, build_redactor
+from jeeves_core.core.redaction import Redactor, build_redactor
 
 
 def _utc_now() -> str:

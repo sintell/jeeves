@@ -6,18 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from jeeves_core.agent.opencode import (
+from jeeves_core.core.config import OpenCodeConfig, RuntimeConfig
+from jeeves_core.core.observer import AgentTodoItem, HarnessEvent
+from jeeves_core.core.terminal import suppress_terminal_output
+from jeeves_core.execution.agent.opencode import (
     OpenCodeRunner,
     PtyProcessSession,
     RunCollector,
     build_opencode_command,
     build_opencode_config_content,
 )
-from jeeves_core.agent.types import AgentRequest
-from jeeves_core.config import OpenCodeConfig, RuntimeConfig
-from jeeves_core.observer import AgentTodoItem, HarnessEvent
-from jeeves_core.runlog import LogWriter
-from jeeves_core.terminal import suppress_terminal_output
+from jeeves_core.execution.agent.types import AgentRequest
+from jeeves_core.persistence.runlog import LogWriter
 
 
 class FakeLiveRenderer:
@@ -62,7 +62,7 @@ def test_build_opencode_command_isolated_from_runner_execution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.Path.cwd",
+        "jeeves_core.execution.agent.opencode.Path.cwd",
         lambda: Path("/worktree"),
     )
 
@@ -373,14 +373,16 @@ def test_pty_process_session_closes_descriptors_and_stops_active_process(
         original_close(fd)
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.pty.openpty",
+        "jeeves_core.execution.agent.opencode.pty.openpty",
         lambda: (master_fd, slave_fd),
     )
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.subprocess.Popen",
+        "jeeves_core.execution.agent.opencode.subprocess.Popen",
         lambda *args, **kwargs: fake_process,
     )
-    monkeypatch.setattr("jeeves_core.agent.opencode.os.close", close_and_record)
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.os.close", close_and_record
+    )
 
     session = PtyProcessSession.start(["opencode", "run"])
     session.close()
@@ -410,14 +412,16 @@ def test_pty_process_session_start_cleans_up_when_closing_slave_fd_fails(
         original_close(fd)
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.pty.openpty",
+        "jeeves_core.execution.agent.opencode.pty.openpty",
         lambda: (master_fd, slave_fd),
     )
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.subprocess.Popen",
+        "jeeves_core.execution.agent.opencode.subprocess.Popen",
         lambda *args, **kwargs: fake_process,
     )
-    monkeypatch.setattr("jeeves_core.agent.opencode.os.close", close_with_failure)
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.os.close", close_with_failure
+    )
 
     with pytest.raises(OSError, match="close failed"):
         PtyProcessSession.start(["opencode", "run"])
@@ -446,7 +450,7 @@ def test_runner_closes_session_on_stream_failure(
             close_events.append("close")
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         lambda _command, env=None: FakeSession(),
     )
 
@@ -488,7 +492,7 @@ def test_runner_sets_opencode_config_content_for_subprocess(
         def stream_output(self, on_line: object, _output_file: Path) -> None:
             assert callable(on_line)
             on_line(
-                "{\"type\":\"text\",\"part\":{\"type\":\"text\","
+                '{"type":"text","part":{"type":"text",'
                 '"text":"Implemented issue: Done"}}\n'
             )
 
@@ -509,7 +513,7 @@ def test_runner_sets_opencode_config_content_for_subprocess(
         return FakeSession()
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         fake_start,
     )
 
@@ -592,7 +596,7 @@ def test_runner_merges_inherited_opencode_config_content_for_subprocess(
         return FakeSession()
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         fake_start,
     )
     monkeypatch.setenv(
@@ -682,7 +686,7 @@ def test_runner_ignores_malformed_inherited_opencode_config_content_for_subproce
         return FakeSession()
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         fake_start,
     )
     monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", "{not-json")
@@ -755,7 +759,7 @@ def test_runner_emits_backend_completion_event_when_observer_dispatch_fails(
                 raise RuntimeError("completion boom")
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         lambda _command, env=None: FakeSession(),
     )
 
@@ -821,7 +825,7 @@ def test_runner_emits_backend_completion_event(
             pass
 
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         lambda _command, env=None: FakeSession(),
     )
 
@@ -893,9 +897,11 @@ def test_runner_routes_debug_header_through_observer_when_terminal_output_is_sup
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("jeeves_core.agent.opencode.LiveMessageRenderer", FakeRenderer)
     monkeypatch.setattr(
-        "jeeves_core.agent.opencode.PtyProcessSession.start",
+        "jeeves_core.execution.agent.opencode.LiveMessageRenderer", FakeRenderer
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
         lambda _command, env=None: FakeSession(),
     )
 

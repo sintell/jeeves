@@ -7,21 +7,21 @@ from typing import Any
 
 import pytest
 
-from jeeves_core.agent.types import AgentRequest, AgentResult
-from jeeves_core.config import (
+from jeeves_core.core.config import (
     BudgetConfig,
     Config,
     IssueSourceConfig,
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.loop import run_iteration
-from jeeves_core.postconditions import (
+from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.loop import run_iteration
+from jeeves_core.execution.postconditions import (
     validate_implementation_postconditions,
     validate_review_postconditions,
 )
-from jeeves_core.reports import ImplementationReport, ReviewReport, UsageTotals
-from jeeves_core.runlog import LogWriter
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def make_config(issue_file: Path) -> Config:
