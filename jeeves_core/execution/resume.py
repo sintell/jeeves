@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, cast
 
 from jeeves_core.core.config import Config
+from jeeves_core.execution.contexts import GitRuntimeContext
 from jeeves_core.execution.finalization import (
     FINALIZATION_POST_REVIEW_ACTIONS,
     PostReviewAction,
@@ -546,9 +547,7 @@ def validate_resume_plan(
     config: Config,
     manifest: RunManifest,
     *,
-    read_current_git_context: Callable[[Path | None], tuple[str, str]],
-    current_git_repository_root: Callable[..., Path],
-    invoke_git_reader: Callable[[Callable[..., str | Path], Path | None], str | Path],
+    git_runtime: GitRuntimeContext,
     record_issue_failure: Callable[..., None],
     sync_issue_file: bool = True,
 ) -> ResumePlan:
@@ -559,7 +558,8 @@ def validate_resume_plan(
         )
 
     current_repository_root = cast(
-        Path, invoke_git_reader(current_git_repository_root, manifest.cwd)
+        Path,
+        git_runtime.invoke_reader(git_runtime.current_repository_root, manifest.cwd),
     )
     if current_repository_root != manifest.repository_root.resolve():
         raise ResumeValidationError(
@@ -767,7 +767,9 @@ def validate_resume_plan(
         inferred_post_review_target_cycle,
     ) = infer_resume_target(issue_entry)
     issue_lifecycle = IssueLifecycle()
-    current_branch, current_commit = read_current_git_context(manifest.execution_cwd)
+    current_branch, current_commit = git_runtime.read_current_context(
+        manifest.execution_cwd
+    )
 
     if resume_state == "selected":
         if current_branch != selected_branch or current_commit != selected_commit:

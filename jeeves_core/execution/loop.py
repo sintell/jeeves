@@ -28,6 +28,14 @@ from jeeves_core.execution.acceptance_mcp import (
     start_acceptance_mcp_runtime as _start_acceptance_mcp_runtime,
 )
 from jeeves_core.execution.agent.types import AgentBackend
+from jeeves_core.execution.contexts import (
+    GitRuntimeContext,
+    IssueExecutionContext,
+    ObserverIssueContext,
+    ObserverRuntimeContext,
+    SelectedIterationContext,
+    StageExecutionContext,
+)
 from jeeves_core.execution.finalization import (
     configured_local_issue_lifecycle,
 )
@@ -52,6 +60,7 @@ from jeeves_core.execution.quality_gates import (
 from jeeves_core.execution.resume import (
     ResumePlan,
     issue_heading_title,
+    observer_issue_paths,
     stage_index_by_name,
 )
 from jeeves_core.execution.resume import (
@@ -610,6 +619,62 @@ def resolve_repository_commit(repository_root: Path, commit: str) -> str | None:
     return resolve_git_commit(repository_root, commit)
 
 
+def build_git_runtime() -> GitRuntimeContext:
+    return GitRuntimeContext(
+        read_current_context=read_current_git_context,
+        resolve_repository_commit=resolve_repository_commit,
+        current_branch=current_git_branch,
+        current_commit=current_git_commit,
+        current_repository_root=current_git_repository_root,
+        invoke_reader=_invoke_git_reader,
+    )
+
+
+def build_observer_issue_context(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_file: Path,
+    issue_work_context: IssueWorkContext,
+    issue_title: str,
+    issue_heading: str,
+) -> ObserverIssueContext:
+    issue_entry = manifest.selected_issues[issue_index]
+    provider_name = issue_entry.get("provider_name")
+    provider_issue_id = issue_entry.get("provider_issue_id")
+    provider_issue_ref = issue_entry.get("provider_issue_ref")
+    source_label = issue_entry.get("source_label")
+    original_issue_file, execution_issue_file = observer_issue_paths(
+        manifest, issue_index, issue_file
+    )
+    workfile_value = issue_entry.get("workfile_path")
+    workfile_path = None
+    if isinstance(workfile_value, str) and workfile_value:
+        workfile_candidate = Path(workfile_value)
+        workfile_path = (
+            workfile_candidate
+            if workfile_candidate.is_absolute()
+            else manifest.artifact_dir / workfile_candidate
+        )
+    return ObserverIssueContext(
+        issue_file=issue_file,
+        issue_work_context=issue_work_context,
+        issue_title=issue_title,
+        issue_heading=issue_heading,
+        original_issue_file=original_issue_file,
+        execution_issue_file=execution_issue_file,
+        provider_name=provider_name if isinstance(provider_name, str) else None,
+        provider_issue_id=(
+            provider_issue_id if isinstance(provider_issue_id, str) else None
+        ),
+        provider_issue_ref=(
+            provider_issue_ref if isinstance(provider_issue_ref, str) else None
+        ),
+        source_label=source_label if isinstance(source_label, str) else None,
+        workfile_path=workfile_path,
+    )
+
+
 def resolve_issue_work_context(
     work_context: IssueWorkContext, execution: WorktreeExecution
 ) -> tuple[IssueWorkContext, Path | None]:
@@ -623,12 +688,11 @@ def validate_resume_plan(
     sync_issue_file: bool = True,
 ) -> ResumePlan:
     _sync_runtime_facade_dependencies()
+    git_runtime = build_git_runtime()
     return validate_resume_plan_impl(
         config,
         manifest,
-        read_current_git_context=read_current_git_context,
-        current_git_repository_root=current_git_repository_root,
-        invoke_git_reader=_invoke_git_reader,
+        git_runtime=git_runtime,
         record_issue_failure=record_issue_failure,
         sync_issue_file=sync_issue_file,
     )
@@ -658,6 +722,7 @@ def run_iteration(
     issue_lifecycle: IssueLifecycle | None = None,
 ) -> bool:
     _sync_runtime_facade_dependencies()
+    git_runtime = build_git_runtime()
     observer = cast(
         HarnessObserver,
         observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
@@ -713,7 +778,10 @@ def run_iteration(
         original_cwd=manifest.cwd,
         repository_root=manifest.repository_root,
         issue_heading=issue_heading,
-        base_ref=cast(str, _invoke_git_reader(current_git_commit, manifest.cwd)),
+        base_ref=cast(
+            str,
+            git_runtime.invoke_reader(git_runtime.current_commit, manifest.cwd),
+        ),
     )
     (
         selected_issue_work_context,
@@ -749,11 +817,15 @@ def run_iteration(
     )
     selected_branch = cast(
         str,
-        _invoke_git_reader(current_git_branch, worktree_execution.execution_cwd),
+        git_runtime.invoke_reader(
+            git_runtime.current_branch, worktree_execution.execution_cwd
+        ),
     )
     selected_commit = cast(
         str,
-        _invoke_git_reader(current_git_commit, worktree_execution.execution_cwd),
+        git_runtime.invoke_reader(
+            git_runtime.current_commit, worktree_execution.execution_cwd
+        ),
     )
     parsed_issue = parse_issue_text(issue_text)
     acceptance_records = bootstrap_acceptance_criteria_records(
@@ -789,6 +861,14 @@ def run_iteration(
         acceptance_records=acceptance_records,
         acceptance_issue_status=parsed_issue.status,
     )
+    observer_issue = build_observer_issue_context(
+        manifest=manifest,
+        issue_index=issue_index,
+        issue_file=issue_file,
+        issue_work_context=selected_issue_work_context,
+        issue_title=selected_issue_title,
+        issue_heading=issue_heading,
+    )
     emit_observer_event(
         observer,
         HarnessEvent(
@@ -796,59 +876,52 @@ def run_iteration(
             timestamp=utc_timestamp(),
             run_id=manifest.run_id,
             iteration_number=iteration_number,
-            issue_file=issue_file,
-            issue_work_context=selected_issue_work_context,
-            original_issue_file=recorded_original_issue_file,
-            execution_issue_file=issue_file,
-            issue_title=selected_issue_title,
-            issue_heading=issue_heading,
-            provider_name=provider_name,
-            provider_issue_id=provider_issue_id,
-            provider_issue_ref=provider_issue_ref,
-            source_label=source_label,
-            workfile_path=workfile_path or issue_file,
+            **observer_issue.event_kwargs(),
             status="selected",
             artifact_paths=(manifest.path, manifest.timeline_path),
         ),
     )
     iteration_completed = False
+    stage_issue = IssueExecutionContext(
+        iteration_number=iteration_number,
+        manifest=manifest,
+        issue_index=issue_index,
+        issue=observer_issue,
+    )
+    runtime = ObserverRuntimeContext(
+        observer=observer,
+        interruption_is_teardown_caused=interruption_is_teardown_caused,
+        emit_failure_event=emit_failure_event,
+        emit_interruption_event=emit_interruption_event,
+    )
     with pushd(worktree_execution.execution_cwd):
         try:
             run_selected_iteration(
-                config=config,
-                log=log,
-                tmp_dir=tmp_dir,
-                backend=backend,
-                iteration_number=iteration_number,
-                issue_file=issue_file,
-                issue_text=(
+                context=SelectedIterationContext(
+                    stage=StageExecutionContext(
+                        config=config,
+                        log=log,
+                        tmp_dir=tmp_dir,
+                        backend=backend,
+                        issue=stage_issue,
+                        git=git_runtime,
+                        runtime=runtime,
+                    ),
+                    issue_text=(
                     issue_text
                     if issue_file == selected_issue_work_context.source_issue_file
                     else load_stage_issue_text(
                         stage_specs()[0], selected_issue_work_context, issue_heading
                     )
-                ),
-                issue_heading=issue_heading,
-                selected_issue_title=selected_issue_title,
-                issue_work_context=selected_issue_work_context,
-                manifest=manifest,
-                issue_index=issue_index,
-                start_stage_index=0,
-                state_before_resume=None,
-                observer=observer,
-                interruption_is_teardown_caused=interruption_is_teardown_caused,
-                issue_lifecycle=lifecycle,
-                post_review_action=None,
-                post_review_target_cycle=None,
-                provider_request_error_message=provider_request_error_message,
-                stage_index_by_name=stage_index_by_name,
-                read_current_git_context=read_current_git_context,
-                resolve_repository_commit=resolve_repository_commit,
-                current_git_branch=current_git_branch,
-                current_git_commit=current_git_commit,
-                invoke_git_reader=_invoke_git_reader,
-                emit_failure_event=emit_failure_event,
-                emit_interruption_event=emit_interruption_event,
+                    ),
+                    start_stage_index=0,
+                    state_before_resume=None,
+                    issue_lifecycle=lifecycle,
+                    post_review_action=None,
+                    post_review_target_cycle=None,
+                    provider_request_error_message=provider_request_error_message,
+                    stage_index_by_name=stage_index_by_name,
+                )
             )
             iteration_completed = True
         finally:
@@ -869,41 +942,51 @@ def resume_iteration(
     issue_lifecycle: IssueLifecycle | None = None,
 ) -> None:
     _sync_runtime_facade_dependencies()
+    git_runtime = build_git_runtime()
     observer = cast(
         HarnessObserver,
         observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
     )
     plan = validate_resume_plan(config, manifest)
-    run_selected_iteration(
-        config=config,
-        log=log,
-        tmp_dir=tmp_dir,
-        backend=backend,
-        iteration_number=plan.iteration_number,
-        issue_file=plan.issue_file,
-        issue_work_context=plan.issue_work_context,
-        issue_text=plan.issue_text,
-        issue_heading=plan.issue_heading,
-        selected_issue_title=plan.issue_title,
+    observer_issue = build_observer_issue_context(
         manifest=manifest,
         issue_index=plan.issue_index,
-        start_stage_index=plan.start_stage_index,
-        state_before_resume=plan.resume_state,
-        observer=observer,
-        issue_lifecycle=(
-            plan.issue_lifecycle if issue_lifecycle is None else issue_lifecycle
-        ),
-        post_review_action=plan.post_review_action,
-        post_review_target_cycle=plan.post_review_target_cycle,
-        provider_request_error_message=provider_request_error_message,
-        stage_index_by_name=stage_index_by_name,
-        read_current_git_context=read_current_git_context,
-        resolve_repository_commit=resolve_repository_commit,
-        current_git_branch=current_git_branch,
-        current_git_commit=current_git_commit,
-        invoke_git_reader=_invoke_git_reader,
-        emit_failure_event=emit_failure_event,
-        emit_interruption_event=emit_interruption_event,
+        issue_file=plan.issue_file,
+        issue_work_context=plan.issue_work_context,
+        issue_title=plan.issue_title,
+        issue_heading=plan.issue_heading,
+    )
+    run_selected_iteration(
+        context=SelectedIterationContext(
+            stage=StageExecutionContext(
+                config=config,
+                log=log,
+                tmp_dir=tmp_dir,
+                backend=backend,
+                issue=IssueExecutionContext(
+                    iteration_number=plan.iteration_number,
+                    manifest=manifest,
+                    issue_index=plan.issue_index,
+                    issue=observer_issue,
+                ),
+                git=git_runtime,
+                runtime=ObserverRuntimeContext(
+                    observer=observer,
+                    emit_failure_event=emit_failure_event,
+                    emit_interruption_event=emit_interruption_event,
+                ),
+            ),
+            issue_text=plan.issue_text,
+            start_stage_index=plan.start_stage_index,
+            state_before_resume=plan.resume_state,
+            issue_lifecycle=(
+                plan.issue_lifecycle if issue_lifecycle is None else issue_lifecycle
+            ),
+            post_review_action=plan.post_review_action,
+            post_review_target_cycle=plan.post_review_target_cycle,
+            provider_request_error_message=provider_request_error_message,
+            stage_index_by_name=stage_index_by_name,
+        )
     )
 
 
@@ -919,6 +1002,7 @@ def run_loop(
     issue_lifecycle: IssueLifecycle | None = None,
 ) -> int:
     _sync_runtime_facade_dependencies()
+    git_runtime = build_git_runtime()
     observer = cast(
         HarnessObserver,
         observer or getattr(backend, "observer", NO_OP_HARNESS_OBSERVER),
@@ -975,39 +1059,50 @@ def run_loop(
         resumed_completed = False
         try:
             with pushd(manifest.execution_cwd):
-                run_selected_iteration(
-                    config=config,
-                    log=log,
-                    tmp_dir=tmp_dir,
-                    backend=backend,
-                    iteration_number=resume_plan.iteration_number,
-                    issue_file=resume_plan.issue_file,
-                    issue_work_context=resume_plan.issue_work_context,
-                    issue_text=resume_plan.issue_text,
-                    issue_heading=resume_plan.issue_heading,
-                    selected_issue_title=resume_plan.issue_title,
+                observer_issue = build_observer_issue_context(
                     manifest=manifest,
                     issue_index=resume_plan.issue_index,
-                    start_stage_index=resume_plan.start_stage_index,
-                    state_before_resume=resume_plan.resume_state,
-                    observer=observer,
-                    interruption_is_teardown_caused=interruption_is_teardown_caused,
-                    issue_lifecycle=(
-                        resume_plan.issue_lifecycle
-                        if issue_lifecycle is None
-                        else issue_lifecycle
-                    ),
-                    post_review_action=resume_plan.post_review_action,
-                    post_review_target_cycle=resume_plan.post_review_target_cycle,
-                    provider_request_error_message=provider_request_error_message,
-                    stage_index_by_name=stage_index_by_name,
-                    read_current_git_context=read_current_git_context,
-                    resolve_repository_commit=resolve_repository_commit,
-                    current_git_branch=current_git_branch,
-                    current_git_commit=current_git_commit,
-                    invoke_git_reader=_invoke_git_reader,
-                    emit_failure_event=emit_failure_event,
-                    emit_interruption_event=emit_interruption_event,
+                    issue_file=resume_plan.issue_file,
+                    issue_work_context=resume_plan.issue_work_context,
+                    issue_title=resume_plan.issue_title,
+                    issue_heading=resume_plan.issue_heading,
+                )
+                run_selected_iteration(
+                    context=SelectedIterationContext(
+                        stage=StageExecutionContext(
+                            config=config,
+                            log=log,
+                            tmp_dir=tmp_dir,
+                            backend=backend,
+                            issue=IssueExecutionContext(
+                                iteration_number=resume_plan.iteration_number,
+                                manifest=manifest,
+                                issue_index=resume_plan.issue_index,
+                                issue=observer_issue,
+                            ),
+                            git=git_runtime,
+                            runtime=ObserverRuntimeContext(
+                                observer=observer,
+                                interruption_is_teardown_caused=(
+                                    interruption_is_teardown_caused
+                                ),
+                                emit_failure_event=emit_failure_event,
+                                emit_interruption_event=emit_interruption_event,
+                            ),
+                        ),
+                        issue_text=resume_plan.issue_text,
+                        start_stage_index=resume_plan.start_stage_index,
+                        state_before_resume=resume_plan.resume_state,
+                        issue_lifecycle=(
+                            resume_plan.issue_lifecycle
+                            if issue_lifecycle is None
+                            else issue_lifecycle
+                        ),
+                        post_review_action=resume_plan.post_review_action,
+                        post_review_target_cycle=resume_plan.post_review_target_cycle,
+                        provider_request_error_message=provider_request_error_message,
+                        stage_index_by_name=stage_index_by_name,
+                    )
                 )
             resumed_completed = True
         finally:

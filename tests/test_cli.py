@@ -52,6 +52,7 @@ from jeeves_core.core.reports import UsageTotals
 from jeeves_core.core.terminal import suppress_terminal_output
 from jeeves_core.execution.agent import opencode as opencode_module
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.contexts import GitRuntimeContext
 from jeeves_core.execution.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -156,6 +157,48 @@ def make_config(
             model_overrides=model_overrides or OpenCodeModelOverrides(),
         ),
     )
+
+
+def patch_git_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    repository_root: Path,
+    branch: str,
+    commit: str,
+) -> None:
+    def current_git_repository_root(_cwd: Path | None = None) -> Path:
+        del _cwd
+        return repository_root
+
+    def current_git_branch(_cwd: Path | None = None) -> str:
+        del _cwd
+        return branch
+
+    def current_git_commit(_cwd: Path | None = None) -> str:
+        del _cwd
+        return commit
+
+    def resolve_repository_commit(_repository_root: Path, candidate: str) -> str | None:
+        del _repository_root
+        return candidate
+
+    def invoke_reader(
+        reader: Callable[..., str | Path], cwd: Path | None
+    ) -> str | Path:
+        return reader(cwd)
+
+    def read_current_context(cwd: Path | None = None) -> tuple[str, str]:
+        return current_git_branch(cwd), current_git_commit(cwd)
+
+    git_runtime = GitRuntimeContext(
+        read_current_context=read_current_context,
+        resolve_repository_commit=resolve_repository_commit,
+        current_branch=current_git_branch,
+        current_commit=current_git_commit,
+        current_repository_root=current_git_repository_root,
+        invoke_reader=invoke_reader,
+    )
+    monkeypatch.setattr(loop_module, "build_git_runtime", lambda: git_runtime)
 
 
 @dataclass(frozen=True)
@@ -11876,12 +11919,8 @@ def test_main_resume_keeps_issue_source_auth_when_rehydrating_lifecycle(
 def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
-    )
-    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    patch_git_runtime(
+        monkeypatch, repository_root=tmp_path, branch="main", commit="abc123"
     )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
@@ -11942,12 +11981,8 @@ def test_validate_resume_plan_allows_issue_body_edits_when_identity_still_matche
 def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
-    )
-    monkeypatch.setattr("jeeves_core.execution.loop.current_git_branch", lambda: "main")
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    patch_git_runtime(
+        monkeypatch, repository_root=tmp_path, branch="main", commit="abc123"
     )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
@@ -13274,15 +13309,11 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
 def test_run_loop_resumes_remaining_quality_gates_before_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_repository_root", lambda: tmp_path
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_branch",
-        lambda: "issue-27-quality-gates",
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: "def456"
+    patch_git_runtime(
+        monkeypatch,
+        repository_root=tmp_path,
+        branch="issue-27-quality-gates",
+        commit="def456",
     )
     gate_events: list[str] = []
 

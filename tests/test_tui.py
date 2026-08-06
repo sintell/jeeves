@@ -153,7 +153,7 @@ def make_acceptance_records(
 
 def _git(repository_root: Path, *args: str) -> str:
     result = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "commit.gpgsign=false", *args],
         capture_output=True,
         check=True,
         cwd=repository_root,

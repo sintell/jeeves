@@ -1,0 +1,21 @@
+# Issue 123: Introduce execution context objects
+
+- **Type**: Refactor
+- **Status**: Done
+- **Problem**: `loop.py` and `iteration.py` pass large argument lists through `run_iteration`, `run_selected_iteration`, `run_stage`, quality gates, finalization, and resume helpers. This makes stage extension expensive because every new cross-cutting dependency becomes another parameter threaded through several layers.
+- **What to build**: Introduce small typed context objects for iteration execution, issue execution, git runtime helpers, observer metadata, and interruption handling. Refactor existing implementation/review execution to consume these contexts without changing behavior.
+- **Action plan**: Add focused dataclass contexts for observer issue metadata, git runtime access, and stage/iteration execution services; refactor `loop.py`, `iteration.py`, and quality-gate/resume call sites to consume them; update tests to patch the new seams; run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added focused execution context dataclasses for observer issue metadata, git runtime access, stage execution, and selected-iteration execution; refactored loop, iteration, quality-gate, and resume wiring to use them without changing behavior; updated runtime-seam tests to patch `build_git_runtime`; hardened git-backed TUI test helpers to disable commit signing; `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` all passed.
+- **Decomposition check**: This is a behavior-preserving structural step. It comes before adding pipeline stages, durable artifacts, planning, or commit behavior so later issues can add capabilities without widening method signatures again.
+- **Nuances**: Keep contexts cohesive and avoid one giant service-locator object. Prefer immutable dataclasses where possible, but allow focused mutable runtime state when the pipeline cursor requires it. Do not preserve old broad call signatures just for compatibility; update direct callers and tests to the new shape.
+- **Acceptance criteria**:
+  - [ ] `run_selected_iteration` and `run_stage` no longer require long dependency-injection argument lists for common execution services.
+  - [ ] Issue metadata used by observer events is represented once in a typed context instead of repeatedly unpacked from the manifest.
+  - [ ] Git readers/resolvers are grouped behind a focused runtime helper object.
+  - [ ] Interruption and observer dependencies are passed through context objects rather than duplicated in every stage call.
+  - [ ] Existing implementation, review, quality-gate, resume, and finalization behavior remains unchanged.
+  - [ ] Tests that patch runtime dependencies are updated to patch the new explicit seams rather than the old wide signatures.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not introduce new stage semantics. Do not change manifest schema or prompt content in this issue.

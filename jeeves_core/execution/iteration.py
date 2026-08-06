@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Callable, cast
+from collections.abc import Callable
+from typing import cast
 
-from jeeves_core.core.config import Config
 from jeeves_core.core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.core.observer import (
     HarnessEvent,
-    HarnessObserver,
     emit_observer_event,
     utc_timestamp,
 )
@@ -18,10 +16,13 @@ from jeeves_core.core.reports import (
 )
 from jeeves_core.core.terminal import BOLD, MUTED, style
 from jeeves_core.execution.acceptance_mcp import start_acceptance_mcp_runtime
-from jeeves_core.execution.agent.types import AgentBackend, AgentRequest, AgentResult
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.contexts import (
+    SelectedIterationContext,
+    StageExecutionContext,
+)
 from jeeves_core.execution.finalization import (
     FINALIZATION_POST_REVIEW_ACTIONS,
-    PostReviewAction,
     finalize_issue_after_review,
     finalize_issue_after_skipped_review,
     issue_cycle_exhaustion_message,
@@ -29,7 +30,6 @@ from jeeves_core.execution.finalization import (
     refresh_manifest_issue_acceptance_criteria,
     resume_post_review_cycle,
 )
-from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.iteration_support import (
     enforce_budget_checks,
     failure_details,
@@ -45,58 +45,33 @@ from jeeves_core.execution.quality_gates import (
     run_resumed_quality_gates_before_review,
     teardown_interrupt_requested,
 )
-from jeeves_core.execution.resume import observer_issue_paths
 from jeeves_core.execution.stages import (
     IterationStateMachine,
     StageSpec,
-    StageState,
     build_stage_artifact_path,
     completed_stage_state,
     log_postcondition_result,
-    observer_issue_metadata,
     record_postcondition_results,
     running_stage_state,
     stage_specs,
     validate_stage_postconditions,
 )
 from jeeves_core.issues.models import IssueLifecycle
-from jeeves_core.persistence.run_manifest import RunManifest
-from jeeves_core.persistence.runlog import LogWriter
-from jeeves_core.providers.http import ProviderHttpError
 
 
 def run_stage(
-    *,
-    spec: StageSpec,
-    config: Config,
-    log: LogWriter,
-    tmp_dir: Path,
-    backend: AgentBackend,
-    iteration_number: int,
-    issue_file: Path,
-    issue_work_context: IssueWorkContext,
-    issue_heading: str,
-    issue_title: str,
-    issue_text: str,
-    manifest: RunManifest,
-    issue_index: int,
-    observer: HarnessObserver,
-    interruption_is_teardown_caused: Callable[[], bool] | None = None,
-    read_current_git_context: Callable[[Path | None], tuple[str, str]],
-    resolve_repository_commit: Callable[[Path, str], str | None],
-    current_git_branch: Callable[..., str],
-    current_git_commit: Callable[..., str],
-    invoke_git_reader: Callable[..., str | Path],
+    *, spec: StageSpec, context: StageExecutionContext, issue_text: str
 ) -> None:
-    original_issue_file, execution_issue_file = observer_issue_paths(
-        manifest, issue_index, issue_file
-    )
-    metadata = observer_issue_metadata(manifest, issue_index)
-    provider_name = cast(str | None, metadata["provider_name"])
-    provider_issue_id = cast(str | None, metadata["provider_issue_id"])
-    provider_issue_ref = cast(str | None, metadata["provider_issue_ref"])
-    source_label = cast(str | None, metadata["source_label"])
-    workfile_path = cast(Path | None, metadata["workfile_path"])
+    config = context.config
+    log = context.log
+    tmp_dir = context.tmp_dir
+    backend = context.backend
+    issue_context = context.issue
+    issue = issue_context.issue
+    manifest = issue_context.manifest
+    issue_index = issue_context.issue_index
+    iteration_number = issue_context.iteration_number
+    observer = context.runtime.observer
     persisted_result = manifest.load_persisted_stage_backend_result(
         issue_index, spec.name
     )
@@ -127,7 +102,7 @@ def run_stage(
             attempt_number=attempt_number,
         )
     )
-    prompt = spec.prompt_builder(config, issue_work_context, issue_text)
+    prompt = spec.prompt_builder(config, issue.issue_work_context, issue_text)
     selected_model = config.opencode.model_for_stage(spec.name)
     if persisted_result is None:
         prompt_snapshot.write_text(prompt, encoding="utf-8")
@@ -147,17 +122,7 @@ def run_stage(
             timestamp=utc_timestamp(),
             run_id=manifest.run_id,
             iteration_number=iteration_number,
-            issue_file=issue_file,
-            issue_work_context=issue_work_context,
-            original_issue_file=original_issue_file,
-            execution_issue_file=execution_issue_file,
-            issue_title=issue_title,
-            issue_heading=issue_heading,
-            provider_name=provider_name,
-            provider_issue_id=provider_issue_id,
-            provider_issue_ref=provider_issue_ref,
-            source_label=source_label,
-            workfile_path=workfile_path,
+            **issue.event_kwargs(),
             stage_name=spec.name,
             status="started",
             artifact_paths=(prompt_snapshot, output_tmp),
@@ -179,17 +144,17 @@ def run_stage(
             f"{stage_label} reusing persisted backend result "
             f"from attempt {attempt_number}"
         )
-    pre_stage_branch, pre_stage_commit = read_current_git_context(
+    pre_stage_branch, pre_stage_commit = context.git.read_current_context(
         manifest.execution_cwd
     )
     stage_artifacts = (prompt_snapshot, output_tmp)
 
     with interrupt_guard(
         log,
-        issue_heading=issue_heading,
+        issue_heading=issue.issue_heading,
         stage=spec.name,
         output_file=output_tmp,
-        interruption_is_teardown_caused=interruption_is_teardown_caused,
+        interruption_is_teardown_caused=context.runtime.interruption_is_teardown_caused,
     ):
         try:
             result = (
@@ -223,7 +188,7 @@ def run_stage(
             details = FailureDetails(
                 classification=error.details.classification,
                 message=error.details.message,
-                issue_title=issue_title,
+                issue_title=issue.issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts + error.details.artifact_paths,
             )
@@ -247,17 +212,7 @@ def run_stage(
                     timestamp=utc_timestamp(),
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
-                    issue_file=issue_file,
-                    issue_work_context=issue_work_context,
-                    original_issue_file=original_issue_file,
-                    execution_issue_file=execution_issue_file,
-                    issue_title=issue_title,
-                    issue_heading=issue_heading,
-                    provider_name=provider_name,
-                    provider_issue_id=provider_issue_id,
-                    provider_issue_ref=provider_issue_ref,
-                    source_label=source_label,
-                    workfile_path=workfile_path,
+                    **issue.event_kwargs(),
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts + error.details.artifact_paths,
@@ -279,8 +234,11 @@ def run_stage(
         if result.returncode != 0:
             details = failure_details(
                 classification="backend_run_failed",
-                message=f"opencode {spec.name} failed while handling: {issue_heading}",
-                issue_title=issue_title,
+                message=(
+                    f"opencode {spec.name} failed while handling: "
+                    f"{issue.issue_heading}"
+                ),
+                issue_title=issue.issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts,
             )
@@ -304,17 +262,7 @@ def run_stage(
                     timestamp=utc_timestamp(),
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
-                    issue_file=issue_file,
-                    issue_work_context=issue_work_context,
-                    original_issue_file=original_issue_file,
-                    execution_issue_file=execution_issue_file,
-                    issue_title=issue_title,
-                    issue_heading=issue_heading,
-                    provider_name=provider_name,
-                    provider_issue_id=provider_issue_id,
-                    provider_issue_ref=provider_issue_ref,
-                    source_label=source_label,
-                    workfile_path=workfile_path,
+                    **issue.event_kwargs(),
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -334,9 +282,9 @@ def run_stage(
                 classification="missing_report",
                 message=(
                     "opencode did not return a final report starting with "
-                    f"'{spec.expected_report_prefixes[0]}' for: {issue_heading}"
+                    f"'{spec.expected_report_prefixes[0]}' for: {issue.issue_heading}"
                 ),
-                issue_title=issue_title,
+                issue_title=issue.issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts,
             )
@@ -360,17 +308,7 @@ def run_stage(
                     timestamp=utc_timestamp(),
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
-                    issue_file=issue_file,
-                    issue_work_context=issue_work_context,
-                    original_issue_file=original_issue_file,
-                    execution_issue_file=execution_issue_file,
-                    issue_title=issue_title,
-                    issue_heading=issue_heading,
-                    provider_name=provider_name,
-                    provider_issue_id=provider_issue_id,
-                    provider_issue_ref=provider_issue_ref,
-                    source_label=source_label,
-                    workfile_path=workfile_path,
+                    **issue.event_kwargs(),
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -389,30 +327,30 @@ def run_stage(
         try:
             parsed_report = spec.report_parser(result.report)
             validation_branch, validation_commit = (
-                read_current_git_context(manifest.execution_cwd)
+                context.git.read_current_context(manifest.execution_cwd)
                 if spec.name == "implementation"
                 else (pre_stage_branch, pre_stage_commit)
             )
             spec.report_validator(
                 parsed_report,
-                issue_title,
+                issue.issue_title,
                 validation_branch,
                 validation_commit,
-                lambda candidate: resolve_repository_commit(
+                lambda candidate: context.git.resolve_repository_commit(
                     manifest.execution_cwd, candidate
                 ),
             )
             postcondition_results = validate_stage_postconditions(
                 spec=spec,
                 parsed_report=parsed_report,
-                issue_file=issue_file,
-                issue_heading=issue_heading,
+                issue_file=issue.issue_file,
+                issue_heading=issue.issue_heading,
                 issue_text=issue_text,
                 manifest=manifest,
                 issue_index=issue_index,
-                current_git_branch=current_git_branch,
-                current_git_commit=current_git_commit,
-                invoke_git_reader=invoke_git_reader,
+                current_git_branch=context.git.current_branch,
+                current_git_commit=context.git.current_commit,
+                invoke_git_reader=context.git.invoke_reader,
             )
         except (ReportParseError, ReportValidationError) as exc:
             classification = (
@@ -423,7 +361,7 @@ def run_stage(
             details = failure_details(
                 classification=classification,
                 message=str(exc),
-                issue_title=issue_title,
+                issue_title=issue.issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts,
             )
@@ -447,17 +385,7 @@ def run_stage(
                     timestamp=utc_timestamp(),
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
-                    issue_file=issue_file,
-                    issue_work_context=issue_work_context,
-                    original_issue_file=original_issue_file,
-                    execution_issue_file=execution_issue_file,
-                    issue_title=issue_title,
-                    issue_heading=issue_heading,
-                    provider_name=provider_name,
-                    provider_issue_id=provider_issue_id,
-                    provider_issue_ref=provider_issue_ref,
-                    source_label=source_label,
-                    workfile_path=workfile_path,
+                    **issue.event_kwargs(),
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -488,7 +416,7 @@ def run_stage(
                     f"{failed_postcondition.category}: "
                     f"{failed_postcondition.message}"
                 ),
-                issue_title=issue_title,
+                issue_title=issue.issue_title,
                 stage=spec.name,
                 artifact_paths=stage_artifacts,
             )
@@ -512,15 +440,7 @@ def run_stage(
                     timestamp=utc_timestamp(),
                     run_id=manifest.run_id,
                     iteration_number=iteration_number,
-                    issue_file=issue_file,
-                    issue_work_context=issue_work_context,
-                    issue_title=issue_title,
-                    issue_heading=issue_heading,
-                    provider_name=provider_name,
-                    provider_issue_id=provider_issue_id,
-                    provider_issue_ref=provider_issue_ref,
-                    source_label=source_label,
-                    workfile_path=workfile_path,
+                    **issue.event_kwargs(),
                     stage_name=spec.name,
                     status="failed",
                     artifact_paths=stage_artifacts,
@@ -562,24 +482,14 @@ def run_stage(
         emit_observer_event(
             observer,
             HarnessEvent(
-                event_type="stage_finished",
-                timestamp=utc_timestamp(),
-                run_id=manifest.run_id,
-                iteration_number=iteration_number,
-                issue_file=issue_file,
-                issue_work_context=issue_work_context,
-                original_issue_file=original_issue_file,
-                execution_issue_file=execution_issue_file,
-                issue_title=issue_title,
-                issue_heading=issue_heading,
-                provider_name=provider_name,
-                provider_issue_id=provider_issue_id,
-                provider_issue_ref=provider_issue_ref,
-                source_label=source_label,
-                workfile_path=workfile_path,
-                stage_name=spec.name,
-                status="completed",
-                artifact_paths=stage_artifacts,
+                    event_type="stage_finished",
+                    timestamp=utc_timestamp(),
+                    run_id=manifest.run_id,
+                    iteration_number=iteration_number,
+                    **issue.event_kwargs(),
+                    stage_name=spec.name,
+                    status="completed",
+                    artifact_paths=stage_artifacts,
             ),
         )
         enforce_budget_checks(
@@ -588,8 +498,8 @@ def run_stage(
             manifest=manifest,
             observer=observer,
             issue_index=issue_index,
-            issue_title=issue_title,
-            issue_file=issue_file,
+            issue_title=issue.issue_title,
+            issue_file=issue.issue_file,
             iteration_number=iteration_number,
             stage_name=spec.name,
             timing="after_stage",
@@ -597,58 +507,43 @@ def run_stage(
         )
 
 
-def run_selected_iteration(
-    *,
-    config: Config,
-    log: LogWriter,
-    tmp_dir: Path,
-    backend: AgentBackend,
-    iteration_number: int,
-    issue_file: Path,
-    issue_work_context: IssueWorkContext,
-    issue_text: str,
-    issue_heading: str,
-    selected_issue_title: str,
-    manifest: RunManifest,
-    issue_index: int,
-    start_stage_index: int,
-    state_before_resume: StageState | None,
-    observer: HarnessObserver,
-    interruption_is_teardown_caused: Callable[[], bool] | None = None,
-    issue_lifecycle: IssueLifecycle | None = None,
-    post_review_action: PostReviewAction | None = None,
-    post_review_target_cycle: int | None = None,
-    provider_request_error_message: Callable[[Config, ProviderHttpError], str],
-    stage_index_by_name: Callable[[str], int],
-    read_current_git_context: Callable[[Path | None], tuple[str, str]],
-    resolve_repository_commit: Callable[[Path, str], str | None],
-    current_git_branch: Callable[..., str],
-    current_git_commit: Callable[..., str],
-    invoke_git_reader: Callable[..., str | Path],
-    emit_failure_event: Callable[..., None],
-    emit_interruption_event: Callable[..., None],
-) -> None:
-    metadata = observer_issue_metadata(manifest, issue_index)
+def run_selected_iteration(*, context: SelectedIterationContext) -> None:
+    stage_context = context.stage
+    config = stage_context.config
+    log = stage_context.log
+    tmp_dir = stage_context.tmp_dir
+    manifest = stage_context.issue.manifest
+    issue_index = stage_context.issue.issue_index
+    iteration_number = stage_context.issue.iteration_number
+    issue = stage_context.issue.issue
+    observer = stage_context.runtime.observer
+    backend = stage_context.backend
+    issue_text = context.issue_text
+    issue_file = issue.issue_file
+    issue_work_context = issue.issue_work_context
+    issue_heading = issue.issue_heading
+    selected_issue_title = issue.issue_title
     state_machine = IterationStateMachine(
         selected_issue_title,
         issue_heading,
         issue_file,
         issue_work_context,
-        *observer_issue_paths(manifest, issue_index, issue_file),
-        cast(str | None, metadata["provider_name"]),
-        cast(str | None, metadata["provider_issue_id"]),
-        cast(str | None, metadata["provider_issue_ref"]),
-        cast(str | None, metadata["source_label"]),
-        cast(Path | None, metadata["workfile_path"]),
+        issue.original_issue_file,
+        issue.execution_issue_file,
+        issue.provider_name,
+        issue.provider_issue_id,
+        issue.provider_issue_ref,
+        issue.source_label,
+        issue.workfile_path,
         log,
         manifest,
         issue_index,
         iteration_number,
         observer,
-        state=state_before_resume,
+        state=context.state_before_resume,
     )
-    lifecycle = issue_lifecycle or IssueLifecycle()
-    if state_before_resume is None:
+    lifecycle = context.issue_lifecycle or IssueLifecycle()
+    if context.state_before_resume is None:
         state_machine.transition("selected", stage_name="selection")
     print(style(issue_heading, BOLD))
     log.line(f"=== Iteration {iteration_number} ===")
@@ -661,19 +556,19 @@ def run_selected_iteration(
     log.line(f"Original issue file: {issue_entry.get('original_issue_file')}")
     log.line(f"Execution issue file: {issue_entry.get('execution_issue_file')}")
     log.line(f"Temp dir: {tmp_dir}")
-    if state_before_resume is not None:
-        resume_stage = stage_specs()[start_stage_index].name
-        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+    if context.state_before_resume is not None:
+        resume_stage = stage_specs()[context.start_stage_index].name
+        if context.post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
             resume_stage = "post_review_finalization"
         log.line(
             "Resume iteration: "
             f"iteration={iteration_number} "
-            f"state={state_before_resume} stage={resume_stage}"
+            f"state={context.state_before_resume} stage={resume_stage}"
         )
 
     stage_issue_text = issue_text
-    if state_before_resume == "review_done":
-        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+    if context.state_before_resume == "review_done":
+        if context.post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
             finalize_issue_after_review(
                 config=config,
                 log=log,
@@ -683,18 +578,18 @@ def run_selected_iteration(
                 issue_file=issue_file,
                 stage_issue_text=stage_issue_text,
                 lifecycle=lifecycle,
-                provider_request_error_message=provider_request_error_message,
+                provider_request_error_message=context.provider_request_error_message,
             )
             return
-        if post_review_action == "advance_cycle":
+        if context.post_review_action == "advance_cycle":
             resume_post_review_cycle(
                 manifest=manifest,
                 issue_index=issue_index,
                 issue_title=selected_issue_title,
-                target_cycle=post_review_target_cycle,
+                target_cycle=context.post_review_target_cycle,
             )
-    elif state_before_resume == "review_skipped":
-        if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
+    elif context.state_before_resume == "review_skipped":
+        if context.post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
             finalize_issue_after_skipped_review(
                 config=config,
                 log=log,
@@ -704,30 +599,24 @@ def run_selected_iteration(
                 issue_file=issue_file,
                 stage_issue_text=stage_issue_text,
                 lifecycle=lifecycle,
-                provider_request_error_message=provider_request_error_message,
+                provider_request_error_message=context.provider_request_error_message,
             )
             return
 
     if (
-        state_before_resume == "implementation_done"
-        and start_stage_index == stage_index_by_name("review")
+        context.state_before_resume == "implementation_done"
+        and context.start_stage_index == context.stage_index_by_name("review")
     ):
         run_resumed_quality_gates_before_review(
             config=config,
             log=log,
             tmp_dir=tmp_dir,
-            iteration_number=iteration_number,
             issue_heading=issue_heading,
             issue_title=selected_issue_title,
-            issue_file=issue_file,
-            manifest=manifest,
-            issue_index=issue_index,
             state_machine=state_machine,
-            observer=observer,
-            interruption_is_teardown_caused=interruption_is_teardown_caused,
+            execution_context=stage_context.issue,
+            runtime=stage_context.runtime,
             record_issue_failure=record_issue_failure,
-            emit_interruption_event=emit_interruption_event,
-            emit_failure_event=emit_failure_event,
             failure_details=failure_details,
             log_failure=log_failure,
         )
@@ -737,7 +626,7 @@ def run_selected_iteration(
         if callable(set_acceptance_mcp_url):
             set_acceptance_mcp_url(acceptance_mcp_runtime.url)
         try:
-            stage_start_index = start_stage_index
+            stage_start_index = context.start_stage_index
             while True:
                 cycle_advanced = False
                 for spec in stage_specs()[stage_start_index:]:
@@ -769,25 +658,8 @@ def run_selected_iteration(
                             )
                         run_stage(
                             spec=spec,
-                            config=config,
-                            log=log,
-                            tmp_dir=tmp_dir,
-                            backend=backend,
-                            iteration_number=iteration_number,
-                            issue_file=issue_file,
-                            issue_work_context=issue_work_context,
-                            issue_heading=issue_heading,
-                            issue_title=selected_issue_title,
+                            context=stage_context,
                             issue_text=stage_issue_text,
-                            manifest=manifest,
-                            issue_index=issue_index,
-                            observer=observer,
-                            interruption_is_teardown_caused=interruption_is_teardown_caused,
-                            read_current_git_context=read_current_git_context,
-                            resolve_repository_commit=resolve_repository_commit,
-                            current_git_branch=current_git_branch,
-                            current_git_commit=current_git_commit,
-                            invoke_git_reader=invoke_git_reader,
                         )
                         refresh_manifest_issue_acceptance_criteria(
                             manifest,
@@ -800,18 +672,12 @@ def run_selected_iteration(
                                 config=config,
                                 log=log,
                                 tmp_dir=tmp_dir,
-                                iteration_number=iteration_number,
                                 issue_heading=issue_heading,
                                 issue_title=selected_issue_title,
-                                issue_file=issue_file,
-                                manifest=manifest,
-                                issue_index=issue_index,
                                 state_machine=state_machine,
-                                observer=observer,
-                                interruption_is_teardown_caused=interruption_is_teardown_caused,
+                                execution_context=stage_context.issue,
+                                runtime=stage_context.runtime,
                                 record_issue_failure=record_issue_failure,
-                                emit_interruption_event=emit_interruption_event,
-                                emit_failure_event=emit_failure_event,
                                 failure_details=failure_details,
                                 log_failure=log_failure,
                             )
@@ -861,7 +727,7 @@ def run_selected_iteration(
                                     issue_file=issue_file,
                                     stage_issue_text=stage_issue_text,
                                     lifecycle=lifecycle,
-                                    provider_request_error_message=provider_request_error_message,
+                                    provider_request_error_message=context.provider_request_error_message,
                                 )
                                 return
                         if spec.name == "review":
@@ -880,7 +746,7 @@ def run_selected_iteration(
                                     issue_file=issue_file,
                                     stage_issue_text=stage_issue_text,
                                     lifecycle=lifecycle,
-                                    provider_request_error_message=provider_request_error_message,
+                                    provider_request_error_message=context.provider_request_error_message,
                                 )
                             else:
                                 if current_cycle >= max_issue_cycles:
@@ -923,7 +789,10 @@ def run_selected_iteration(
                             failure_message=f"interrupted during {spec.name}",
                         )
                         state_machine.transition("interrupted", stage_name=spec.name)
-                        emit_interruption_event(
+                        cast(
+                            Callable[..., None],
+                            stage_context.runtime.emit_interruption_event,
+                        )(
                             observer=observer,
                             manifest=manifest,
                             iteration_number=iteration_number,
@@ -937,7 +806,7 @@ def run_selected_iteration(
                             issue_heading=issue_heading,
                             stage=spec.name,
                             teardown_caused=teardown_interrupt_requested(
-                                interruption_is_teardown_caused
+                                stage_context.runtime.interruption_is_teardown_caused
                             ),
                         ) from exc
                     except InterruptedRunError as error:
@@ -953,7 +822,10 @@ def run_selected_iteration(
                             failure_message=f"interrupted during {spec.name}",
                         )
                         state_machine.transition("interrupted", stage_name=spec.name)
-                        emit_interruption_event(
+                        cast(
+                            Callable[..., None],
+                            stage_context.runtime.emit_interruption_event,
+                        )(
                             observer=observer,
                             manifest=manifest,
                             iteration_number=iteration_number,
@@ -975,7 +847,10 @@ def run_selected_iteration(
                             failure_message=error.details.message,
                         )
                         state_machine.transition("failed", stage_name=spec.name)
-                        emit_failure_event(
+                        cast(
+                            Callable[..., None],
+                            stage_context.runtime.emit_failure_event,
+                        )(
                             observer=observer,
                             manifest=manifest,
                             iteration_number=iteration_number,
@@ -999,7 +874,10 @@ def run_selected_iteration(
                             failure_message=f"internal harness error: {error}",
                         )
                         state_machine.transition("failed", stage_name=spec.name)
-                        emit_failure_event(
+                        cast(
+                            Callable[..., None],
+                            stage_context.runtime.emit_failure_event,
+                        )(
                             observer=observer,
                             manifest=manifest,
                             iteration_number=iteration_number,

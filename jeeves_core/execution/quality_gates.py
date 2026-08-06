@@ -13,7 +13,7 @@ from typing import IO
 
 from jeeves_core.core.config import Config
 from jeeves_core.core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.core.observer import HarnessObserver
+from jeeves_core.execution.contexts import IssueExecutionContext, ObserverRuntimeContext
 from jeeves_core.execution.stages import IterationStateMachine
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
@@ -202,16 +202,12 @@ def run_quality_gates(
     tmp_dir: Path,
     iteration_number: int,
     issue_title: str,
-    issue_file: Path,
     manifest: RunManifest,
     issue_index: int,
-    observer: HarnessObserver,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
     failure_details: Callable[..., FailureDetails],
     log_failure: Callable[[LogWriter, FailureDetails], None],
 ) -> None:
-    del issue_file
-    del observer
     commands = config.runtime.quality_gates
     if not commands:
         return
@@ -298,21 +294,24 @@ def run_quality_gates_stage(
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
-    iteration_number: int,
     issue_heading: str,
     issue_title: str,
-    issue_file: Path,
-    manifest: RunManifest,
-    issue_index: int,
     state_machine: IterationStateMachine,
-    observer: HarnessObserver,
-    interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    execution_context: IssueExecutionContext,
+    runtime: ObserverRuntimeContext,
     record_issue_failure: Callable[..., None],
-    emit_interruption_event: Callable[..., None],
-    emit_failure_event: Callable[..., None],
     failure_details: Callable[..., FailureDetails],
     log_failure: Callable[[LogWriter, FailureDetails], None],
 ) -> None:
+    manifest = execution_context.manifest
+    issue_index = execution_context.issue_index
+    iteration_number = execution_context.iteration_number
+    issue = execution_context.issue
+    observer = runtime.observer
+    emit_interruption_event = runtime.emit_interruption_event
+    emit_failure_event = runtime.emit_failure_event
+    assert emit_interruption_event is not None
+    assert emit_failure_event is not None
     try:
         run_quality_gates(
             config=config,
@@ -320,11 +319,9 @@ def run_quality_gates_stage(
             tmp_dir=tmp_dir,
             iteration_number=iteration_number,
             issue_title=issue_title,
-            issue_file=issue_file,
             manifest=manifest,
             issue_index=issue_index,
-            observer=observer,
-            interruption_is_teardown_caused=interruption_is_teardown_caused,
+            interruption_is_teardown_caused=runtime.interruption_is_teardown_caused,
             failure_details=failure_details,
             log_failure=log_failure,
         )
@@ -341,7 +338,7 @@ def run_quality_gates_stage(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
-            issue_file=issue_file,
+            issue_file=issue.issue_file,
             issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
@@ -351,7 +348,7 @@ def run_quality_gates_stage(
             issue_heading=issue_heading,
             stage="quality_gates",
             teardown_caused=teardown_interrupt_requested(
-                interruption_is_teardown_caused
+                runtime.interruption_is_teardown_caused
             ),
         ) from exc
     except InterruptedRunError:
@@ -366,7 +363,7 @@ def run_quality_gates_stage(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
-            issue_file=issue_file,
+            issue_file=issue.issue_file,
             issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
@@ -385,7 +382,7 @@ def run_quality_gates_stage(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
-            issue_file=issue_file,
+            issue_file=issue.issue_file,
             issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
@@ -409,7 +406,7 @@ def run_quality_gates_stage(
             observer=observer,
             manifest=manifest,
             iteration_number=iteration_number,
-            issue_file=issue_file,
+            issue_file=issue.issue_file,
             issue_work_context=state_machine.issue_work_context,
             issue_title=issue_title,
             stage_name="quality_gates",
@@ -424,18 +421,12 @@ def run_resumed_quality_gates_before_review(
     config: Config,
     log: LogWriter,
     tmp_dir: Path,
-    iteration_number: int,
     issue_heading: str,
     issue_title: str,
-    issue_file: Path,
-    manifest: RunManifest,
-    issue_index: int,
     state_machine: IterationStateMachine,
-    observer: HarnessObserver,
-    interruption_is_teardown_caused: Callable[[], bool] | None = None,
+    execution_context: IssueExecutionContext,
+    runtime: ObserverRuntimeContext,
     record_issue_failure: Callable[..., None],
-    emit_interruption_event: Callable[..., None],
-    emit_failure_event: Callable[..., None],
     failure_details: Callable[..., FailureDetails],
     log_failure: Callable[[LogWriter, FailureDetails], None],
 ) -> None:
@@ -443,18 +434,12 @@ def run_resumed_quality_gates_before_review(
         config=config,
         log=log,
         tmp_dir=tmp_dir,
-        iteration_number=iteration_number,
         issue_heading=issue_heading,
         issue_title=issue_title,
-        issue_file=issue_file,
-        manifest=manifest,
-        issue_index=issue_index,
         state_machine=state_machine,
-        observer=observer,
-        interruption_is_teardown_caused=interruption_is_teardown_caused,
+        execution_context=execution_context,
+        runtime=runtime,
         record_issue_failure=record_issue_failure,
-        emit_interruption_event=emit_interruption_event,
-        emit_failure_event=emit_failure_event,
         failure_details=failure_details,
         log_failure=log_failure,
     )
