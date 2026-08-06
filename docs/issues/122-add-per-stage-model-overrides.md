@@ -10,13 +10,13 @@
 - **Results**: Added typed OpenCode stage model overrides in config and JSON loading, threaded optional request model through iteration and backend execution, recorded selected stage model in manifest/timeline metadata, preserved resume behavior with serialized OpenCode config, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Nuances**: The backend should keep using the default model when a request does not specify an override. Model override values should appear in manifest or timeline metadata when useful for debugging, but secrets and provider tokens must not be exposed. Avoid compatibility shims for old flat config internals; update callers to the new config shape directly.
 - **Acceptance criteria**:
-  - [ ] Config schema supports optional per-stage model overrides with a default model fallback.
-  - [ ] CLI/config parsing can populate per-stage model overrides from the project JSON config or existing config mechanism.
-  - [ ] `AgentRequest` carries an optional model override.
-  - [ ] `OpenCodeBackend` uses the request model when provided and falls back to the default model otherwise.
-  - [ ] Tests cover default-model behavior and at least one stage-specific override reaching the backend invocation.
-  - [ ] Manifest or timeline output records enough model metadata to diagnose which model ran a stage without leaking secrets.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Config schema supports optional per-stage model overrides with a default model fallback.
+  - [x] CLI/config parsing can populate per-stage model overrides from the project JSON config or existing config mechanism.
+  - [x] `AgentRequest` carries an optional model override.
+  - [x] `OpenCodeBackend` uses the request model when provided and falls back to the default model otherwise.
+  - [x] Tests cover default-model behavior and at least one stage-specific override reaching the backend invocation.
+  - [x] Manifest or timeline output records enough model metadata to diagnose which model ran a stage without leaking secrets.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add new stages. Do not change prompt contents. Do not implement PR or planning behavior in this issue.
