@@ -1,25 +1,25 @@
 # Issue 137: Skip review after implementation commit
 
 - **Type**: Harness efficiency
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Related issues**: This is an immediate fix for the current implementation-commits flow. The larger future flow in Issue 129 and Issue 130 changes the contract so implementation does not commit and review happens before an automatic commit stage. If that larger flow lands first, this issue can be closed as superseded.
 - **Problem**: Jeeves currently runs the review stage even when the implementation stage has already produced and reported a valid commit for the current task. In that state, review spends model tokens after the task's code commit has already been created, and any review feedback cannot affect that committed task without opening another cycle of work. For the current pipeline, Jeeves should stop spending on review when the task is already committed and complete, then move on to the next task.
 - **What to build**: Add a post-implementation decision that detects a successfully committed implementation and, when the task has no open acceptance criteria/review notes remaining after quality gates, finalizes the current issue/task without running review. The loop should then record the iteration as complete, release the issue lock, clean up worktree execution when configured, and continue polling/selecting the next task as it does after normal completion.
 - **Action plan**: Add post-implementation skip-review eligibility check in iteration flow after quality gates, persist intentional skip metadata in manifest/timeline so publication and resume can finalize without review artifacts, and cover skip, non-skip, quality-gate failure, and resume paths with pytest before running ruff, mypy, and full pytest.
-- **Results**: Added skipped-review finalization after implementation when tracked acceptance is fully closed, persisted `review_skipped` state plus manifest/timeline skip metadata, taught publication and resume to finish skipped-review tasks without review artifacts, and updated CLI/provider tests for skip, no-skip, resume, and failure paths. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added skipped-review finalization after implementation when tracked acceptance is fully closed, persisted `review_skipped` state plus manifest/timeline skip metadata, taught publication and resume to finish skipped-review tasks without review artifacts, and updated CLI/provider tests for skip, no-skip, resume, and failure paths. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Decomposition check**: This issue is intentionally scoped to short-circuiting the existing flow after a valid implementation commit. It should not redesign stage contracts, add the future automatic commit stage, add planning groups, or introduce PR behavior.
 - **Nuances**: Do not skip review if the implementation stage failed, quality gates failed, the implementation report did not validate, no canonical implementation commit was recorded, or acceptance state still has open criteria. Publication/completion output must tolerate review not running for this short-circuit path, for example by omitting review fields or recording them as `not run` in a deliberate structured way. Resume must treat the short-circuited task as completed rather than trying to resume at review.
 - **Acceptance criteria**:
-  - [ ] After a successful implementation stage records a validated canonical commit, Jeeves evaluates whether review can be skipped before starting the review backend.
-  - [ ] Review is skipped only when quality gates have completed successfully and active acceptance state has no open criteria or review notes.
-  - [ ] Review still runs when implementation did not create a valid commit, quality gates failed, or acceptance state remains open.
-  - [ ] The skipped-review completion path finalizes/publishes/completes the issue or task without requiring a review report.
-  - [ ] Manifest and timeline record that review was skipped intentionally, including the reason and the implementation commit used as the task result.
-  - [ ] Resume recognizes an issue/task completed through the skipped-review path and does not resume at the review stage.
-  - [ ] The loop releases the issue lock, cleans up any configured worktree execution, increments completed iterations, and moves on to the next task after skipped-review completion.
-  - [ ] Tests cover skipped review after a valid implementation commit, no skip when acceptance remains open, no skip when quality gates fail, and resume after skipped-review completion.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] After a successful implementation stage records a validated canonical commit, Jeeves evaluates whether review can be skipped before starting the review backend.
+  - [x] Review is skipped only when quality gates have completed successfully and active acceptance state has no open criteria or review notes.
+  - [x] Review still runs when implementation did not create a valid commit, quality gates failed, or acceptance state remains open.
+  - [x] The skipped-review completion path finalizes/publishes/completes the issue or task without requiring a review report.
+  - [x] Manifest and timeline record that review was skipped intentionally, including the reason and the implementation commit used as the task result.
+  - [x] Resume recognizes an issue/task completed through the skipped-review path and does not resume at the review stage.
+  - [x] The loop releases the issue lock, cleans up any configured worktree execution, increments completed iterations, and moves on to the next task after skipped-review completion.
+  - [x] Tests cover skipped review after a valid implementation commit, no skip when acceptance remains open, no skip when quality gates fail, and resume after skipped-review completion.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not change implementation prompts to forbid commits. Do not add the future commit stage. Do not create pull requests. Do not add planning/task-group behavior.
