@@ -8,3 +8,4 @@ jeeves.log
 dist
 .jeeves-locks/
 .jeeves/
+opencode.json
