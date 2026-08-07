@@ -12797,6 +12797,56 @@ def test_validate_resume_plan_refuses_remote_resume_when_issue_is_already_done(
     assert issue_ref.display_ref in error.value.detail
 
 
+def test_validate_resume_plan_refuses_cursor_that_skips_missing_earlier_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_git_runtime(
+        monkeypatch, repository_root=tmp_path, branch="main", commit="abc123"
+    )
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest, issue_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "resume-run",
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+    )
+    attempt_dir = tmp_path / "resume-run" / "iteration-001-review-attempt-1"
+    attempt_dir.mkdir(parents=True)
+    prompt_snapshot = attempt_dir / "iteration-001-review.prompt.md"
+    raw_output = attempt_dir / "iteration-001-review.output"
+    prompt_snapshot.write_text("prompt", encoding="utf-8")
+    raw_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=prompt_snapshot,
+        raw_output=raw_output,
+    )
+    manifest.record_issue_state(issue_index, "review_running")
+
+    with pytest.raises(loop_module.ResumeValidationError) as error:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert error.value.classification == "resume_manifest_invalid"
+    assert error.value.detail == (
+        "manifest pipeline cursor skips earlier stage records in same cycle"
+    )
+
+
 def test_validate_resume_plan_wraps_jira_provider_http_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

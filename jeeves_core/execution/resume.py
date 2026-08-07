@@ -153,8 +153,21 @@ def infer_resume_target(
         )
         if stage_entry is None:
             if index < cursor_stage_index:
-                last_completed_state = stage.completed_state
-                continue
+                if _allows_missing_prior_stage_record(
+                    manifest=manifest,
+                    issue_index=issue_index,
+                    stage=stage,
+                    cycle_number=cursor.cycle_number,
+                ):
+                    last_completed_state = stage.completed_state
+                    continue
+                raise ResumeValidationError(
+                    "resume_manifest_invalid",
+                    (
+                        "manifest pipeline cursor skips earlier stage records "
+                        "in same cycle"
+                    ),
+                )
             return last_completed_state, index, None, None
         _validate_stage_entry_identity(stage, stage_entry, cursor.cycle_number)
         stage_status = stage_entry.get("status")
@@ -228,6 +241,21 @@ def _validate_stage_entry_identity(
             "resume_manifest_invalid",
             f"manifest recorded invalid stage metadata for {expected_name!r}",
         )
+
+
+def _allows_missing_prior_stage_record(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    stage: PipelineStage,
+    cycle_number: int,
+) -> bool:
+    if stage.name != "quality_gates":
+        return False
+    return (
+        manifest.latest_stage_entry_for_cycle(issue_index, "review", cycle_number)
+        is not None
+    )
 
 
 def _validate_completed_stage_result(
