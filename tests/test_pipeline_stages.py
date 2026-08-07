@@ -322,3 +322,62 @@ def test_run_iteration_supports_interrupted_stage_outcome(
     )
     assert finished_event.status == "interrupted"
     assert finished_event.failure_message == "implementation interrupted cleanly"
+
+
+def test_run_iteration_emits_stage_finished_for_terminal_skip_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "125-issue.md"
+    issue_text = "# Issue 125: Generic stages\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest_dir = tmp_path / "artifacts"
+    manifest_dir.mkdir()
+    manifest = RunManifest(manifest_dir, cwd=tmp_path, command_line_inputs=[])
+    config = make_config(issue_file)
+    observer = CollectingObserver()
+    backend = CapturingBackend(
+        AgentResult(
+            returncode=0,
+            report="unused",
+            usage=UsageTotals(total_tokens=1),
+            elapsed_seconds=0.1,
+        )
+    )
+    stage = PipelineStage(
+        name="implementation",
+        artifact_slug="implement",
+        runner=StubRunner(),
+        running_state="implementation_running",
+        completed_state="implementation_done",
+        on_completed=lambda _context: StageOutcome.skip(
+            state="review_skipped",
+            transition_stage_name="review",
+            stop_pipeline=True,
+        ),
+    )
+    monkeypatch.setattr(loop_module, "pipeline_stages", lambda: (stage,))
+    monkeypatch.setattr(loop_module, "current_git_branch", lambda cwd=None: "issue-125")
+    monkeypatch.setattr(loop_module, "current_git_commit", lambda cwd=None: "abc123")
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            manifest_dir,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            manifest=manifest,
+            issue_work_context=local_issue_work_context(issue_file),
+            observer=observer,
+        )
+
+    assert manifest.selected_issues[0]["current_state"] == "review_skipped"
+    finished_events = [
+        event
+        for event in observer.events
+        if event.event_type == "stage_finished" and event.stage_name == "implementation"
+    ]
+    assert len(finished_events) == 1
+    assert finished_events[0].status == "completed"

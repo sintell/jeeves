@@ -791,6 +791,15 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                     or stage.name,
                                 )
                             if outcome.stop_pipeline:
+                                _emit_stage_finished_event(
+                                    manifest=manifest,
+                                    stage=stage,
+                                    issue=issue,
+                                    observer=observer,
+                                    iteration_number=iteration_number,
+                                    status="completed",
+                                    artifact_paths=stage_run.artifact_paths,
+                                )
                                 return
                         elif outcome.kind == "failed":
                             message = outcome.failure_message or (
