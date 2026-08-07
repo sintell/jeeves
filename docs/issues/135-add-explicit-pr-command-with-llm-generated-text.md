@@ -1,0 +1,25 @@
+# Issue 135: Add explicit PR command with LLM-generated text
+
+- **Type**: Harness feature
+- **Status**: Open
+- **Blocked by**: Issue 121, Issue 122, Issue 133, Issue 134
+- **Problem**: After Jeeves commits completed atomic tasks, users need an explicit way to create a pull request. PR creation must never happen automatically in the issue loop, but Jeeves can use run artifacts and an LLM to draft a concise PR title and body.
+- **What to build**: Add an explicit PR creation command that reads a completed run manifest, summarizes committed atomic tasks, generates PR title/body from editable templates when requested or configured, and creates a PR through the separately configured PR provider.
+- **Decomposition check**: This issue depends on committed atomic task manifests and separate PR provider support. It intentionally stays outside the normal execution loop so PR behavior cannot accidentally become automatic.
+- **Configuration**: Use the `pr_title` and `pr_body` model overrides from Issue 122 when configured. Use the PR provider configuration from Issue 134 for destination repository and base branch.
+- **Nuances**: PR creation should be idempotent where the provider supports querying existing PRs for the same branch/head. If a matching PR already exists, record or return it instead of creating a duplicate. The generated body should include parent issue refs, atomic task summaries, commit hashes, quality gate summaries, review summaries, and any follow-up/assumptions. The command should refuse manifests that have uncommitted or failed atomic tasks.
+- **Acceptance criteria**:
+  - [ ] CLI exposes an explicit PR command or equivalent explicit entrypoint that requires user invocation.
+  - [ ] The command refuses manifests that are not fully completed through atomic task commit stages.
+  - [ ] PR title generation uses an editable template and the `pr_title` model override when configured.
+  - [ ] PR body generation uses an editable template and the `pr_body` model override when configured.
+  - [ ] Generated PR text includes parent issue references, atomic task titles, commit hashes, quality gate summaries, review summaries, assumptions, and follow-up notes when available.
+  - [ ] The command creates a PR through the configured PR provider, not the issue provider unless both are explicitly the same.
+  - [ ] Existing matching PRs for the same branch/head are detected or handled idempotently when the provider supports it.
+  - [ ] Manifest or timeline records the PR URL/ref after successful creation.
+  - [ ] Tests cover explicit invocation, refusal of incomplete manifests, LLM title/body generation, provider decoupling, and idempotent existing-PR handling.
+  - [ ] No normal `run_loop` or issue execution path creates a PR automatically.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not complete provider issues here. Do not make PR creation automatic. Do not add merge behavior.

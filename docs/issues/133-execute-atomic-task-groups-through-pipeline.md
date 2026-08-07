@@ -1,0 +1,25 @@
+# Issue 133: Execute atomic task groups through pipeline
+
+- **Type**: Harness feature
+- **Status**: Open
+- **Blocked by**: Issue 130, Issue 132
+- **Problem**: Once planning can materialize atomic tasks, the loop must process each task individually through the full develop-review-commit cycle while keeping the parent provider issue open until every task has committed successfully.
+- **What to build**: Update issue execution so a selected parent issue runs planning, then executes each atomic task in order through clean-tree validation, implementation, quality gates, review cycles, and automatic commit. After every atomic task commits, finalize the parent issue through the existing provider lifecycle.
+- **Decomposition check**: This is the integration issue for planning plus commit. PR creation remains separate and explicit, so normal issue execution ends at committed tasks and provider issue completion.
+- **Nuances**: Each atomic task gets its own base commit, changed-file ownership, acceptance state, cycle counter, stage artifacts, recovery context, and commit result. If any task reaches the cycle cap with open review notices, Jeeves stops/fails with the existing cycle-limit behavior and does not continue to later tasks or complete the parent issue. The next task should start only after the previous task has committed and the tree is clean.
+- **Acceptance criteria**:
+  - [ ] A selected parent issue runs the planning stage before task execution.
+  - [ ] A single-task planning result preserves current behavior except for the new commit-after-review semantics.
+  - [ ] Multi-task planning results execute atomic tasks in persisted order.
+  - [ ] Each atomic task starts from a clean tree and records its own base git state.
+  - [ ] Each atomic task runs implementation, quality gates, review, and commit independently.
+  - [ ] Review notices on one atomic task cycle that task back to implementation without starting the next task.
+  - [ ] Reaching the cycle cap on one atomic task fails/stops the run and does not commit that task, start later tasks, or complete the parent issue.
+  - [ ] Parent provider/local issue completion and result publication happen only after every atomic task has a completed commit stage.
+  - [ ] Resume can continue at the correct group/task/cycle/stage after termination.
+  - [ ] Observer/TUI planned/current task state can identify both parent issue and current atomic task.
+  - [ ] Tests cover single-task group execution, multi-task ordered execution, review-cycle retry inside one task, cycle-cap stop, and resume mid-group.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not create pull requests. Do not make PR generation automatic. Do not support parallel execution of atomic tasks.

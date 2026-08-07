@@ -1,0 +1,21 @@
+# Issue 136: Add incremental acceptance todo prompt rule
+
+- **Type**: Prompt contract
+- **Status**: Open
+- **Blocked by**: Issue 121
+- **Problem**: Implementation and review prompts already require the model to keep `todowrite` aligned with acceptance state, but the prompt contract should be stricter about timing. The model should populate acceptance-backed todos as soon as it has read the criteria and should mark each criterion complete immediately after it is handled, not batch-update every checkbox or todo item at the end.
+- **What to build**: Update editable stage prompt templates so model-backed stages that work against acceptance criteria instruct the model to mirror open acceptance criteria into `todowrite` early and update individual todo statuses incrementally throughout the stage.
+- **Decomposition check**: This issue is intentionally limited to prompt wording and prompt-contract tests. It does not change acceptance MCP persistence, TUI todo rendering, stage execution, or review-cycle decisions.
+- **Nuances**: The rule should apply to implementation and review prompts, and any future task-execution prompt that consumes acceptance criteria. Wording should be compact but explicit: read acceptance state early, create todos before substantial work, mark each todo complete as soon as that exact criterion is satisfied, and avoid end-of-stage bulk status updates. The acceptance MCP state remains authoritative; `todowrite` is the live progress mirror.
+- **Acceptance criteria**:
+  - [ ] Implementation prompt template instructs the model to read acceptance state and mirror open criteria into `todowrite` before substantial implementation work.
+  - [ ] Review prompt template instructs the model to read acceptance state and mirror open criteria into `todowrite` before substantial review work.
+  - [ ] Prompt wording tells the model to mark each acceptance todo complete immediately after the corresponding criterion is actually handled.
+  - [ ] Prompt wording discourages batching all todo/checkmark updates together at the end of the stage.
+  - [ ] Prompt-contract tests assert the incremental todo-update rule appears in relevant rendered prompts.
+  - [ ] No acceptance MCP storage behavior changes in this issue.
+  - [ ] No TUI todo rendering behavior changes in this issue.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add new MCP tools. Do not enforce todo timing at runtime. Do not change the final report formats.

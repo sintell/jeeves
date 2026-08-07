@@ -1,0 +1,21 @@
+# Issue 131: Add atomic issue group manifest model
+
+- **Type**: Architecture
+- **Status**: Open
+- **Blocked by**: Issue 127
+- **Problem**: A single provider issue may contain multiple separable implementation units. Jeeves needs to represent that one physical provider issue can become a group of atomic tasks, each with its own acceptance state, stage cursor, review cycles, and commit result.
+- **What to build**: Add manifest and domain models for issue groups and atomic issues without changing selection behavior yet. A selected provider/local issue should be able to own an ordered group of one or more atomic tasks, and each task should carry its own workfile identity, acceptance records, pipeline cursor, cycle count, stage records, and eventual commit metadata.
+- **Decomposition check**: This issue adds storage and domain shape only. The planning MCP that creates groups and the loop changes that execute groups come later, so model/schema review stays focused.
+- **Nuances**: Do not preserve a second legacy representation for selected issues once the group model becomes the source of truth; migrate current selected issue data into a single-task group representation. Keep parent provider identity separate from atomic task identity so finalization can complete the parent only after all atomic tasks succeed.
+- **Acceptance criteria**:
+  - [ ] The manifest can represent an issue group tied to one parent provider/local issue identity.
+  - [ ] The manifest can represent ordered atomic tasks within that group.
+  - [ ] Each atomic task has a stable task id, title, body/workfile path, acceptance state, current cycle, max cycles, pipeline cursor, stage records, and commit metadata fields.
+  - [ ] Existing single-issue execution data is represented as a one-task group in new runs.
+  - [ ] Observer/planned-task metadata can still expose a human-friendly parent issue and current atomic task identity.
+  - [ ] Manifest read/write tests cover one-task and multi-task group payloads.
+  - [ ] No planner or execution loop starts using multi-task groups in this issue.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add planning prompts or MCP tools. Do not execute more than one atomic task from a provider issue yet.

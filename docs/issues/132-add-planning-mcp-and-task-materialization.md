@@ -1,0 +1,23 @@
+# Issue 132: Add planning MCP and task materialization
+
+- **Type**: Harness feature
+- **Status**: Open
+- **Blocked by**: Issue 121, Issue 122, Issue 131
+- **Problem**: Large provider issues should be decomposed before development begins, but that decomposition must be persisted and controlled by Jeeves instead of being left as informal model text. The planner also needs to be able to decide that an already-small issue should remain a single atomic task.
+- **What to build**: Add a planning stage that uses a planning MCP server to register an ordered group of atomic tasks for the selected parent issue. The planning prompt should be editable, use the configured planning model override, inspect the task at hand, split only when the work is separable, and materialize one or more atomic task workfiles with acceptance criteria.
+- **Decomposition check**: This issue creates the planner and materialized task group but does not yet make the main loop execute every atomic task through implementation/review/commit. That integration is separate.
+- **Configuration**: Use the `planning` model override from Issue 122 when provided. No user-facing toggle is required; planning can create a single-task group when no split is needed.
+- **Nuances**: The planning MCP tools should be compact and idempotent because tool definitions and outputs consume model context. Planning writes should be persisted immediately so termination after partial registration loses as little work as possible. The planner prompt should warn against over-splitting and require each registered task to be independently implementable, reviewable, and committable.
+- **Acceptance criteria**:
+  - [ ] A localhost-only planning MCP runtime exposes tools such as `planning_keep_single`, `planning_register_task`, `planning_list_tasks`, `planning_update_task`, and `planning_drop_task`.
+  - [ ] Planning MCP tool handlers write to the manifest/group model immediately rather than relying on final model prose.
+  - [ ] The planning prompt lives in an editable template and includes instructions to keep already-small issues as one task.
+  - [ ] The planning prompt requires each split task to be atomic, independently reviewable, independently committable, and ordered when dependencies exist.
+  - [ ] Planning can materialize a single atomic task equivalent to the parent issue.
+  - [ ] Planning can materialize multiple atomic tasks with individual titles, bodies, rationales, workfile paths, and acceptance criteria.
+  - [ ] Planning resume exposes existing registered tasks to the model through recovery context so it can keep, update, or drop them without duplication.
+  - [ ] Tests cover keep-single planning, multi-task registration, partial registration resume, and over-empty planning refusal.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not execute atomic task groups through the full pipeline. Do not create commits in this issue.

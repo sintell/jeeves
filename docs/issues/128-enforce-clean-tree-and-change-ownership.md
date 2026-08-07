@@ -1,0 +1,21 @@
+# Issue 128: Enforce clean tree and change ownership
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Blocked by**: Issue 123, Issue 127
+- **Problem**: Automatic commit and per-atomic-task execution are unsafe unless Jeeves can prove the working tree starts clean and later changes belong to the current task. Without this, Jeeves could review or commit unrelated user changes, especially outside isolated worktrees.
+- **What to build**: Add a git safety service that validates a clean worktree before task work starts, records task base git state, tracks changed files produced by a stage, and fails clearly when unexpected dirty state appears.
+- **Decomposition check**: This issue adds safety primitives and enforcement around the existing pipeline only. It does not change implementation reports, review semantics, or create commits.
+- **Nuances**: The clean-tree rule should apply before each atomic task starts and before implementation begins. The service should record base branch, base commit, worktree status, and changed-file snapshots in the manifest or stage result. Failure classification should be explicit, such as `dirty_worktree` or `unexpected_worktree_changes`. Do not auto-stash, reset, or discard changes.
+- **Acceptance criteria**:
+  - [ ] Jeeves refuses to start task execution when the worktree has uncommitted changes.
+  - [ ] The failure message explains which files or status entries made the tree dirty.
+  - [ ] Base branch and base commit are recorded before implementation work begins.
+  - [ ] Changed-file snapshots can be recorded after implementation and compared before later stages.
+  - [ ] Existing isolated worktree execution satisfies the same clean-tree validation.
+  - [ ] Jeeves never auto-stashes, resets, checks out, or discards user changes as part of this safety check.
+  - [ ] Tests cover clean-tree success, dirty-tree refusal, and dirty-tree refusal in resume/startup paths.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add commit creation. Do not change review to inspect working diffs yet. Do not implement task groups in this issue.

@@ -1,0 +1,22 @@
+# Issue 134: Add separate pull request provider capability
+
+- **Type**: Provider architecture
+- **Status**: Open
+- **Blocked by**: Issue 122
+- **Problem**: Pull request creation should be decoupled from issue providers because the issue source and PR destination can be different systems, for example JIRA issues with GitHub pull requests. PR creation also must not be automatic during the normal issue loop.
+- **What to build**: Add a separate pull-request provider configuration and provider protocol that can create PRs independently of the issue provider. GitHub and Forgejo provider modules may implement the capability; providers without PR support should fail with a clear unsupported classification.
+- **Decomposition check**: This issue adds provider capability and configuration only. The explicit CLI command that generates title/body and creates a PR is a separate issue.
+- **Configuration**: Add explicit PR provider config with provider kind, repository/source, base branch, and authentication settings as needed. The config must allow `issue_provider = jira` with `pr_provider = github` or equivalent separation.
+- **Nuances**: Do not couple PR provider selection to the selected issue provider. Reuse provider HTTP clients where appropriate, but keep issue lifecycle methods and PR lifecycle methods separate. Unsupported providers should throw a typed, user-readable error rather than silently skipping PR creation.
+- **Acceptance criteria**:
+  - [ ] A `PullRequestProvider` protocol or equivalent capability interface exists with a typed create request and result.
+  - [ ] Runtime configuration can select a PR provider independently from the issue provider.
+  - [ ] GitHub PR provider support can create or describe the HTTP request needed for a branch-to-base pull request.
+  - [ ] Forgejo PR provider support can create or describe the HTTP request needed for a branch-to-base pull request when configured.
+  - [ ] Providers without PR support fail with a clear unsupported classification.
+  - [ ] Tests cover independent issue/PR provider selection and unsupported-provider failure.
+  - [ ] No normal issue-loop path creates a PR automatically.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add a PR CLI command. Do not generate PR title/body text. Do not publish PR links back to issues in this issue.

@@ -1,0 +1,22 @@
+# Issue 127: Add pipeline-driven resume and recovery prompts
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Blocked by**: Issue 124, Issue 125, Issue 126
+- **Problem**: Resume logic currently knows only implementation and review. New stages must survive Jeeves termination with minimal loss and restart from the last successful stage without duplicating safe work or hiding incomplete side effects.
+- **What to build**: Replace implementation/review-specific resume inference with pipeline-driven resume based on the persisted pipeline cursor and stage attempt results. Add recovery context generation for model stages so reruns explain prior interruption, existing artifacts, base/current git state, and expected recovery behavior.
+- **Decomposition check**: This issue handles generic resume and model recovery messaging only. Stage-specific recovery for commit idempotency, planning task registration, and PR creation belongs to the issues that add those stages.
+- **Nuances**: Resume should skip completed stages, validate completed results before trusting them, and rerun interrupted/running model stages when no valid final result exists. Recovery paragraphs must come from editable templates, not embedded Python strings. The resume cursor should include enough identity to resume a future task group: group id, atomic task id, cycle number, stage name, status, and attempt number.
+- **Acceptance criteria**:
+  - [ ] The manifest stores a pipeline cursor with stage name, status, attempt number, cycle number, and enough issue identity for future task groups.
+  - [ ] Resume starts at the first incomplete stage after the last validated successful stage.
+  - [ ] Completed stages are skipped only after validating their recorded result and expected stage identity.
+  - [ ] Interrupted/running model stages with valid final reports can be completed from disk without another backend call.
+  - [ ] Interrupted/running model stages without valid final reports rerun the same stage with recovery context.
+  - [ ] Recovery prompt content is rendered from an editable template or partial and included in every rerun model stage prompt.
+  - [ ] Recovery context lists prior artifact paths, stage status, base/current git state when available, and clear instructions to inspect, reuse valid work, avoid duplicate changes, and produce a fresh final report.
+  - [ ] Resume tests cover completed-stage skipping, interrupted-stage rerun with recovery prompt, and unsafe failed-stage refusal.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add planning, commit, or PR stages. Do not silently retry failed stages.
