@@ -142,6 +142,7 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
     issue_file.write_text(issue_text, encoding="utf-8")
     git(repo, "add", "docs/issues")
     git(repo, "commit", "-m", "add issue")
+    base_ref = git(repo, "rev-parse", "HEAD")
 
     worktree_root = tmp_path / "worktrees"
     config = Config(
@@ -250,10 +251,15 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
     assert "Updated inside isolated worktree." in worktree_issue_text
     assert manifest_data["cwd"] == str(repo.resolve())
     assert manifest_data["execution_cwd"] == str(expected_worktree.resolve())
+    assert issue_entry["base_branch"] == "main"
+    assert issue_entry["base_commit"] == base_ref
     assert (
         issue_entry["worktree_branch"]
         == "issue-029-add-isolated-git-worktree-execution"
     )
+    assert issue_entry["implementation_changed_files"] == [
+        "docs/issues/029-add-isolated-git-worktree-execution.md"
+    ]
     assert exc_info.value.details.classification == "issue_cycle_limit_reached"
     assert issue_entry["original_issue_file"].endswith(
         "docs/issues/029-add-isolated-git-worktree-execution.md"
@@ -354,3 +360,61 @@ def test_worktree_selection_skips_issue_completed_on_existing_branch(
 
     assert selection is not None
     assert selection.issue_file == issue_84
+
+
+def test_run_iteration_refuses_dirty_worktree_before_task_start(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "docs" / "issues" / "128-clean-tree.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_text = (
+        "# Issue 128: Clean tree\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Refuse dirty tree\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    (repo / "README.md").write_text("# dirty repo\n", encoding="utf-8")
+
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(iterations=1, debug=False, keep_temp=True),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+
+    class UnexpectedBackend:
+        def __init__(self) -> None:
+            self.called = False
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.called = True
+            raise AssertionError(f"backend must not run for dirty tree: {request}")
+
+    backend = UnexpectedBackend()
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(JeevesExit) as exc_info:
+            run_iteration(
+                config,
+                log,
+                artifact_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+            )
+
+    assert exc_info.value.details.classification == "dirty_worktree"
+    assert "README.md" in exc_info.value.details.message
+    assert " M README.md" in exc_info.value.details.message
+    assert backend.called is False

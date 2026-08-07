@@ -14,6 +14,10 @@ from jeeves_core.execution.finalization import (
     issue_cycle_exhaustion_message,
     issue_open_acceptance_count,
 )
+from jeeves_core.execution.git_safety import (
+    ensure_changed_files_match,
+    ensure_clean_worktree,
+)
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.postconditions import git_branch_exists
 from jeeves_core.execution.stages import (
@@ -879,6 +883,11 @@ def validate_resume_plan(
         inferred_post_review_action,
         inferred_post_review_target_cycle,
     ) = infer_resume_target(manifest, issue_index, issue_entry)
+    ensure_clean_worktree(
+        manifest.repository_root,
+        manifest.execution_cwd,
+        when="before resume",
+    )
     if current_state == "review_done":
         inferred_post_review_action = cast(PostReviewAction | None, post_review_action)
         inferred_post_review_target_cycle = post_review_target_cycle
@@ -886,6 +895,18 @@ def validate_resume_plan(
     current_branch, current_commit = git_runtime.read_current_context(
         manifest.execution_cwd
     )
+    implementation_changed_files = manifest.issue_implementation_changed_files(
+        issue_index
+    )
+    base_commit = manifest.issue_base_commit(issue_index)
+    if resume_state != "selected" and base_commit is not None:
+        ensure_changed_files_match(
+            manifest.repository_root,
+            manifest.execution_cwd,
+            base_commit=base_commit,
+            expected_files=implementation_changed_files,
+            when="before resume",
+        )
 
     if resume_state == "selected":
         if current_branch != selected_branch or current_commit != selected_commit:

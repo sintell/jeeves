@@ -41,7 +41,7 @@ from jeeves_core.core.config import (
     OpenCodeModelOverrides,
     RuntimeConfig,
 )
-from jeeves_core.core.errors import die
+from jeeves_core.core.errors import JeevesExit, die
 from jeeves_core.core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
@@ -356,6 +356,17 @@ def create_resume_manifest(
         issue_lock=cast(Any, issue_lock),
     )
     return manifest, issue_index
+
+
+def git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        check=True,
+        capture_output=True,
+        cwd=cwd,
+        text=True,
+    )
+    return result.stdout.strip()
 
 
 def make_github_resume_config(
@@ -3346,6 +3357,106 @@ def test_startup_recovery_uses_serialized_issue_source_when_config_file_is_gone(
             eligibility_labels=("ready",),
         ),
     )
+
+
+def test_validate_resume_plan_refuses_dirty_worktree(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "config", "user.name", "Jeeves Tests")
+    git(tmp_path, "config", "user.email", "jeeves@example.com")
+    git(tmp_path, "config", "commit.gpgsign", "false")
+    (tmp_path / "README.md").write_text("# repo\n", encoding="utf-8")
+    issue_file = tmp_path / "070-issue.md"
+    issue_file.write_text(
+        "# Issue 70: Resume clean tree\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    git(tmp_path, "add", "README.md", issue_file.name)
+    git(tmp_path, "commit", "-m", "seed")
+    head_commit = git(tmp_path, "rev-parse", "HEAD")
+
+    artifact_dir = tmp_path / "resume-artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=["--resume", str(artifact_dir / "run-manifest.json")],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Resume clean tree",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=head_commit,
+        base_branch="main",
+        base_commit=head_commit,
+    )
+    (tmp_path / "README.md").write_text("# dirty\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(
+            iterations=1,
+            keep_temp=True,
+            resume_manifest=manifest.path,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    with pytest.raises(JeevesExit) as excinfo:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert excinfo.value.details.classification == "dirty_worktree"
+    assert " M README.md" in excinfo.value.details.message
+
+
+def test_auto_resume_startup_refuses_dirty_worktree(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "config", "user.name", "Jeeves Tests")
+    git(tmp_path, "config", "user.email", "jeeves@example.com")
+    git(tmp_path, "config", "commit.gpgsign", "false")
+    (tmp_path / "README.md").write_text("# repo\n", encoding="utf-8")
+    issue_file = tmp_path / "071-issue.md"
+    issue_file.write_text(
+        "# Issue 71: Startup clean tree\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    git(tmp_path, "add", "README.md", issue_file.name)
+    git(tmp_path, "commit", "-m", "seed")
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "startup-run",
+        issue_file=issue_file,
+        issue_title="Startup clean tree",
+    )
+    manager = IssueLockManager(tmp_path / ".jeeves-locks")
+    write_stale_lock(
+        lock_path=manager.lock_path_for_issue(issue_file, "Startup clean tree"),
+        issue_file=issue_file,
+        issue_title="Startup clean tree",
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+    (tmp_path / "README.md").write_text("# dirty\n", encoding="utf-8")
+
+    def fake_run_configured_main(config: Config, **kwargs: object) -> None:
+        del kwargs
+        resumed_manifest = cli_module.load_resume_manifest(manifest.path)
+        loop_module.validate_resume_plan(config, resumed_manifest)
+
+    original = cli_module._run_configured_main
+    cli_module._run_configured_main = cast(Any, fake_run_configured_main)
+    try:
+        with pytest.raises(JeevesExit) as excinfo:
+            cli_module.auto_resume_startup_issue_locks(
+                tmp_path, observer=CollectingObserver()
+            )
+    finally:
+        cli_module._run_configured_main = original
+
+    assert excinfo.value.details.classification == "dirty_worktree"
+    assert " M README.md" in excinfo.value.details.message
 
 
 def test_auto_resume_startup_releases_lock_after_completed_recovery(
@@ -10900,6 +11011,20 @@ def test_run_with_tui_preserves_app_error_over_stage_interrupt_from_backend_canc
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.git_repository_root", lambda _cwd: tmp_path
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_repository_root",
+        lambda _cwd=None: tmp_path,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda _cwd=None: "main"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda _cwd=None: "abc123"
+    )
     issue_file = tmp_path / "062-issue.md"
     issue_text = "# Issue 62: Exit Jeeves loop when TUI exits\n- **Status**: Open\n"
     issue_file.write_text(issue_text, encoding="utf-8")

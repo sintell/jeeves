@@ -426,6 +426,10 @@ class RunManifest:
         initial_state: str,
         selected_branch: str,
         selected_commit: str,
+        git_safety_enforced: bool = True,
+        base_branch: str | None = None,
+        base_commit: str | None = None,
+        base_worktree_status: tuple[str, ...] = (),
         max_issue_cycles: int = 1,
         issue_lock: IssueLockLease | None = None,
         worktree_branch: str | None = None,
@@ -482,6 +486,11 @@ class RunManifest:
             ),
             "selected_branch": selected_branch,
             "selected_commit": selected_commit,
+            "git_safety_enforced": git_safety_enforced,
+            "base_branch": base_branch,
+            "base_commit": base_commit,
+            "base_worktree_status": list(base_worktree_status),
+            "implementation_changed_files": [],
             "current_issue_cycle": 1,
             "max_issue_cycles": max_issue_cycles,
             "remaining_issue_cycles": max_issue_cycles - 1,
@@ -564,6 +573,10 @@ class RunManifest:
             "execution_issue_file": self._relative_path(issue_file),
             "selected_branch": selected_branch,
             "selected_commit": selected_commit,
+            "git_safety_enforced": git_safety_enforced,
+            "base_branch": base_branch,
+            "base_commit": base_commit,
+            "base_worktree_status": list(base_worktree_status),
             "issue_lock_path": (
                 None
                 if issue_lock is None
@@ -596,6 +609,40 @@ class RunManifest:
         )
         self._write()
         return len(issues) - 1
+
+    def record_implementation_changed_files(
+        self,
+        issue_index: int,
+        *,
+        changed_files: tuple[str, ...],
+        base_commit: str,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["implementation_changed_files"] = list(changed_files)
+        issue_entry["implementation_changed_files_base_commit"] = base_commit
+        self.emit_timeline_event(
+            event_type="implementation_changed_files",
+            payload={
+                "base_commit": base_commit,
+                "changed_files": list(changed_files),
+            },
+            issue_index=issue_index,
+            stage_name="implementation",
+        )
+        self._write()
+
+    def issue_base_commit(self, issue_index: int) -> str | None:
+        value = self._issue_entry(issue_index).get("base_commit")
+        return value if isinstance(value, str) and value else None
+
+    def issue_git_safety_enforced(self, issue_index: int) -> bool:
+        return self._issue_entry(issue_index).get("git_safety_enforced") is not False
+
+    def issue_implementation_changed_files(self, issue_index: int) -> tuple[str, ...]:
+        value = self._issue_entry(issue_index).get("implementation_changed_files")
+        if not isinstance(value, list):
+            return ()
+        return tuple(str(item) for item in value if str(item))
 
     def record_issue_acceptance_criteria(
         self,

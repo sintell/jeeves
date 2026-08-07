@@ -39,6 +39,7 @@ from jeeves_core.execution.contexts import (
 from jeeves_core.execution.finalization import (
     configured_local_issue_lifecycle,
 )
+from jeeves_core.execution.git_safety import ensure_clean_worktree
 from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.execution.iteration import (
     run_selected_iteration,
@@ -733,6 +734,7 @@ def run_iteration(
             cwd=Path.cwd(),
             execution_cwd=Path.cwd(),
             command_line_inputs=[],
+            repository_root=Path.cwd(),
         )
     selected_issue_work_context = issue_work_context or work_context
     if selected_issue_work_context is None:
@@ -750,6 +752,19 @@ def run_iteration(
         source_label = source_label or issue_ref.display_ref
     issue_heading, selected_issue_title = issue_heading_title(issue_text)
     lifecycle = issue_lifecycle or IssueLifecycle()
+    try:
+        issue_file.resolve().relative_to(manifest.repository_root.resolve())
+        enforce_git_safety = True
+    except ValueError:
+        enforce_git_safety = False
+    if enforce_git_safety:
+        base_git_state = ensure_clean_worktree(
+            manifest.repository_root,
+            manifest.cwd,
+            when="before task start",
+        )
+    else:
+        base_git_state = None
     try:
         claim_result = claim_issue_for_execution(
             IssueSelection(issue_file=issue_file, text=issue_text, lifecycle=lifecycle)
@@ -778,9 +793,13 @@ def run_iteration(
         original_cwd=manifest.cwd,
         repository_root=manifest.repository_root,
         issue_heading=issue_heading,
-        base_ref=cast(
-            str,
-            git_runtime.invoke_reader(git_runtime.current_commit, manifest.cwd),
+        base_ref=(
+            cast(
+                str,
+                git_runtime.invoke_reader(git_runtime.current_commit, manifest.cwd),
+            )
+            if config.runtime.worktree.root_dir is not None
+            else ""
         ),
     )
     (
@@ -815,6 +834,12 @@ def run_iteration(
         worktree_branch=worktree_execution.branch,
         worktree_cleanup=worktree_execution.cleanup,
     )
+    if enforce_git_safety:
+        ensure_clean_worktree(
+            manifest.repository_root,
+            worktree_execution.execution_cwd,
+            when="before implementation start",
+        )
     selected_branch = cast(
         str,
         git_runtime.invoke_reader(
@@ -853,6 +878,18 @@ def run_iteration(
         initial_state="selected",
         selected_branch=selected_branch,
         selected_commit=selected_commit,
+        git_safety_enforced=enforce_git_safety,
+        base_branch=(
+            base_git_state.branch if base_git_state is not None else selected_branch
+        )
+        or selected_branch,
+        base_commit=(
+            base_git_state.commit if base_git_state is not None else selected_commit
+        )
+        or selected_commit,
+        base_worktree_status=(
+            base_git_state.status_entries if base_git_state is not None else ()
+        ),
         max_issue_cycles=config.runtime.max_issue_cycles,
         issue_lock=issue_lock,
         worktree_branch=worktree_execution.branch,

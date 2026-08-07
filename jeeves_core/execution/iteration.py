@@ -32,6 +32,11 @@ from jeeves_core.execution.finalization import (
     refresh_manifest_issue_acceptance_criteria,
     resume_post_review_cycle,
 )
+from jeeves_core.execution.git_safety import (
+    changed_files_since_commit,
+    ensure_changed_files_match,
+    ensure_clean_worktree,
+)
 from jeeves_core.execution.iteration_support import (
     enforce_budget_checks,
     failure_details,
@@ -584,6 +589,20 @@ def run_stage(
             elapsed_seconds=result.elapsed_seconds,
             canonical_commit=stage_result.canonical_commit,
         )
+        if stage.name == "implementation" and manifest.issue_git_safety_enforced(
+            issue_index
+        ):
+            base_commit = manifest.issue_base_commit(issue_index)
+            if base_commit is not None:
+                manifest.record_implementation_changed_files(
+                    issue_index,
+                    changed_files=changed_files_since_commit(
+                        manifest.repository_root,
+                        manifest.execution_cwd,
+                        base_commit=base_commit,
+                    ),
+                    base_commit=base_commit,
+                )
         enforce_budget_checks(
             config=config,
             log=log,
@@ -756,6 +775,24 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 cycle_advanced = False
                 for stage in cursor.remaining():
                     try:
+                        if manifest.issue_git_safety_enforced(issue_index):
+                            ensure_clean_worktree(
+                                manifest.repository_root,
+                                manifest.execution_cwd,
+                                when=f"before {stage.name}",
+                            )
+                            if stage.name != "implementation":
+                                base_commit = manifest.issue_base_commit(issue_index)
+                                if base_commit is not None:
+                                    ensure_changed_files_match(
+                                        manifest.repository_root,
+                                        manifest.execution_cwd,
+                                        base_commit=base_commit,
+                                        expected_files=manifest.issue_implementation_changed_files(
+                                            issue_index
+                                        ),
+                                        when=f"before {stage.name}",
+                                    )
                         if stage.before_run is not None:
                             stage.before_run(
                                 StageLoopContext(
