@@ -1,0 +1,23 @@
+# Issue 125: Introduce generic pipeline stages
+
+- **Type**: Architecture
+- **Status**: Open
+- **Blocked by**: Issue 123, Issue 124
+- **Problem**: `StageSpec` is currently a prompt/report contract, but real execution now needs multiple stage kinds: model-backed prompts, command/procedural gates, commit logic, planning MCP coordination, finalization, and explicit PR creation. Keeping everything as implementation/review-shaped prompt specs will make every new stage special-case-heavy.
+- **What to build**: Introduce a generic pipeline stage abstraction with stage runners, stage outcomes, and a pipeline cursor while preserving the existing implementation and review behavior. Model-backed implementation/review stages should become one runner type rather than the only stage type.
+- **Action plan**: Replace `StageSpec` with declarative pipeline stage objects plus runner/hook context, move implementation/review prompt execution onto shared model runner, add generic stage outcome/cursor handling for iteration and resume flow, preserve stage names/artifacts/observer records, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Replaced `StageSpec` pipeline wiring with declarative `PipelineStage` objects, shared `ModelStageRunner`, `StageOutcome`, and `PipelineCursor`; moved implementation/review completion branching onto stage-owned hooks while preserving stable stage names and artifacts; updated resume and dry-run planning to use generic pipeline stages; passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Decomposition check**: This issue changes the execution abstraction but should not add quality gates as a real stage, change review semantics, or add commit/planning behavior. Those are separate issues once the generic stage shape exists.
+- **Nuances**: Keep stage definitions declarative enough to inspect order and names in one place. Stage runners should receive context objects rather than broad function signatures. Avoid `if spec.name == ...` orchestration where a hook, runner, or outcome can express the behavior directly. Do not keep old `StageSpec` compatibility surfaces unless they are renamed and actively used by the new pipeline.
+- **Acceptance criteria**:
+  - [ ] Pipeline definitions list ordered stage objects instead of relying on implementation/review-specific loops.
+  - [ ] Stage runners support at least a model-backed runner type used by implementation and review.
+  - [ ] Stage outcomes can express completed, failed, interrupted, skip, and branch/retry decisions needed by future stages.
+  - [ ] Existing implementation and review stages execute through the generic pipeline runner.
+  - [ ] Stage observer events and manifest stage records still include stable stage names and artifact paths.
+  - [ ] Hardcoded implementation/review stage-name branches are reduced where the new runner or outcome can own the behavior.
+  - [ ] Existing behavior for fresh runs remains unchanged.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not make quality gates, commit, planning, or PR stages in this issue. Do not change report contracts yet.

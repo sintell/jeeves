@@ -16,7 +16,10 @@ from jeeves_core.execution.finalization import (
 )
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.postconditions import git_branch_exists
-from jeeves_core.execution.stages import StageState, stage_specs
+from jeeves_core.execution.stages import (
+    StageState,
+    pipeline_stage_index_by_name,
+)
 from jeeves_core.issues.identity import (
     IssueProviderRef,
     issue_identity_key,
@@ -83,13 +86,13 @@ def observer_issue_paths(
 
 
 def stage_index_by_name(stage_name: str) -> int:
-    for index, spec in enumerate(stage_specs()):
-        if spec.name == stage_name:
-            return index
-    raise ResumeValidationError(
-        "resume_unsupported_stage",
-        f"manifest recorded unknown stage {stage_name!r}",
-    )
+    try:
+        return pipeline_stage_index_by_name(stage_name)
+    except KeyError as error:
+        raise ResumeValidationError(
+            "resume_unsupported_stage",
+            f"manifest recorded unknown stage {stage_name!r}",
+        ) from error
 
 
 def infer_resume_target(

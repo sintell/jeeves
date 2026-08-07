@@ -67,8 +67,8 @@ from jeeves_core.execution.loop import (
     build_stage_artifact_path,
     issue_heading_title,
     issue_lock_manager,
+    pipeline_stages,
     run_loop,
-    stage_specs,
     validate_resume_plan,
     worktree_issue_actionable_filter,
 )
@@ -251,7 +251,7 @@ def build_dry_run_plan(config: Config) -> DryRunPlan | None:
         worktree_issue_actionable_filter=worktree_issue_actionable_filter,
         git_repository_root=git_repository_root,
         issue_source_description=issue_source_description,
-        stage_specs=stage_specs,
+        pipeline_stages=pipeline_stages,
         build_stage_artifact_path=build_stage_artifact_path,
         build_opencode_command=build_opencode_command,
         build_opencode_server_command=build_opencode_server_command,

@@ -15107,11 +15107,11 @@ def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
             )
         ],
     )
-    original_stage_specs = loop_module.stage_specs
+    original_pipeline_stages = loop_module.pipeline_stages
     monkeypatch.setattr(
         loop_module,
-        "stage_specs",
-        lambda: (original_stage_specs()[0], original_stage_specs()[0]),
+        "pipeline_stages",
+        lambda: (original_pipeline_stages()[0], original_pipeline_stages()[0]),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:

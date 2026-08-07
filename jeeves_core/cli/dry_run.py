@@ -46,7 +46,7 @@ def build_dry_run_plan(
     worktree_issue_actionable_filter: Callable,
     git_repository_root: Callable,
     issue_source_description: Callable,
-    stage_specs: Callable,
+    pipeline_stages: Callable,
     build_stage_artifact_path: Callable,
     build_opencode_command: Callable,
     build_opencode_server_command: Callable,
@@ -55,7 +55,7 @@ def build_dry_run_plan(
     die: Callable,
 ) -> DryRunPlan | None:
     iteration_number = 1
-    planned_stage_specs = stage_specs()
+    planned_pipeline_stages = pipeline_stages()
     resume_stage = None
     if config.runtime.resume_manifest is not None:
         manifest = load_resume_manifest(config.runtime.resume_manifest)
@@ -68,8 +68,10 @@ def build_dry_run_plan(
         issue_source_ref = resume_plan.issue_work_context.source_display_ref
         workfile_path = resume_plan.issue_work_context.workfile_path
         iteration_number = resume_plan.iteration_number
-        planned_stage_specs = planned_stage_specs[resume_plan.start_stage_index :]
-        resume_stage = stage_specs()[resume_plan.start_stage_index].name
+        planned_pipeline_stages = planned_pipeline_stages[
+            resume_plan.start_stage_index :
+        ]
+        resume_stage = pipeline_stages()[resume_plan.start_stage_index].name
     else:
         repository_root = git_repository_root(cwd)
         try:
@@ -105,7 +107,7 @@ def build_dry_run_plan(
 
     artifact_dir = config.runtime.dry_run_artifact_dir
     stages: list[DryRunStagePlan] = []
-    for spec in planned_stage_specs:
+    for spec in planned_pipeline_stages:
         prompt_snapshot = None
         raw_output = None
         if artifact_dir is not None:

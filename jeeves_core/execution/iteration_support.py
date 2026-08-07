@@ -14,7 +14,7 @@ from jeeves_core.core.observer import (
 )
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.issue_work import IssueWorkContext
-from jeeves_core.execution.stages import StageSpec
+from jeeves_core.execution.stages import PipelineStage
 from jeeves_core.execution.worktree import WorktreeExecution
 from jeeves_core.issues.parsing import extract_issue_by_title, issue_heading_title
 from jeeves_core.persistence.run_manifest import RunManifest
@@ -80,7 +80,7 @@ def resolve_issue_work_context(
 
 
 def load_stage_issue_text(
-    spec: StageSpec,
+    spec: PipelineStage,
     issue_work_context: IssueWorkContext,
     issue_heading: str,
 ) -> str:

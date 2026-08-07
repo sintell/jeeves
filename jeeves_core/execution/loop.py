@@ -76,7 +76,7 @@ from jeeves_core.execution.stages import (
     build_stage_artifact_path as _build_stage_artifact_path,
 )
 from jeeves_core.execution.stages import (
-    stage_specs,
+    pipeline_stages,
 )
 from jeeves_core.execution.stages import (
     validate_stage_postconditions as _validate_stage_postconditions,
@@ -143,7 +143,7 @@ def _sync_runtime_facade_dependencies() -> None:
     import jeeves_core.execution.resume as resume_module
     import jeeves_core.execution.stages as stages_module
 
-    iteration_module.stage_specs = stage_specs
+    iteration_module.pipeline_stages = pipeline_stages
     iteration_module.load_stage_issue_text = load_stage_issue_text
     iteration_module.start_acceptance_mcp_runtime = start_acceptance_mcp_runtime
     iteration_module.validate_stage_postconditions = validate_stage_postconditions
@@ -911,7 +911,7 @@ def run_iteration(
                     issue_text
                     if issue_file == selected_issue_work_context.source_issue_file
                     else load_stage_issue_text(
-                        stage_specs()[0], selected_issue_work_context, issue_heading
+                        pipeline_stages()[0], selected_issue_work_context, issue_heading
                     )
                     ),
                     start_stage_index=0,

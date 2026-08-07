@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Literal, cast
+from typing import Literal, cast
 
 from jeeves_core.core.config import Config
+from jeeves_core.core.errors import die
 from jeeves_core.core.observer import (
     HarnessEvent,
     HarnessObserver,
@@ -19,6 +21,12 @@ from jeeves_core.core.reports import (
     validate_implementation_report,
     validate_review_report,
 )
+from jeeves_core.execution.finalization import (
+    finalize_issue_after_review,
+    finalize_issue_after_skipped_review,
+    issue_cycle_exhaustion_message,
+    issue_open_acceptance_count,
+)
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.postconditions import (
     PostconditionResult,
@@ -31,23 +39,10 @@ from jeeves_core.execution.prompts import (
     build_prompt,
     build_review_prompt,
 )
+from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
-
-
-@dataclass(frozen=True)
-class StageSpec:
-    name: str
-    prompt_builder: Callable[[Config, IssueWorkContext, str], str]
-    expected_report_prefixes: tuple[str, ...]
-    artifact_slug: str
-    requires_issue_reload: bool
-    report_parser: Callable[[str], object]
-    report_validator: Callable[
-        [object, str, str, str, Callable[[str], str | None]], None
-    ]
-    report_logger: Callable[[LogWriter, object], None]
-
+from jeeves_core.providers.http import ProviderHttpError
 
 StageState = Literal[
     "selected",
@@ -59,6 +54,17 @@ StageState = Literal[
     "failed",
     "interrupted",
 ]
+
+StageOutcomeKind = Literal[
+    "completed",
+    "failed",
+    "interrupted",
+    "skip",
+    "branch",
+    "retry",
+]
+
+ValidationGitState = Literal["pre_stage", "post_stage"]
 
 
 VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
@@ -76,6 +82,75 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
     "failed": frozenset(),
     "interrupted": frozenset(),
 }
+
+
+@dataclass(frozen=True)
+class StageRunContext:
+    config: Config
+    issue_work_context: IssueWorkContext
+    issue_title: str
+    issue_heading: str
+    issue_file: Path
+    issue_text: str
+    manifest: RunManifest
+    issue_index: int
+    resolve_commit: Callable[[str], str | None]
+    current_git_branch: Callable[..., str]
+    current_git_commit: Callable[..., str]
+    invoke_git_reader: Callable[[Callable[..., str | Path], Path | None], str | Path]
+    pre_stage_branch: str
+    pre_stage_commit: str
+    post_stage_branch: str
+    post_stage_commit: str
+
+
+@dataclass(frozen=True)
+class StageRunResult:
+    parsed_report: object
+    canonical_commit: str | None = None
+
+
+@dataclass(frozen=True)
+class StageOutcome:
+    kind: StageOutcomeKind
+    next_stage_name: str | None = None
+    state: StageState | None = None
+    transition_stage_name: str | None = None
+    stop_pipeline: bool = False
+    reload_issue_for_stage: str | None = None
+
+    @classmethod
+    def completed(cls) -> StageOutcome:
+        return cls(kind="completed")
+
+    @classmethod
+    def skip(
+        cls,
+        *,
+        state: StageState,
+        transition_stage_name: str,
+        stop_pipeline: bool = False,
+    ) -> StageOutcome:
+        return cls(
+            kind="skip",
+            state=state,
+            transition_stage_name=transition_stage_name,
+            stop_pipeline=stop_pipeline,
+        )
+
+    @classmethod
+    def branch(
+        cls, *, next_stage_name: str, reload_issue_for_stage: str | None = None
+    ) -> StageOutcome:
+        return cls(
+            kind="branch",
+            next_stage_name=next_stage_name,
+            reload_issue_for_stage=reload_issue_for_stage,
+        )
+
+    @classmethod
+    def retry(cls, *, stage_name: str) -> StageOutcome:
+        return cls(kind="retry", next_stage_name=stage_name)
 
 
 @dataclass
@@ -141,6 +216,99 @@ class IterationStateMachine:
                 artifact_paths=(self.manifest.path, self.manifest.timeline_path),
             ),
         )
+
+
+@dataclass(frozen=True)
+class StageCompletionContext:
+    config: Config
+    log: LogWriter
+    manifest: RunManifest
+    issue_index: int
+    issue_title: str
+    issue_heading: str
+    issue_file: Path
+    issue_work_context: IssueWorkContext
+    stage_issue_text: str
+    state_machine: IterationStateMachine
+    lifecycle: IssueLifecycle
+    provider_request_error_message: Callable[[Config, ProviderHttpError], str]
+
+
+@dataclass(frozen=True)
+class ModelStageRunner:
+    prompt_builder: Callable[[Config, IssueWorkContext, str], str]
+    expected_report_prefixes: tuple[str, ...]
+    report_parser: Callable[[str], object]
+    report_validator: Callable[
+        [object, str, str, str, Callable[[str], str | None]], None
+    ]
+    report_logger: Callable[[LogWriter, object], None]
+    postcondition_validator: Callable[
+        [StageRunContext, object], list[PostconditionResult]
+    ]
+    validation_git_state: ValidationGitState
+    canonical_commit_git_state: ValidationGitState | None = None
+    kind: Literal["model"] = "model"
+
+    def build_prompt(
+        self, config: Config, issue_work_context: IssueWorkContext, issue_text: str
+    ) -> str:
+        return self.prompt_builder(config, issue_work_context, issue_text)
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult:
+        parsed_report = self.report_parser(report_text)
+        validation_branch, validation_commit = (
+            (context.pre_stage_branch, context.pre_stage_commit)
+            if self.validation_git_state == "pre_stage"
+            else (context.post_stage_branch, context.post_stage_commit)
+        )
+        self.report_validator(
+            parsed_report,
+            context.issue_title,
+            validation_branch,
+            validation_commit,
+            context.resolve_commit,
+        )
+        canonical_commit = None
+        if self.canonical_commit_git_state is not None:
+            canonical_commit = (
+                context.pre_stage_commit
+                if self.canonical_commit_git_state == "pre_stage"
+                else context.post_stage_commit
+            )
+        return StageRunResult(
+            parsed_report=parsed_report,
+            canonical_commit=canonical_commit,
+        )
+
+
+@dataclass(frozen=True)
+class PipelineStage:
+    name: str
+    artifact_slug: str
+    runner: ModelStageRunner
+    running_state: StageState
+    completed_state: StageState
+    requires_issue_reload: bool = False
+    run_quality_gates_after: bool = False
+    on_completed: Callable[[StageCompletionContext], StageOutcome] | None = None
+
+
+@dataclass
+class PipelineCursor:
+    stages: tuple[PipelineStage, ...]
+    stage_index: int = 0
+
+    def remaining(self) -> tuple[PipelineStage, ...]:
+        return self.stages[self.stage_index :]
+
+    def jump_to(self, stage_name: str) -> None:
+        self.stage_index = pipeline_stage_index_by_name(stage_name)
+
+    def advance(self) -> None:
+        self.stage_index += 1
 
 
 def _string_issue_entry_field(
@@ -270,74 +438,187 @@ def record_postcondition_results(
 
 
 def validate_stage_postconditions(
-    *,
-    spec: StageSpec,
-    parsed_report: object,
-    issue_file: Path,
-    issue_heading: str,
-    issue_text: str,
-    manifest: RunManifest,
-    issue_index: int,
-    current_git_branch: Callable[..., str],
-    current_git_commit: Callable[..., str],
-    invoke_git_reader: Callable[[Callable[..., str | Path], Path | None], str | Path],
+    *, stage: PipelineStage, context: StageRunContext, parsed_report: object
 ) -> list[PostconditionResult]:
-    if spec.name == "implementation":
-        return validate_implementation_postconditions(
-            cast(ImplementationReport, parsed_report),
-            repository_root=manifest.execution_cwd,
-            issue_file=issue_file,
-            issue_heading=issue_heading,
-            original_issue_text=issue_text,
-            current_branch=cast(
-                str,
-                invoke_git_reader(current_git_branch, manifest.execution_cwd),
+    return stage.runner.postcondition_validator(context, parsed_report)
+
+
+def _implementation_postconditions(
+    context: StageRunContext, parsed_report: object
+) -> list[PostconditionResult]:
+    return validate_implementation_postconditions(
+        cast(ImplementationReport, parsed_report),
+        repository_root=context.manifest.execution_cwd,
+        issue_file=context.issue_file,
+        issue_heading=context.issue_heading,
+        original_issue_text=context.issue_text,
+        current_branch=cast(
+            str,
+            context.invoke_git_reader(
+                context.current_git_branch, context.manifest.execution_cwd
             ),
-            head_commit=cast(
-                str,
-                invoke_git_reader(current_git_commit, manifest.execution_cwd),
-            ),
-        )
-
-    if spec.name == "review":
-        issue_entry = manifest.selected_issues[issue_index]
-        implementation_commit = issue_entry.get("implementation_commit")
-        return validate_review_postconditions(
-            cast(ReviewReport, parsed_report),
-            repository_root=manifest.execution_cwd,
-            implementation_commit=(
-                implementation_commit
-                if isinstance(implementation_commit, str)
-                else None
-            ),
-        )
-
-    return []
-
-
-def stage_specs() -> tuple[StageSpec, ...]:
-    return (
-        StageSpec(
-            name="implementation",
-            prompt_builder=_build_implementation_stage_prompt,
-            expected_report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
-            artifact_slug="implement",
-            requires_issue_reload=False,
-            report_parser=parse_implementation_report,
-            report_validator=_validate_implementation_stage_report,
-            report_logger=_log_implementation_stage_report,
         ),
-        StageSpec(
-            name="review",
-            prompt_builder=_build_review_stage_prompt,
-            expected_report_prefixes=REVIEW_REPORT_PREFIXES,
-            artifact_slug="review",
-            requires_issue_reload=True,
-            report_parser=parse_review_report,
-            report_validator=_validate_review_stage_report,
-            report_logger=_log_review_stage_report,
+        head_commit=cast(
+            str,
+            context.invoke_git_reader(
+                context.current_git_commit, context.manifest.execution_cwd
+            ),
         ),
     )
+
+
+def _review_postconditions(
+    context: StageRunContext, parsed_report: object
+) -> list[PostconditionResult]:
+    issue_entry = context.manifest.selected_issues[context.issue_index]
+    implementation_commit = issue_entry.get("implementation_commit")
+    return validate_review_postconditions(
+        cast(ReviewReport, parsed_report),
+        repository_root=context.manifest.execution_cwd,
+        implementation_commit=(
+            implementation_commit if isinstance(implementation_commit, str) else None
+        ),
+    )
+
+
+def _implementation_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    manifest = context.manifest
+    issue_index = context.issue_index
+    implementation_commit = manifest.selected_issues[issue_index].get(
+        "implementation_commit"
+    )
+    has_acceptance_state = bool(manifest.issue_acceptance_records(issue_index))
+    open_count = issue_open_acceptance_count(manifest, issue_index)
+    if (
+        isinstance(implementation_commit, str)
+        and implementation_commit
+        and has_acceptance_state
+        and open_count == 0
+    ):
+        skip_reason = (
+            "review skipped after implementation commit because quality gates "
+            "passed and acceptance state is complete"
+        )
+        manifest.record_review_skipped(
+            issue_index,
+            reason=skip_reason,
+            implementation_commit=implementation_commit,
+        )
+        context.log.line(
+            "Skipping review after implementation: "
+            f"commit={implementation_commit} reason={skip_reason}"
+        )
+        finalize_issue_after_skipped_review(
+            config=context.config,
+            log=context.log,
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_title=context.issue_title,
+            issue_file=context.issue_file,
+            stage_issue_text=context.stage_issue_text,
+            lifecycle=context.lifecycle,
+            provider_request_error_message=context.provider_request_error_message,
+        )
+        return StageOutcome.skip(
+            state="review_skipped",
+            transition_stage_name="review",
+            stop_pipeline=True,
+        )
+    return StageOutcome.completed()
+
+
+def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    manifest = context.manifest
+    issue_index = context.issue_index
+    open_count = issue_open_acceptance_count(manifest, issue_index)
+    current_cycle = manifest.issue_current_cycle(issue_index)
+    max_issue_cycles = manifest.issue_max_cycles(issue_index)
+    if open_count == 0:
+        finalize_issue_after_review(
+            config=context.config,
+            log=context.log,
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_title=context.issue_title,
+            issue_file=context.issue_file,
+            stage_issue_text=context.stage_issue_text,
+            lifecycle=context.lifecycle,
+            provider_request_error_message=context.provider_request_error_message,
+        )
+        return StageOutcome.completed()
+    if current_cycle >= max_issue_cycles:
+        die(
+            issue_cycle_exhaustion_message(
+                issue_title=context.issue_title,
+                cycle_number=current_cycle,
+                max_issue_cycles=max_issue_cycles,
+                open_count=open_count,
+            ),
+            classification="issue_cycle_limit_reached",
+            issue_title=context.issue_title,
+            stage="review",
+        )
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=current_cycle + 1,
+    )
+    next_cycle = manifest.advance_issue_cycle(issue_index)
+    context.log.line(
+        "Acceptance criteria still open after review; continuing with cycle "
+        f"{next_cycle}/{max_issue_cycles}"
+    )
+    return StageOutcome.branch(
+        next_stage_name="implementation",
+        reload_issue_for_stage="implementation",
+    )
+
+
+def pipeline_stages() -> tuple[PipelineStage, ...]:
+    return (
+        PipelineStage(
+            name="implementation",
+            artifact_slug="implement",
+            runner=ModelStageRunner(
+                prompt_builder=_build_implementation_stage_prompt,
+                expected_report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
+                report_parser=parse_implementation_report,
+                report_validator=_validate_implementation_stage_report,
+                report_logger=_log_implementation_stage_report,
+                postcondition_validator=_implementation_postconditions,
+                validation_git_state="post_stage",
+                canonical_commit_git_state="post_stage",
+            ),
+            running_state="implementation_running",
+            completed_state="implementation_done",
+            run_quality_gates_after=True,
+            on_completed=_implementation_stage_outcome,
+        ),
+        PipelineStage(
+            name="review",
+            artifact_slug="review",
+            runner=ModelStageRunner(
+                prompt_builder=_build_review_stage_prompt,
+                expected_report_prefixes=REVIEW_REPORT_PREFIXES,
+                report_parser=parse_review_report,
+                report_validator=_validate_review_stage_report,
+                report_logger=_log_review_stage_report,
+                postcondition_validator=_review_postconditions,
+                validation_git_state="pre_stage",
+            ),
+            running_state="review_running",
+            completed_state="review_done",
+            requires_issue_reload=True,
+            on_completed=_review_stage_outcome,
+        ),
+    )
+
+
+def pipeline_stage_index_by_name(stage_name: str) -> int:
+    for index, stage in enumerate(pipeline_stages()):
+        if stage.name == stage_name:
+            return index
+    raise KeyError(stage_name)
 
 
 def build_stage_artifact_path(
@@ -352,11 +633,3 @@ def build_stage_artifact_path(
     if attempt_number > 1:
         name += f"-attempt-{attempt_number:02d}"
     return tmp_dir / f"{name}.{suffix}"
-
-
-def running_stage_state(spec: StageSpec) -> StageState:
-    return cast(StageState, f"{spec.name}_running")
-
-
-def completed_stage_state(spec: StageSpec) -> StageState:
-    return cast(StageState, f"{spec.name}_done")
