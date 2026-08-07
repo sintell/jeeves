@@ -73,12 +73,20 @@ def interrupt_guard(
 def build_quality_gate_artifact_path(
     tmp_dir: Path,
     iteration_number: int,
+    attempt_number: int,
     gate_index: int,
     suffix: str,
 ) -> Path:
+    attempt_segment = ""
+    if attempt_number > 1:
+        attempt_segment = f"-attempt-{attempt_number:02d}"
+    artifact_name = (
+        f"iteration-{iteration_number:03d}"
+        f"-quality-gate{attempt_segment}-{gate_index:02d}.{suffix}"
+    )
     return (
         tmp_dir
-        / f"iteration-{iteration_number:03d}-quality-gate-{gate_index:02d}.{suffix}"
+        / artifact_name
     )
 
 
@@ -286,10 +294,10 @@ def run_quality_gates(
         commands[len(recorded_results) :], start=len(recorded_results) + 1
     ):
         stdout_path = build_quality_gate_artifact_path(
-            tmp_dir, iteration_number, gate_index, "stdout"
+            tmp_dir, iteration_number, attempt_number, gate_index, "stdout"
         )
         stderr_path = build_quality_gate_artifact_path(
-            tmp_dir, iteration_number, gate_index, "stderr"
+            tmp_dir, iteration_number, attempt_number, gate_index, "stderr"
         )
         log.line(f"Quality gate {gate_index}/{len(commands)}: {command}")
         returncode, elapsed_seconds = run_quality_gate_command(

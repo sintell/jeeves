@@ -6246,6 +6246,12 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
         quality_gate_stages[1]["attempt_dir"]
         == "iteration-001-quality-gates-attempt-02"
     )
+    assert (tmp_path / "iteration-001-quality-gate-01.stdout").read_text(
+        encoding="utf-8"
+    ) == "stdout for poetry run pytest\n"
+    assert (
+        tmp_path / "iteration-001-quality-gate-attempt-02-01.stdout"
+    ).read_text(encoding="utf-8") == "stdout for poetry run pytest\n"
     assert quality_gate_stages[0]["artifacts"] == {
         "input": relative_stage_attempt_artifact(1, "quality-gates", "input.json"),
         "checkpoints": relative_stage_attempt_artifact(
@@ -6266,8 +6272,8 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
         "recovery": relative_stage_attempt_artifact(
             1, "quality-gates", "recovery.md", attempt_number=2
         ),
-        "gate_02_stdout": "iteration-001-quality-gate-01.stdout",
-        "gate_02_stderr": "iteration-001-quality-gate-01.stderr",
+        "gate_02_stdout": "iteration-001-quality-gate-attempt-02-01.stdout",
+        "gate_02_stderr": "iteration-001-quality-gate-attempt-02-01.stderr",
         "result": relative_stage_attempt_artifact(
             1, "quality-gates", "result.json", attempt_number=2
         ),
