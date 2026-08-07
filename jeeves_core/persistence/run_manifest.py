@@ -49,6 +49,8 @@ def issue_machine_status(state: str) -> str:
         "selected": "selected",
         "implementation_running": "in_progress",
         "implementation_done": "completed",
+        "quality_gates_running": "in_progress",
+        "quality_gates_done": "completed",
         "review_skipped": "completed",
         "review_running": "in_progress",
         "review_done": "reviewed",
@@ -851,17 +853,17 @@ class RunManifest:
                 "status": status,
             },
             issue_index=issue_index,
-            stage_name="implementation",
+            stage_name="quality_gates",
         )
         self._emit_artifact_event(
             issue_index=issue_index,
-            stage_name="implementation",
+            stage_name="quality_gates",
             artifact_type="quality_gate_stdout",
             path=stdout_path,
         )
         self._emit_artifact_event(
             issue_index=issue_index,
-            stage_name="implementation",
+            stage_name="quality_gates",
             artifact_type="quality_gate_stderr",
             path=stderr_path,
         )
@@ -975,6 +977,28 @@ class RunManifest:
                 artifact_type=artifact_name,
                 path=path,
             )
+        self._write()
+
+    def record_stage_artifact(
+        self,
+        issue_index: int,
+        *,
+        stage_name: str,
+        artifact_name: str,
+        artifact_path: Path,
+    ) -> None:
+        stage_entry = self._stage_entry(issue_index, stage_name)
+        self._record_stage_artifact(
+            stage_entry=stage_entry,
+            artifact_name=artifact_name,
+            artifact_path=artifact_path,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type=artifact_name,
+            path=artifact_path,
+        )
         self._write()
 
     def record_stage_finish(

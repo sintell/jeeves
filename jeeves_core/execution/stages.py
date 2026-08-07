@@ -16,6 +16,7 @@ from jeeves_core.core.observer import (
 from jeeves_core.core.reports import (
     ImplementationReport,
     ReviewReport,
+    UsageTotals,
     parse_implementation_report,
     parse_review_report,
     validate_implementation_report,
@@ -40,6 +41,7 @@ from jeeves_core.execution.prompts import (
     build_prompt,
     build_review_prompt,
 )
+from jeeves_core.execution.quality_gates import run_quality_gates
 from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
@@ -49,6 +51,8 @@ StageState = Literal[
     "selected",
     "implementation_running",
     "implementation_done",
+    "quality_gates_running",
+    "quality_gates_done",
     "review_skipped",
     "review_running",
     "review_done",
@@ -75,6 +79,18 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
         {"implementation_done", "failed", "interrupted"}
     ),
     "implementation_done": frozenset(
+        {
+            "quality_gates_running",
+            "review_skipped",
+            "review_running",
+            "failed",
+            "interrupted",
+        }
+    ),
+    "quality_gates_running": frozenset(
+        {"quality_gates_done", "failed", "interrupted"}
+    ),
+    "quality_gates_done": frozenset(
         {"review_skipped", "review_running", "failed", "interrupted"}
     ),
     "review_skipped": frozenset({"failed", "interrupted"}),
@@ -114,6 +130,8 @@ class StageRunResult:
 @dataclass(frozen=True)
 class StageDispatchContext:
     config: Config
+    log: LogWriter
+    tmp_dir: Path
     issue_work_context: IssueWorkContext
     issue_title: str
     issue_heading: str
@@ -125,6 +143,7 @@ class StageDispatchContext:
     attempt_number: int
     output_file: Path
     observer: HarnessObserver
+    interruption_is_teardown_caused: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -440,6 +459,56 @@ class ModelStageRunner:
 
 
 @dataclass(frozen=True)
+class ProceduralStageRunner:
+    input_payload_builder: Callable[[StageDispatchContext], dict[str, object]]
+    execute_fn: Callable[[StageDispatchContext], str]
+    kind: Literal["procedural"] = "procedural"
+
+    def prepare_run(
+        self, dispatch_context: StageDispatchContext, issue_text: str
+    ) -> StagePreparedRun:
+        del issue_text
+        return StagePreparedRun(
+            prompt="Procedural stage run.",
+            expected_report_prefixes=("Procedural stage completed",),
+            selected_model=None,
+            input_payload=self.input_payload_builder(dispatch_context),
+        )
+
+    def execute(
+        self,
+        *,
+        backend: AgentBackend,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult:
+        del backend, prepared_run
+        report = self.execute_fn(dispatch_context)
+        dispatch_context.output_file.write_text(report + "\n", encoding="utf-8")
+        return AgentResult(
+            returncode=0,
+            report=report,
+            usage=UsageTotals(),
+            elapsed_seconds=0.0,
+        )
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult:
+        del report_text, context
+        return StageRunResult(parsed_report={})
+
+    def report_logger(self, log: LogWriter, report: object) -> None:
+        del log, report
+
+    def postcondition_validator(
+        self, context: StageRunContext, parsed_report: object
+    ) -> list[PostconditionResult]:
+        del context, parsed_report
+        return []
+
+
+@dataclass(frozen=True)
 class PipelineStage:
     name: str
     artifact_slug: str
@@ -447,7 +516,6 @@ class PipelineStage:
     running_state: StageState
     completed_state: StageState
     requires_issue_reload: bool = False
-    run_quality_gates_after: bool = False
     before_run: Callable[[StageLoopContext], None] | None = None
     on_completed: Callable[[StageCompletionContext], StageOutcome] | None = None
 
@@ -638,6 +706,35 @@ def _review_postconditions(
 
 
 def _implementation_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    del context
+    return StageOutcome.completed()
+
+
+def _run_quality_gates_stage(dispatch_context: StageDispatchContext) -> str:
+    run_quality_gates(
+        config=dispatch_context.config,
+        log=dispatch_context.log,
+        tmp_dir=dispatch_context.tmp_dir,
+        iteration_number=dispatch_context.iteration_number,
+        issue_title=dispatch_context.issue_title,
+        manifest=dispatch_context.manifest,
+        issue_index=dispatch_context.issue_index,
+        attempt_number=dispatch_context.attempt_number,
+        interruption_is_teardown_caused=dispatch_context.interruption_is_teardown_caused,
+    )
+    commands = dispatch_context.config.runtime.quality_gates
+    if not commands:
+        return (
+            "Procedural stage completed: quality_gates skipped "
+            "(no commands configured)"
+        )
+    return (
+        "Procedural stage completed: quality_gates ran "
+        f"{len(commands)} command(s)"
+    )
+
+
+def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     manifest = context.manifest
     issue_index = context.issue_index
     implementation_commit = manifest.selected_issues[issue_index].get(
@@ -755,9 +852,31 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
             ),
             running_state="implementation_running",
             completed_state="implementation_done",
-            run_quality_gates_after=True,
             before_run=_implementation_stage_before_run,
             on_completed=_implementation_stage_outcome,
+        ),
+        PipelineStage(
+            name="quality_gates",
+            artifact_slug="quality-gates",
+            runner=ProceduralStageRunner(
+                input_payload_builder=lambda dispatch_context: {
+                    "attempt_number": dispatch_context.attempt_number,
+                    "commands": list(dispatch_context.config.runtime.quality_gates),
+                    "cycle_number": dispatch_context.manifest.issue_current_cycle(
+                        dispatch_context.issue_index
+                    ),
+                    "issue_file": str(dispatch_context.issue_file),
+                    "issue_heading": dispatch_context.issue_heading,
+                    "issue_title": dispatch_context.issue_title,
+                    "iteration_number": dispatch_context.iteration_number,
+                    "stage_kind": "procedural",
+                    "stage_name": dispatch_context.stage_name,
+                },
+                execute_fn=_run_quality_gates_stage,
+            ),
+            running_state="quality_gates_running",
+            completed_state="quality_gates_done",
+            on_completed=_quality_gates_stage_outcome,
         ),
         PipelineStage(
             name="review",

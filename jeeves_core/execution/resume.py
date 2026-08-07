@@ -143,11 +143,23 @@ def infer_resume_target(
 
     if stage_name == "implementation":
         if stage_status == "completed":
-            return "implementation_done", stage_index_by_name("review"), None, None
+            return (
+                "implementation_done",
+                stage_index_by_name("quality_gates"),
+                None,
+                None,
+            )
         return "selected", stage_index_by_name("implementation"), None, None
 
     if stage_name == "quality_gates":
-        return "implementation_done", stage_index_by_name("review"), None, None
+        if stage_status == "completed":
+            return "quality_gates_done", stage_index_by_name("review"), None, None
+        return (
+            "implementation_done",
+            stage_index_by_name("quality_gates"),
+            None,
+            None,
+        )
 
     if stage_name == "review":
         post_review_action = issue_entry.get("post_review_action")
@@ -176,7 +188,7 @@ def infer_resume_target(
                     post_review_target_cycle,
                 )
             return "review_done", stage_index_by_name("implementation"), None, None
-        return "implementation_done", stage_index_by_name("review"), None, None
+        return "quality_gates_done", stage_index_by_name("review"), None, None
 
     raise ResumeValidationError(
         "resume_unsupported_stage",

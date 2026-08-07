@@ -43,8 +43,6 @@ from jeeves_core.execution.iteration_support import (
 from jeeves_core.execution.quality_gates import (
     InterruptedRunError,
     interrupt_guard,
-    run_quality_gates_stage,
-    run_resumed_quality_gates_before_review,
     teardown_interrupt_requested,
 )
 from jeeves_core.execution.stages import (
@@ -163,6 +161,8 @@ def run_stage(
     )
     dispatch_context = StageDispatchContext(
         config=config,
+        log=log,
+        tmp_dir=tmp_dir,
         issue_work_context=issue.issue_work_context,
         issue_title=issue.issue_title,
         issue_heading=issue.issue_heading,
@@ -174,6 +174,7 @@ def run_stage(
         attempt_number=attempt_number,
         output_file=output_tmp,
         observer=observer,
+        interruption_is_teardown_caused=context.runtime.interruption_is_teardown_caused,
     )
     prepared_run = stage.runner.prepare_run(dispatch_context, issue_text)
     if persisted_result is None:
@@ -679,24 +680,6 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
             )
             return
 
-    if (
-        context.state_before_resume == "implementation_done"
-        and context.start_stage_index == context.stage_index_by_name("review")
-    ):
-        run_resumed_quality_gates_before_review(
-            config=config,
-            log=log,
-            tmp_dir=tmp_dir,
-            issue_heading=issue_heading,
-            issue_title=selected_issue_title,
-            state_machine=state_machine,
-            execution_context=stage_context.issue,
-            runtime=stage_context.runtime,
-            record_issue_failure=record_issue_failure,
-            failure_details=failure_details,
-            log_failure=log_failure,
-        )
-
     with start_acceptance_mcp_runtime(manifest, issue_index) as acceptance_mcp_runtime:
         set_acceptance_mcp_url = getattr(backend, "set_acceptance_mcp_url", None)
         if callable(set_acceptance_mcp_url):
@@ -746,20 +729,6 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             issue_work_context=issue_work_context,
                             issue_heading=issue_heading,
                         )
-                        if stage.run_quality_gates_after:
-                            run_quality_gates_stage(
-                                config=config,
-                                log=log,
-                                tmp_dir=tmp_dir,
-                                issue_heading=issue_heading,
-                                issue_title=selected_issue_title,
-                                state_machine=state_machine,
-                                execution_context=stage_context.issue,
-                                runtime=stage_context.runtime,
-                                record_issue_failure=record_issue_failure,
-                                failure_details=failure_details,
-                                log_failure=log_failure,
-                            )
                         state_machine.transition(
                             stage.completed_state, stage_name=stage.name
                         )
@@ -994,11 +963,8 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 stage_context.runtime.interruption_is_teardown_caused
                             ),
                         ) from exc
-                    except InterruptedRunError as error:
-                        if (
-                            error.stage == "quality_gates"
-                            or state_machine.state == "interrupted"
-                        ):
+                    except InterruptedRunError:
+                        if state_machine.state == "interrupted":
                             raise
                         record_interrupted_stage_if_started(
                             manifest, issue_index, stage.name
@@ -1025,10 +991,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         )
                         raise
                     except JeevesExit as error:
-                        if (
-                            error.details.stage == "quality_gates"
-                            or state_machine.state == "failed"
-                        ):
+                        if state_machine.state == "failed":
                             raise
                         record_issue_failure(
                             manifest,

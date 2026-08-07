@@ -82,6 +82,8 @@ def test_model_stage_runner_prepares_and_executes_request(tmp_path: Path) -> Non
     stage = pipeline_stages()[0]
     dispatch_context = StageDispatchContext(
         config=make_config(issue_file),
+        log=LogWriter(tmp_path / "dispatch.log"),
+        tmp_dir=tmp_path,
         issue_work_context=local_issue_work_context(issue_file),
         issue_title="Generic stages",
         issue_heading="# Issue 125: Generic stages",

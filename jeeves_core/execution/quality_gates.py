@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import IO
 
 from jeeves_core.core.config import Config
-from jeeves_core.core.errors import FailureDetails, JeevesExit, die
-from jeeves_core.execution.contexts import IssueExecutionContext, ObserverRuntimeContext
-from jeeves_core.execution.stages import IterationStateMachine
+from jeeves_core.core.errors import FailureDetails, die
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
@@ -213,21 +211,40 @@ def run_quality_gates(
     issue_title: str,
     manifest: RunManifest,
     issue_index: int,
+    attempt_number: int | None = None,
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
-    failure_details: Callable[..., FailureDetails],
-    log_failure: Callable[[LogWriter, FailureDetails], None],
+    failure_details_fn: Callable[..., FailureDetails] | None = None,
+    log_failure_fn: Callable[[LogWriter, FailureDetails], None] | None = None,
 ) -> None:
+    if failure_details_fn is None or log_failure_fn is None:
+        from jeeves_core.execution.iteration_support import (
+            failure_details as _failure_details,
+        )
+        from jeeves_core.execution.iteration_support import log_failure as _log_failure
+
+        if failure_details_fn is None:
+            failure_details_fn = _failure_details
+        if log_failure_fn is None:
+            log_failure_fn = _log_failure
+
     commands = config.runtime.quality_gates
     if not commands:
-        return
+        commands = ()
 
     cycle_number = manifest.issue_current_cycle(issue_index)
-    attempt_number = manifest.stage_attempt_count(issue_index, "quality_gates") + 1
+    if attempt_number is None:
+        attempt_number = manifest.stage_attempt_count(issue_index, "quality_gates") + 1
     quality_gate_store = StageArtifactStore.for_attempt(
         tmp_dir,
         iteration_number,
         "quality-gates",
         attempt_number=attempt_number,
+    )
+    stage_entry = manifest.latest_stage_entry_for_cycle(
+        issue_index, "quality_gates", cycle_number
+    )
+    stage_started_here = not (
+        isinstance(stage_entry, dict) and stage_entry.get("status") == "running"
     )
     recorded_results = [
         result
@@ -253,9 +270,7 @@ def run_quality_gates(
         log.line(
             f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
         )
-    if manifest.latest_stage_entry_for_cycle(
-        issue_index, "quality_gates", cycle_number
-    ) is None:
+    if stage_started_here:
         quality_gate_store.ensure_exists()
         input_path = quality_gate_store.write_json(
             "input.json",
@@ -289,6 +304,20 @@ def run_quality_gates(
                 "recovery": recovery_path,
             },
             attempt_number=attempt_number,
+        )
+    elif (
+        manifest.stage_artifact_path(issue_index, "quality_gates", "checkpoints")
+        is None
+    ):
+        quality_gate_store.ensure_exists()
+        checkpoints_path = quality_gate_store.write_text(
+            "checkpoints.jsonl", "", atomic=True
+        )
+        manifest.record_stage_artifact(
+            issue_index,
+            stage_name="quality_gates",
+            artifact_name="checkpoints",
+            artifact_path=checkpoints_path,
         )
     for gate_index, command in enumerate(
         commands[len(recorded_results) :], start=len(recorded_results) + 1
@@ -325,14 +354,14 @@ def run_quality_gates(
             f"stdout={stdout_path} stderr={stderr_path}"
         )
         if returncode != 0:
-            details = failure_details(
+            details = failure_details_fn(
                 classification="validation_failed",
                 message=f"quality gate failed: {command} (exit {returncode})",
                 issue_title=issue_title,
                 stage="quality_gates",
                 artifact_paths=(stdout_path, stderr_path),
             )
-            log_failure(log, details)
+            log_failure_fn(log, details)
             die(
                 details.message,
                 classification=details.classification,
@@ -340,215 +369,14 @@ def run_quality_gates(
                 stage=details.stage,
                 artifact_paths=details.artifact_paths,
             )
-    manifest.record_stage_finish(
-        issue_index,
-        stage_name="quality_gates",
-        status="completed",
-        returncode=0,
-        final_report_text=None,
-        parsed_report=None,
-        usage=None,
-        elapsed_seconds=None,
-    )
-
-
-def run_quality_gates_stage(
-    *,
-    config: Config,
-    log: LogWriter,
-    tmp_dir: Path,
-    issue_heading: str,
-    issue_title: str,
-    state_machine: IterationStateMachine,
-    execution_context: IssueExecutionContext,
-    runtime: ObserverRuntimeContext,
-    record_issue_failure: Callable[..., None],
-    failure_details: Callable[..., FailureDetails],
-    log_failure: Callable[[LogWriter, FailureDetails], None],
-) -> None:
-    manifest = execution_context.manifest
-    issue_index = execution_context.issue_index
-    iteration_number = execution_context.iteration_number
-    issue = execution_context.issue
-    observer = runtime.observer
-    emit_interruption_event = runtime.emit_interruption_event
-    emit_failure_event = runtime.emit_failure_event
-    assert emit_interruption_event is not None
-    assert emit_failure_event is not None
-    try:
-        run_quality_gates(
-            config=config,
-            log=log,
-            tmp_dir=tmp_dir,
-            iteration_number=iteration_number,
-            issue_title=issue_title,
-            manifest=manifest,
-            issue_index=issue_index,
-            interruption_is_teardown_caused=runtime.interruption_is_teardown_caused,
-            failure_details=failure_details,
-            log_failure=log_failure,
-        )
-    except KeyboardInterrupt as exc:
-        log_stage_interrupt(log, issue_heading=issue_heading, stage="quality_gates")
-        manifest.record_stage_interrupted(
-            issue_index,
-            stage_name="quality_gates",
-            failure_message="interrupted during quality_gates",
-        )
-        record_issue_failure(
-            manifest,
-            issue_index,
-            failure_category="interrupted",
-            failure_message="interrupted during quality_gates",
-        )
-        state_machine.transition("interrupted", stage_name="quality_gates")
-        emit_interruption_event(
-            observer=observer,
-            manifest=manifest,
-            iteration_number=iteration_number,
-            issue_file=issue.issue_file,
-            issue_work_context=state_machine.issue_work_context,
-            issue_title=issue_title,
-            stage_name="quality_gates",
-            message="interrupted during quality_gates",
-        )
-        raise InterruptedRunError(
-            issue_heading=issue_heading,
-            stage="quality_gates",
-            teardown_caused=teardown_interrupt_requested(
-                runtime.interruption_is_teardown_caused
-            ),
-        ) from exc
-    except InterruptedRunError:
-        manifest.record_stage_interrupted(
-            issue_index,
-            stage_name="quality_gates",
-            failure_message="interrupted during quality_gates",
-        )
-        record_issue_failure(
-            manifest,
-            issue_index,
-            failure_category="interrupted",
-            failure_message="interrupted during quality_gates",
-        )
-        state_machine.transition("interrupted", stage_name="quality_gates")
-        emit_interruption_event(
-            observer=observer,
-            manifest=manifest,
-            iteration_number=iteration_number,
-            issue_file=issue.issue_file,
-            issue_work_context=state_machine.issue_work_context,
-            issue_title=issue_title,
-            stage_name="quality_gates",
-            message="interrupted during quality_gates",
-        )
-        raise
-    except JeevesExit as error:
+    if stage_started_here:
         manifest.record_stage_finish(
             issue_index,
             stage_name="quality_gates",
-            status="failed",
-            returncode=None,
+            status="completed",
+            returncode=0,
             final_report_text=None,
             parsed_report=None,
             usage=None,
             elapsed_seconds=None,
-            failure_category=error.details.classification or "internal_error",
-            failure_message=error.details.message,
         )
-        record_issue_failure(
-            manifest,
-            issue_index,
-            failure_category=error.details.classification or "internal_error",
-            failure_message=error.details.message,
-        )
-        state_machine.transition("failed", stage_name="quality_gates")
-        emit_failure_event(
-            observer=observer,
-            manifest=manifest,
-            iteration_number=iteration_number,
-            issue_file=issue.issue_file,
-            issue_work_context=state_machine.issue_work_context,
-            issue_title=issue_title,
-            stage_name="quality_gates",
-            classification=error.details.classification,
-            message=error.details.message,
-            artifact_paths=error.details.artifact_paths,
-        )
-        raise
-    except SystemExit:
-        manifest.record_stage_finish(
-            issue_index,
-            stage_name="quality_gates",
-            status="failed",
-            returncode=None,
-            final_report_text=None,
-            parsed_report=None,
-            usage=None,
-            elapsed_seconds=None,
-            failure_category="internal_error",
-            failure_message="quality gates exited unexpectedly",
-        )
-        state_machine.transition("failed", stage_name="quality_gates")
-        raise
-    except Exception as error:
-        manifest.record_stage_finish(
-            issue_index,
-            stage_name="quality_gates",
-            status="failed",
-            returncode=None,
-            final_report_text=None,
-            parsed_report=None,
-            usage=None,
-            elapsed_seconds=None,
-            failure_category="internal_error",
-            failure_message=f"internal harness error: {error}",
-        )
-        record_issue_failure(
-            manifest,
-            issue_index,
-            failure_category="internal_error",
-            failure_message=f"internal harness error: {error}",
-        )
-        state_machine.transition("failed", stage_name="quality_gates")
-        emit_failure_event(
-            observer=observer,
-            manifest=manifest,
-            iteration_number=iteration_number,
-            issue_file=issue.issue_file,
-            issue_work_context=state_machine.issue_work_context,
-            issue_title=issue_title,
-            stage_name="quality_gates",
-            classification="internal_error",
-            message=f"internal harness error: {error}",
-        )
-        raise
-
-
-def run_resumed_quality_gates_before_review(
-    *,
-    config: Config,
-    log: LogWriter,
-    tmp_dir: Path,
-    issue_heading: str,
-    issue_title: str,
-    state_machine: IterationStateMachine,
-    execution_context: IssueExecutionContext,
-    runtime: ObserverRuntimeContext,
-    record_issue_failure: Callable[..., None],
-    failure_details: Callable[..., FailureDetails],
-    log_failure: Callable[[LogWriter, FailureDetails], None],
-) -> None:
-    run_quality_gates_stage(
-        config=config,
-        log=log,
-        tmp_dir=tmp_dir,
-        issue_heading=issue_heading,
-        issue_title=issue_title,
-        state_machine=state_machine,
-        execution_context=execution_context,
-        runtime=runtime,
-        record_issue_failure=record_issue_failure,
-        failure_details=failure_details,
-        log_failure=log_failure,
-    )

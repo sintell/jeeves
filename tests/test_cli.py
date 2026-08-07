@@ -54,7 +54,6 @@ from jeeves_core.core.terminal import suppress_terminal_output
 from jeeves_core.execution.agent import opencode as opencode_module
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.contexts import GitRuntimeContext
-from jeeves_core.execution.iteration_support import failure_details, log_failure
 from jeeves_core.execution.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -2080,7 +2079,7 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Add dry-run planning mode" in output
     assert f"Workfile: {issue_file}" in output
-    assert "Stages: implementation, review" in output
+    assert "Stages: implementation, quality_gates, review" in output
     assert "Iteration" not in output
     assert f"Artifact dir: {preview_dir}" in output
     assert "implementation prompt snapshot:" in output
@@ -2676,8 +2675,8 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
     assert f"Issue source ref: {issue_file}" in output
     assert "Issue title: Add resumable runs" in output
     assert "Resume iteration: 1" in output
-    assert "Resume stage: review" in output
-    assert "Stages: review" in output
+    assert "Resume stage: quality_gates" in output
+    assert "Stages: quality_gates, review" in output
 
 
 def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
@@ -4226,7 +4225,7 @@ def test_main_resume_dry_run_keeps_selected_worktree_resume_side_effect_free(
     assert f"Issue source ref: {issue_file}" in output
     assert f"Workfile: {worktree_issue_file}" in output
     assert "Resume stage: implementation" in output
-    assert "Stages: implementation, review" in output
+    assert "Stages: implementation, quality_gates, review" in output
     assert not worktree_issue_file.exists()
 
 
@@ -5351,7 +5350,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert "from=<start> to=selected" in log_text
     assert "from=selected to=implementation_running" in log_text
     assert "from=implementation_running to=implementation_done" in log_text
-    assert "from=implementation_done to=review_running" in log_text
+    assert "from=implementation_done to=quality_gates_running" in log_text
+    assert "from=quality_gates_done to=review_running" in log_text
     assert "from=review_running to=review_done" in log_text
     assert "issue_title='Isolate OpenCode backend'" in log_text
     assert f"issue_file={issue_file}" in log_text
@@ -5396,6 +5396,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "in_progress",
         "completed",
         "in_progress",
+        "completed",
+        "in_progress",
         "reviewed",
     ]
     assert issue_entry["implementation_commit"] == "abc123"
@@ -5405,7 +5407,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["budget_checks"] == []
     assert issue_entry["quality_gates"] == []
     assert issue_entry["postconditions"] == []
-    implementation_stage, review_stage = issue_entry["stages"]
+    implementation_stage, quality_gates_stage, review_stage = issue_entry["stages"]
     assert implementation_stage["stage_name"] == "implementation"
     assert implementation_stage["stage_kind"] == "model"
     assert implementation_stage["attempt_dir"] == "iteration-001-implement"
@@ -5442,6 +5444,15 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert implementation_stage["backend_return_code"] == 0
     assert implementation_stage["started_at"]
     assert implementation_stage["finished_at"]
+
+    assert quality_gates_stage["stage_name"] == "quality_gates"
+    assert quality_gates_stage["stage_kind"] == "procedural"
+    assert quality_gates_stage["attempt_dir"] == "iteration-001-quality-gates"
+    assert quality_gates_stage["selected_model"] is None
+    assert quality_gates_stage["status"] == "completed"
+    assert quality_gates_stage["backend_return_code"] == 0
+    assert quality_gates_stage["started_at"]
+    assert quality_gates_stage["finished_at"]
 
     assert review_stage["stage_name"] == "review"
     assert review_stage["stage_kind"] == "model"
@@ -5933,7 +5944,8 @@ def test_run_iteration_skips_review_without_quality_gate_commands(
     assert issue_entry["review_status"] == "skipped"
     assert issue_entry["review_skip_reason"] is not None
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
-        "implementation"
+        "implementation",
+        "quality_gates",
     ]
     issue_text_after = issue_file.read_text(encoding="utf-8")
     assert (
@@ -6058,7 +6070,8 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Quality gate 1/2: poetry run pytest" in log_text
     assert "Quality gate 2/2: poetry run mypy" in log_text
-    assert "from=implementation_done to=review_running" in log_text
+    assert "from=implementation_done to=quality_gates_running" in log_text
+    assert "from=quality_gates_done to=review_running" in log_text
     assert manifest["selected_issues"][0]["review_status"] == "completed"
 
 
@@ -6214,8 +6227,6 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
             issue_title="Durable artifacts",
             manifest=manifest,
             issue_index=issue_index,
-            failure_details=failure_details,
-            log_failure=log_failure,
         )
         manifest.advance_issue_cycle(issue_index)
         quality_gates_module.run_quality_gates(
@@ -6226,8 +6237,6 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
             issue_title="Durable artifacts",
             manifest=manifest,
             issue_index=issue_index,
-            failure_details=failure_details,
-            log_failure=log_failure,
         )
 
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
@@ -6495,7 +6504,7 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
     assert interruption_event.failure_category == "interrupted"
     assert interruption_event.failure_message == "interrupted during quality_gates"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert "from=implementation_running to=interrupted" in log_text
+    assert "from=quality_gates_running to=interrupted" in log_text
     assert "review_running" not in log_text
 
 
@@ -6888,7 +6897,7 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
     assert issue_entry["max_issue_cycles"] == 2
     assert issue_entry["remaining_issue_cycles"] == 0
     assert issue_entry["current_state"] == "review_skipped"
-    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 2]
+    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 1, 2, 2]
 
 
 def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
@@ -8306,7 +8315,8 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
     assert requests == []
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
-        "implementation"
+        "implementation",
+        "quality_gates",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
@@ -8531,7 +8541,8 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
     assert issue_entry["failure_category"] == "interrupted"
     assert issue_entry["failure_message"] == "interrupted during review"
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
-        "implementation"
+        "implementation",
+        "quality_gates",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
 
@@ -8596,7 +8607,8 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
     assert issue_entry["failure_category"] == "internal_error"
     assert issue_entry["failure_message"] == "internal harness error: boom"
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
-        "implementation"
+        "implementation",
+        "quality_gates",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
 
@@ -8872,6 +8884,10 @@ def test_main_emits_observer_events_for_successful_iteration(
             ("stage_started", "implementation", "started"),
             ("stage_finished", "implementation", "completed"),
             ("issue_state_changed", "implementation", "implementation_done"),
+            ("issue_state_changed", "quality_gates", "quality_gates_running"),
+            ("stage_started", "quality_gates", "started"),
+            ("stage_finished", "quality_gates", "completed"),
+            ("issue_state_changed", "quality_gates", "quality_gates_done"),
             ("issue_state_changed", "review", "review_running"),
             ("stage_started", "review", "started"),
             ("stage_finished", "review", "completed"),
@@ -8915,6 +8931,10 @@ def test_main_emits_observer_events_for_successful_iteration(
         "stage_started",
         "stage_finished",
         "issue_state_changed",
+        "issue_state_changed",
+        "stage_started",
+        "stage_finished",
+        "issue_state_changed",
         "session_finished",
     ]
     assert (
@@ -8930,7 +8950,8 @@ def test_main_emits_observer_events_for_successful_iteration(
         ),
     )
     assert observer.events[5].stage_name == "implementation"
-    assert observer.events[12].status == "completed"
+    assert observer.events[10].stage_name == "quality_gates"
+    assert observer.events[14].status == "completed"
 
 
 def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
@@ -9657,6 +9678,10 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
             ("stage_started", "implementation", "started"),
             ("stage_finished", "implementation", "completed"),
             ("issue_state_changed", "implementation", "implementation_done"),
+            ("issue_state_changed", "quality_gates", "quality_gates_running"),
+            ("stage_started", "quality_gates", "started"),
+            ("stage_finished", "quality_gates", "completed"),
+            ("issue_state_changed", "quality_gates", "quality_gates_done"),
             ("issue_state_changed", "review", "review_running"),
             ("stage_started", "review", "started"),
             ("stage_finished", "review", "completed"),
@@ -9693,7 +9718,11 @@ def test_tui_mode_runs_harness_in_background_and_updates_state_store(
     task = captured_store.state.tasks[0]
     assert task.issue_title == "Integrate TUI with harness runtime"
     assert task.status == "completed"
-    assert [stage.stage_name for stage in task.stages] == ["implementation", "review"]
+    assert [stage.stage_name for stage in task.stages] == [
+        "implementation",
+        "quality_gates",
+        "review",
+    ]
     assert [event.event_type for event in observer.events[:3]] == [
         "session_started",
         "planned_task_snapshot_available",
@@ -13652,7 +13681,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Quality gates already completed: 1/2" in log_text
     assert "Quality gate 2/2: poetry run mypy" in log_text
-    assert "from=implementation_done to=review_running" in log_text
+    assert "from=quality_gates_done to=review_running" in log_text
 
 
 def test_run_loop_records_failure_when_resumed_quality_gate_fails(
@@ -13799,7 +13828,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
     assert failure_event.stage_name == "quality_gates"
     assert failure_event.failure_category == "validation_failed"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert "from=implementation_done to=failed" in log_text
+    assert "from=quality_gates_running to=failed" in log_text
     assert "review_running" not in log_text
 
 
@@ -13936,7 +13965,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
     assert interruption_event.stage_name == "quality_gates"
     assert interruption_event.failure_message == "interrupted during quality_gates"
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert "from=implementation_done to=interrupted" in log_text
+    assert "from=quality_gates_running to=interrupted" in log_text
     assert "review_running" not in log_text
 
 
@@ -14255,7 +14284,7 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
     issue_entry = resumed_manifest["selected_issues"][0]
     assert issue_entry["failure_category"] == "budget_exceeded"
     assert issue_entry["budget_checks"][-1]["timing"] == "before_stage"
-    assert issue_entry["budget_checks"][-1]["stage_name"] == "review"
+    assert issue_entry["budget_checks"][-1]["stage_name"] == "quality_gates"
 
 
 def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
@@ -14495,8 +14524,8 @@ def test_validate_resume_plan_allows_detached_head_review_resume(
 
     plan = loop_module.validate_resume_plan(config, manifest)
 
-    assert plan.resume_state == "implementation_done"
-    assert plan.start_stage_index == 1
+    assert plan.resume_state == "quality_gates_done"
+    assert plan.start_stage_index == 2
 
 
 def test_main_refuses_unsafe_resume_without_starting_backend(
@@ -15002,7 +15031,7 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
         ("Reviewed issue",),
     ]
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert "from=implementation_done to=review_running" in log_text
+    assert "from=quality_gates_done to=review_running" in log_text
     assert "from=review_running to=failed" in log_text
 
 
@@ -15066,7 +15095,7 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
 
     assert [request.report_prefixes for request in requests] == [("Implemented issue",)]
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
-    assert "from=implementation_done to=review_running" in log_text
+    assert "from=quality_gates_done to=review_running" in log_text
     assert "from=review_running to=failed" in log_text
 
 
@@ -15871,6 +15900,7 @@ def test_run_iteration_passes_stage_model_override_to_backend(
     stage_entries = read_manifest(tmp_path)["selected_issues"][0]["stages"]
     assert [entry["selected_model"] for entry in stage_entries] == [
         "openai/o3",
+        None,
         "openai/gpt-5.5",
     ]
 

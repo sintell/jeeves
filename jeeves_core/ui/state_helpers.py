@@ -197,6 +197,8 @@ def _task_status_for_issue_state(state: str | None) -> TaskStatus | None:
         "selected",
         "implementation_running",
         "implementation_done",
+        "quality_gates_running",
+        "quality_gates_done",
         "review_running",
     }:
         return "in_progress"
@@ -301,4 +303,10 @@ def _timeline_todos(value: object) -> tuple[AgentTodoItem, ...]:
 
 
 def _should_refresh_acceptance_for_issue_state(state: str | None) -> bool:
-    return state in {"implementation_done", "review_done", "failed", "interrupted"}
+    return state in {
+        "implementation_done",
+        "quality_gates_done",
+        "review_done",
+        "failed",
+        "interrupted",
+    }
