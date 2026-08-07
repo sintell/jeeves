@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -1795,6 +1796,159 @@ def test_issue_file_refresh_does_not_override_persisted_acceptance_state(
             origin="model_update",
             state="active",
         ),
+    )
+
+
+def test_issue_state_refresh_reads_updated_persisted_acceptance_from_manifest(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    issue_file = tmp_path / "110-persisted.md"
+    issue_file.write_text(
+        "# Issue 110: Persisted acceptance wins\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Markdown fallback item\n",
+        encoding="utf-8",
+    )
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest_path = artifact_dir / "run-manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "run-persisted-win",
+                "selected_issues": [
+                    {
+                        "issue_file": str(issue_file),
+                        "issue_title": "Persisted acceptance wins",
+                        "issue_heading": "# Issue 110: Persisted acceptance wins",
+                        "acceptance_state": [
+                            {
+                                "id": "ac-0001",
+                                "text": "Persisted acceptance item",
+                                "checked": True,
+                                "kind": "implementation",
+                                "origin": "model_update",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    store.state.manifest_path = manifest_path
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Persisted acceptance wins",
+            issue_heading="# Issue 110: Persisted acceptance wins",
+            status="selected",
+        )
+    )
+    task = store.state.tasks[0]
+    task.has_persisted_acceptance_state = True
+
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Persisted acceptance wins",
+            issue_heading="# Issue 110: Persisted acceptance wins",
+            status="review_done",
+        )
+    )
+
+    assert task.acceptance_completed == 1
+    assert task.acceptance_total == 1
+    assert task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Persisted acceptance item", checked=True),
+    )
+
+
+def test_planned_snapshot_refresh_updates_preserved_completed_task_from_manifest(
+    tmp_path: Path,
+) -> None:
+    store = TuiSessionStateStore()
+    completed_issue = tmp_path / "110-completed.md"
+    next_issue = tmp_path / "111-next.md"
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest_path = artifact_dir / "run-manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "run-completed-refresh",
+                "selected_issues": [
+                    {
+                        "issue_file": str(completed_issue),
+                        "issue_title": "Completed task",
+                        "issue_heading": "# Issue 110: Completed task",
+                        "current_state": "review_done",
+                        "acceptance_state": [
+                            {
+                                "id": "ac-0001",
+                                "text": "Persisted completion",
+                                "checked": True,
+                                "kind": "implementation",
+                                "origin": "model_update",
+                                "state": "active",
+                            }
+                        ],
+                        "status_history": [
+                            {"recorded_at": "2026-07-26T12:00:01+00:00"}
+                        ],
+                        "stages": [],
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    store.state.manifest_path = manifest_path
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=completed_issue,
+            issue_title="Completed task",
+            issue_heading="# Issue 110: Completed task",
+            status="review_done",
+        )
+    )
+
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=next_issue,
+                    issue_title="Next task",
+                    issue_heading="# Issue 111: Next task",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=1,
+                    acceptance_criteria_items=(
+                        AcceptanceCriterionItem(text="Next item", checked=False),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    completed_task = next(
+        task for task in store.state.tasks if task.issue_title == "Completed task"
+    )
+    assert completed_task.acceptance_completed == 1
+    assert completed_task.acceptance_total == 1
+    assert completed_task.acceptance_criteria_items == (
+        AcceptanceCriterionItem(text="Persisted completion", checked=True),
     )
 
 

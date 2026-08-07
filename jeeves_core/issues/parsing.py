@@ -8,6 +8,7 @@ from jeeves_core.issues.acceptance import (
     is_terminal_issue_status,
 )
 from jeeves_core.issues.models import IssueSection
+from jeeves_core.issues.results import RESULTS_BLOCK_START
 
 ISSUE_HEADING_PATTERN = re.compile(r"^#{1,2}\s+Issue\s+(?P<native_id>[^:]+):")
 SYNTHETIC_ACCEPTANCE_TEXT = "Resolve the issue described by the source ticket."
@@ -135,8 +136,11 @@ def _build_issue_section(title: str, body_lines: list[str]) -> IssueSection:
     acceptance_open_review_count = 0
     has_open_acceptance = False
     has_open_review_acceptance = False
+    has_completion_publication = False
 
     for line in body_lines:
+        if RESULTS_BLOCK_START in line:
+            has_completion_publication = True
         if line.startswith("- **Status**:"):
             status = line.split(":", 1)[1].strip()
         if line.startswith("- **Priority**:"):
@@ -183,6 +187,7 @@ def _build_issue_section(title: str, body_lines: list[str]) -> IssueSection:
         acceptance_open_review_count=acceptance_open_review_count,
         has_open_acceptance=has_open_acceptance,
         has_open_review_acceptance=has_open_review_acceptance,
+        has_completion_publication=has_completion_publication,
     )
 
 
@@ -220,6 +225,8 @@ def parse_issue_text(issue_text: str) -> IssueSection:
 
 
 def is_actionable_issue_section(section: IssueSection) -> bool:
+    if section.has_completion_publication and not section.has_open_review_acceptance:
+        return False
     is_terminal = (
         section.status is not None and is_terminal_issue_status(section.status)
     )

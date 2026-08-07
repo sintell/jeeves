@@ -51,7 +51,7 @@ from jeeves_core.persistence.runlog import LogWriter
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
-JEEVES_ACCEPTANCE_MCP_NAME = "jeeves-acceptance-state"
+JEEVES_ACCEPTANCE_MCP_NAME = "acceptance"
 
 
 def build_opencode_server_command() -> list[str]:
@@ -105,6 +105,7 @@ def build_opencode_config_content(
         merged_mcp.update(existing_mcp)
 
     merged_mcp[JEEVES_ACCEPTANCE_MCP_NAME] = {
+        "enabled": True,
         "type": "remote",
         "url": acceptance_mcp_url,
     }

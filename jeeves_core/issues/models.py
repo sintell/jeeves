@@ -296,6 +296,7 @@ class IssueSection:
     acceptance_open_review_count: int
     has_open_acceptance: bool
     has_open_review_acceptance: bool
+    has_completion_publication: bool = False
 
     @property
     def text(self) -> str:

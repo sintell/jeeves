@@ -175,6 +175,30 @@ def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> N
     )
 
 
+def test_implementation_and_review_prompts_reference_exposed_acceptance_tool_names(
+    tmp_path: Path,
+) -> None:
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
+
+    issue_file = tmp_path / "issues.md"
+    issue_text = "# Issue 7: Prompt split\n"
+
+    implementation_prompt = build_prompt(
+        DEFAULT_INSTRUCTIONS,
+        local_issue_work_context(issue_file),
+        issue_text,
+    )
+    review_prompt = build_review_prompt(
+        local_issue_work_context(issue_file), issue_text
+    )
+
+    for prompt in (implementation_prompt, review_prompt):
+        assert "acceptance_list" in prompt
+        assert "acceptance_summary" in prompt
+        assert "acceptance_add" in prompt
+        assert "jeeves-acceptance-state" not in prompt
+
+
 def test_build_prompt_keeps_local_issue_file_path_text_when_workfile_resolves_absolute(
     tmp_path: Path, monkeypatch
 ) -> None:

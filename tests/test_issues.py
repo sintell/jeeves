@@ -187,16 +187,16 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
 
         tools = await server.list_tools()
         assert {tool.name for tool in tools} == {
-            "acceptance_list",
-            "acceptance_add",
-            "acceptance_complete",
-            "acceptance_reopen",
-            "acceptance_drop",
-            "acceptance_summary",
+            "list",
+            "add",
+            "complete",
+            "reopen",
+            "drop",
+            "summary",
         }
 
         added = await server.call_tool(
-            "acceptance_add",
+            "add",
             {"text": "[Review note] Keep tool responses compact"},
         )
         assert structured_content(added) == {
@@ -207,10 +207,7 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
             "state": "active",
         }
 
-        completed = await server.call_tool(
-            "acceptance_complete",
-            {"criterion_id": "ac-0001"},
-        )
+        completed = await server.call_tool("complete", {"criterion_id": "ac-0001"})
         assert structured_content(completed) == {
             "id": "ac-0001",
             "text": "Ship HTTP MCP server",
@@ -219,10 +216,7 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
             "state": "active",
         }
 
-        reopened = await server.call_tool(
-            "acceptance_reopen",
-            {"criterion_id": "ac-0001"},
-        )
+        reopened = await server.call_tool("reopen", {"criterion_id": "ac-0001"})
         assert structured_content(reopened) == {
             "id": "ac-0001",
             "text": "Ship HTTP MCP server",
@@ -231,10 +225,7 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
             "state": "active",
         }
 
-        dropped = await server.call_tool(
-            "acceptance_drop",
-            {"criterion_id": "ac-0002"},
-        )
+        dropped = await server.call_tool("drop", {"criterion_id": "ac-0002"})
         assert structured_content(dropped) == {
             "id": "ac-0002",
             "text": "Keep updates persisted in harness state",
@@ -243,7 +234,7 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
             "state": "dropped",
         }
 
-        listed = await server.call_tool("acceptance_list", {})
+        listed = await server.call_tool("list", {})
         assert structured_content(listed) == {
             "items": [
                 {
@@ -270,7 +261,7 @@ def test_acceptance_mcp_tools_mutate_persisted_manifest_state(tmp_path: Path) ->
             ]
         }
 
-        summary = await server.call_tool("acceptance_summary", {})
+        summary = await server.call_tool("summary", {})
         assert structured_content(summary) == {
             "total": 2,
             "completed": 0,
@@ -1660,6 +1651,37 @@ def test_publish_local_issue_result_adds_managed_results_block_once(
     assert "Implementation commit: `abc123`" in updated
     assert updated.count(RESULTS_BLOCK_START) == 1
     assert updated.count(RESULTS_BLOCK_END) == 1
+
+
+def test_find_next_issue_skips_completed_local_issue_with_published_result(
+    tmp_path: Path,
+) -> None:
+    issue_file = write_issue_file(
+        tmp_path / "104-local.md",
+        """
+        # Issue 104: Local publication
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Publish summary
+        """,
+    )
+    publish_local_issue_result(
+        issue_file,
+        issue_heading="# Issue 104: Local publication",
+        publication=CompletionPublication(
+            task_key="abc123",
+            implementation_commit="abc123",
+            quality_gates="pytest",
+            assumptions="none",
+            follow_up="none",
+            review_findings="none",
+            review_notes="none",
+        ),
+    )
+
+    assert find_next_issue(IssueSourceConfig(issue_file, None)) is None
+    assert planned_issue_snapshot(IssueSourceConfig(issue_file, None)) == ()
 
 
 def test_remote_issue_matches_labels_requires_all_eligibility_labels() -> None:

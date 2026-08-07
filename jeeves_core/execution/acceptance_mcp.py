@@ -116,7 +116,7 @@ def build_acceptance_mcp_server(
     service: ManifestAcceptanceStateService,
 ) -> MCPServer[Any]:
     server: MCPServer[Any] = MCPServer(
-        name="jeeves-acceptance-state",
+        name="acceptance",
         title="Jeeves acceptance state",
         instructions=(
             "Compact acceptance-state tools backed by persisted harness records."
@@ -124,42 +124,42 @@ def build_acceptance_mcp_server(
     )
 
     @server.tool(
-        name="acceptance_list",
+        name="list",
         description="List persisted acceptance records.",
     )
-    def acceptance_list() -> dict[str, object]:
+    def list_records() -> dict[str, object]:
         return service.list()
 
-    @server.tool(name="acceptance_add", description="Add persisted acceptance record.")
-    def acceptance_add(text: str) -> dict[str, object]:
+    @server.tool(name="add", description="Add persisted acceptance record.")
+    def add_record(text: str) -> dict[str, object]:
         return service.add(text=text)
 
     @server.tool(
-        name="acceptance_complete",
+        name="complete",
         description="Mark persisted acceptance record complete.",
     )
-    def acceptance_complete(criterion_id: str) -> dict[str, object]:
+    def complete_record(criterion_id: str) -> dict[str, object]:
         return service.complete(criterion_id=criterion_id)
 
     @server.tool(
-        name="acceptance_reopen",
+        name="reopen",
         description="Reopen persisted acceptance record.",
     )
-    def acceptance_reopen(criterion_id: str) -> dict[str, object]:
+    def reopen_record(criterion_id: str) -> dict[str, object]:
         return service.reopen(criterion_id=criterion_id)
 
     @server.tool(
-        name="acceptance_drop",
+        name="drop",
         description="Drop persisted acceptance record.",
     )
-    def acceptance_drop(criterion_id: str) -> dict[str, object]:
+    def drop_record(criterion_id: str) -> dict[str, object]:
         return service.drop(criterion_id=criterion_id)
 
     @server.tool(
-        name="acceptance_summary",
+        name="summary",
         description="Summarize persisted acceptance records.",
     )
-    def acceptance_summary() -> dict[str, int]:
+    def summarize_records() -> dict[str, int]:
         return service.summary()
 
     return server

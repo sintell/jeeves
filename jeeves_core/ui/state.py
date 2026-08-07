@@ -785,6 +785,7 @@ class TuiSessionStateStore:
                 continue
             if task.status not in {"in_progress", "completed", "failed", "interrupted"}:
                 continue
+            self._refresh_task_acceptance_from_manifest(task)
             tasks.append(task)
 
         self.state.tasks = tasks
@@ -1215,6 +1216,7 @@ class TuiSessionStateStore:
         overwrite_empty_only: bool = False,
     ) -> None:
         if task.has_persisted_acceptance_state:
+            self._refresh_task_acceptance_from_manifest(task)
             return
         if overwrite_empty_only and task.acceptance_criteria_items:
             return
@@ -1247,6 +1249,90 @@ class TuiSessionStateStore:
         task.acceptance_criteria_items = section.acceptance_criteria_items
         task.acceptance_completed = section.acceptance_completed_count
         task.acceptance_total = section.acceptance_total_count
+
+    def _refresh_task_acceptance_from_manifest(self, task: TuiTaskState) -> None:
+        manifest_path = self.state.manifest_path
+        if manifest_path is None:
+            return
+        try:
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        issue_entry = self._manifest_issue_entry_for_task(
+            task, manifest_data, manifest_path.parent
+        )
+        if issue_entry is None:
+            return
+        acceptance_records = _acceptance_records_from_mapping_list(issue_entry)
+        has_persisted_acceptance_state = _has_persisted_acceptance_state(issue_entry)
+        if not has_persisted_acceptance_state and not acceptance_records:
+            return
+        acceptance_items = _acceptance_items_from_mapping_list(issue_entry)
+        acceptance_completed, acceptance_total = _acceptance_counts(acceptance_items)
+        task.acceptance_records = acceptance_records
+        task.has_persisted_acceptance_state = has_persisted_acceptance_state
+        task.acceptance_criteria_items = acceptance_items
+        task.acceptance_completed = acceptance_completed
+        task.acceptance_total = acceptance_total
+        task.acceptance_issue_status = (
+            issue_entry.get("acceptance_issue_status")
+            if isinstance(issue_entry.get("acceptance_issue_status"), str)
+            else None
+        )
+        task.current_issue_cycle = _mapping_int(issue_entry, "current_issue_cycle")
+        task.max_issue_cycles = _mapping_int(issue_entry, "max_issue_cycles")
+        task.remaining_issue_cycles = _mapping_int(
+            issue_entry, "remaining_issue_cycles"
+        )
+        task.post_review_action = (
+            issue_entry.get("post_review_action")
+            if isinstance(issue_entry.get("post_review_action"), str)
+            else None
+        )
+        task.post_review_target_cycle = _mapping_int(
+            issue_entry, "post_review_target_cycle"
+        )
+
+    def _manifest_issue_entry_for_task(
+        self,
+        task: TuiTaskState,
+        manifest_data: dict[str, Any],
+        artifact_dir: Path,
+    ) -> dict[str, Any] | None:
+        selected_issues = manifest_data.get("selected_issues")
+        if not isinstance(selected_issues, list):
+            return None
+        task_paths = {path.resolve() for path in self._task_issue_files(task)}
+        for issue_entry in selected_issues:
+            if not isinstance(issue_entry, dict):
+                continue
+            provider_issue_id = issue_entry.get("provider_issue_id")
+            if (
+                task.provider_issue_id is not None
+                and isinstance(provider_issue_id, str)
+                and provider_issue_id == task.provider_issue_id
+            ):
+                return issue_entry
+            issue_paths = {
+                path.resolve()
+                for path in _manifest_issue_file_candidates(artifact_dir, issue_entry)
+            }
+            issue_heading = issue_entry.get("issue_heading")
+            if (
+                isinstance(issue_heading, str)
+                and task.issue_heading is not None
+                and issue_heading == task.issue_heading
+                and (not task_paths or task_paths & issue_paths)
+            ):
+                return issue_entry
+            issue_title = issue_entry.get("issue_title")
+            if (
+                isinstance(issue_title, str)
+                and issue_title == task.issue_title
+                and (not task_paths or task_paths & issue_paths)
+            ):
+                return issue_entry
+        return None
 
     def _refresh_usage_totals(self) -> None:
         for task in self.state.tasks:

@@ -93,7 +93,8 @@ def test_build_opencode_config_content_injects_selected_model_and_remote_mcp() -
         "$schema": "https://opencode.ai/config.json",
         "model": "openai/gpt-5.4",
         "mcp": {
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             }
@@ -130,7 +131,8 @@ def test_build_opencode_config_content_merges_existing_inline_mcp_servers() -> N
                 "type": "remote",
                 "url": "https://repo.example.test/mcp",
             },
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             },
@@ -151,7 +153,8 @@ def test_build_opencode_config_content_ignores_malformed_inline_config() -> None
         "$schema": "https://opencode.ai/config.json",
         "model": "openai/gpt-5.4",
         "mcp": {
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             }
@@ -558,7 +561,8 @@ def test_runner_sets_opencode_config_content_for_subprocess(
         "$schema": "https://opencode.ai/config.json",
         "model": "openai/gpt-5.4",
         "mcp": {
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             }
@@ -719,7 +723,8 @@ def test_runner_merges_inherited_opencode_config_content_for_subprocess(
                 "type": "remote",
                 "url": "https://repo.example.test/mcp",
             },
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             },
@@ -790,7 +795,8 @@ def test_runner_ignores_malformed_inherited_opencode_config_content_for_subproce
         "$schema": "https://opencode.ai/config.json",
         "model": "openai/gpt-5.4",
         "mcp": {
-            "jeeves-acceptance-state": {
+            "acceptance": {
+                "enabled": True,
                 "type": "remote",
                 "url": "http://127.0.0.1:8765/mcp",
             }
