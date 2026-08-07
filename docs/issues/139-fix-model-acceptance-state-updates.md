@@ -1,0 +1,21 @@
+# Issue 139: Fix model acceptance state updates
+
+- **Type**: Bug
+- **Status**: Open
+- **Priority**: Next
+- **Problem**: Models are instructed to update harness-owned acceptance state with tools named `acceptance_list`, `acceptance_complete`, and related `acceptance_*` names, but OpenCode prefixes MCP tools with the configured MCP server name. Jeeves currently registers the server as `jeeves-acceptance-state` while the raw MCP tools are also named `acceptance_*`, so the tool names visible to the model likely do not match the prompt contract. As a result, successful task runs can leave persisted acceptance records unchecked, making every criterion appear open after the task is done. TUI/local views can also stay stale because MCP mutations write the manifest without a direct observer refresh.
+- **What to build**: Align the injected OpenCode MCP server/tool naming with the prompt-documented `acceptance_*` tool names, refresh UI state from persisted manifest acceptance records after MCP mutations, and make completed local Markdown issues stop looking open in future issue selection.
+- **Action plan**: Rename the configured OpenCode MCP server to `acceptance`, rename the raw MCP tools to compact names such as `list`, `add`, `complete`, `reopen`, `drop`, and `summary`, and keep prompt-facing names exposed by OpenCode as `acceptance_list`, `acceptance_add`, `acceptance_complete`, `acceptance_reopen`, `acceptance_drop`, and `acceptance_summary`. Add `enabled: true` to injected MCP config. Add focused tests for config payloads, MCP server tool names, and rendered prompt/tool-name consistency. Add a manifest-backed TUI refresh path so acceptance records update from `acceptance_state` after acceptance MCP tool use, stage completion, issue-state transitions, and completed/current task preservation. For local Markdown providers, update completion publication/finalization so completed issues no longer remain selectable from unchecked markdown-only acceptance criteria.
+- **Acceptance criteria**:
+  - [ ] OpenCode-injected MCP config registers the server under a name that exposes prompt-documented `acceptance_*` tool names.
+  - [ ] Raw MCP server tests cover compact tool names and prove manifest `acceptance_state` still mutates correctly.
+  - [ ] Prompt-contract tests assert implementation and review prompts reference tool names that match the OpenCode-exposed MCP names.
+  - [ ] Injected MCP config includes `enabled: true` while preserving unrelated existing MCP config.
+  - [ ] TUI state refreshes persisted acceptance records from the manifest after acceptance MCP mutations without falling back to stale markdown when structured state exists.
+  - [ ] Completed/current TUI tasks keep acceptance counts synced from manifest even when they no longer appear in planned snapshots.
+  - [ ] Local Markdown issue finalization prevents completed issues from being selected again solely because source markdown checkboxes remain unchecked.
+  - [ ] Regression coverage demonstrates a task whose persisted acceptance records are completed no longer appears as all-open after success.
+  - [ ] `poetry run pytest tests/test_issues.py tests/test_opencode_runner.py tests/test_prompts.py tests/test_tui_state.py tests/test_cli.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add a new general-purpose harness MCP API. Do not change acceptance-state storage schema beyond what is required for tool-name alignment and refresh. Do not redesign TUI acceptance rendering.
