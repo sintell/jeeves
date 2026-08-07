@@ -3571,6 +3571,17 @@ def test_validate_resume_plan_allows_owned_issue_file_dirty_for_review_follow_up
         + "- **Results**: Review queued follow-up cycle.\n",
         encoding="utf-8",
     )
+    review_issue_snapshot = artifact_dir / "review-issue_workfile.md"
+    review_issue_snapshot.write_text(
+        issue_file.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    manifest.record_stage_artifact(
+        issue_index,
+        stage_name="review",
+        artifact_name="issue_workfile",
+        artifact_path=review_issue_snapshot,
+    )
     config = Config(
         issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
         runtime=RuntimeConfig(
@@ -3587,6 +3598,156 @@ def test_validate_resume_plan_allows_owned_issue_file_dirty_for_review_follow_up
     assert plan.resume_state == "review_done"
     assert plan.post_review_action == "advance_cycle"
     assert plan.start_stage_index == loop_module.stage_index_by_name("implementation")
+
+
+def test_validate_resume_plan_refuses_manual_issue_file_dirty_for_review_follow_up(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "config", "user.name", "Jeeves Tests")
+    git(tmp_path, "config", "user.email", "jeeves@example.com")
+    git(tmp_path, "config", "commit.gpgsign", "false")
+    (tmp_path / "README.md").write_text("# repo\n", encoding="utf-8")
+    issue_file = tmp_path / "073-issue.md"
+    issue_file.write_text(
+        "\n".join(
+            [
+                "# Issue 73: Resume follow up cycle manual edit",
+                "- **Status**: Open",
+                "- **Acceptance criteria**:",
+                "  - [x] Original task",
+                "  - [ ] [Review note] Follow up in another cycle",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    git(tmp_path, "add", "README.md", issue_file.name)
+    git(tmp_path, "commit", "-m", "seed")
+    head_commit = git(tmp_path, "rev-parse", "HEAD")
+
+    artifact_dir = (
+        tmp_path.parent / f"{tmp_path.name}-resume-follow-up-manual-artifacts"
+    )
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=["--resume", str(artifact_dir / "run-manifest.json")],
+        repository_root=tmp_path,
+    )
+    parsed_issue = parse_issue_text(issue_file.read_text(encoding="utf-8"))
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Resume follow up cycle manual edit",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=head_commit,
+        base_branch="main",
+        base_commit=head_commit,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+        max_issue_cycles=3,
+    )
+    implementation_prompt_path = artifact_dir / "iteration-001-implement.prompt.md"
+    implementation_output_path = artifact_dir / "iteration-001-implement.output"
+    implementation_prompt_path.write_text("prompt", encoding="utf-8")
+    implementation_output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt_path,
+        raw_output=implementation_output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Resume follow up cycle manual edit",
+                branch="main",
+                commit=head_commit,
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    prompt_path = artifact_dir / "iteration-001-review.prompt.md"
+    output_path = artifact_dir / "iteration-001-review.output"
+    prompt_path.write_text("prompt", encoding="utf-8")
+    output_path.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=prompt_path,
+        raw_output=output_path,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_review_report(
+            review_report_text(
+                "Resume follow up cycle manual edit",
+                commit=head_commit,
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.selected_issues[issue_index]["implementation_branch"] = "main"
+    manifest.selected_issues[issue_index]["implementation_commit"] = head_commit
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+
+    issue_file.write_text(
+        issue_file.read_text(encoding="utf-8")
+        + "- **Results**: Review queued follow-up cycle.\n",
+        encoding="utf-8",
+    )
+    review_issue_snapshot = artifact_dir / "review-issue_workfile.md"
+    review_issue_snapshot.write_text(
+        issue_file.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    manifest.record_stage_artifact(
+        issue_index,
+        stage_name="review",
+        artifact_name="issue_workfile",
+        artifact_path=review_issue_snapshot,
+    )
+    issue_file.write_text(
+        issue_file.read_text(encoding="utf-8") + "Manual note outside harness.\n",
+        encoding="utf-8",
+    )
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(
+            iterations=1,
+            keep_temp=True,
+            resume_manifest=manifest.path,
+            max_issue_cycles=3,
+        ),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    with pytest.raises(JeevesExit) as excinfo:
+        loop_module.validate_resume_plan(config, manifest)
+
+    assert excinfo.value.details.classification == "dirty_worktree"
+    assert issue_file.name in excinfo.value.details.message
 
 
 def test_auto_resume_startup_releases_lock_after_completed_recovery(
@@ -5669,6 +5830,9 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "parsed_report": relative_stage_attempt_artifact(
             1, "implement", "parsed-report.json"
         ),
+        "issue_workfile": relative_stage_attempt_artifact(
+            1, "implement", "issue_workfile.md"
+        ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
     }
     assert implementation_stage["selected_model"] == "openai/gpt-5.4"
@@ -5712,6 +5876,9 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         ),
         "parsed_report": relative_stage_attempt_artifact(
             1, "review", "parsed-report.json"
+        ),
+        "issue_workfile": relative_stage_attempt_artifact(
+            1, "review", "issue_workfile.md"
         ),
         "result": relative_stage_attempt_artifact(1, "review", "result.json"),
     }

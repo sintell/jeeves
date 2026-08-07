@@ -5,8 +5,8 @@
 - **Blocked by**: Issue 123, Issue 127
 - **Problem**: Automatic commit and per-atomic-task execution are unsafe unless Jeeves can prove the working tree starts clean and later changes belong to the current task. Without this, Jeeves could review or commit unrelated user changes, especially outside isolated worktrees.
 - **What to build**: Add a git safety service that validates a clean worktree before task work starts, records task base git state, tracks changed files produced by a stage, and fails clearly when unexpected dirty state appears.
-- **Action plan**: Keep clean-tree refusal at task start and resume, but allow owned issue-file dirtiness when review advances same issue into another implementation cycle; cover resume and in-loop follow-up paths, then rerun pytest, ruff, and mypy.
-- **Results**: Added owned-dirty-path handling so review-created issue-file edits can advance into next implementation cycle without weakening initial clean-tree refusal, while still rejecting unrelated dirty entries. Added regression coverage for resume and in-loop advance-cycle flows, plus full `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` passes.
+- **Action plan**: Replace path-only advance-cycle dirty-issue allowance with manifest-backed issue-file snapshot ownership, enforce it in resume and in-loop implementation checks, add regression tests for owned vs manual issue-file edits, then rerun pytest, ruff, and mypy.
+- **Results**: Added owned-dirty-path handling so review-created issue-file edits can advance into next implementation cycle without weakening initial clean-tree refusal, while still rejecting unrelated dirty entries. Added regression coverage for resume and in-loop advance-cycle flows, plus full `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` passes. Review fix: advance-cycle issue-file dirtiness now requires a recorded review-stage issue snapshot that exactly matches the current dirty file, so manual edits on the same path no longer bypass clean-tree refusal during resume or next-cycle implementation.
 - **Decomposition check**: This issue adds safety primitives and enforcement around the existing pipeline only. It does not change implementation reports, review semantics, or create commits.
 - **Nuances**: The clean-tree rule should apply before each atomic task starts and before implementation begins. The service should record base branch, base commit, worktree status, and changed-file snapshots in the manifest or stage result. Failure classification should be explicit, such as `dirty_worktree` or `unexpected_worktree_changes`. Do not auto-stash, reset, or discard changes.
 - **Acceptance criteria**:
@@ -20,4 +20,5 @@
   - [ ] `poetry run pytest` passes.
   - [ ] `poetry run ruff check .` passes.
   - [ ] `poetry run mypy` passes.
+  - [ ] [Review note] Restrict advance-cycle dirty-issue-file allowance to harness-owned edits, not any modification on the same path.
 - **Non-goals**: Do not add commit creation. Do not change review to inspect working diffs yet. Do not implement task groups in this issue.

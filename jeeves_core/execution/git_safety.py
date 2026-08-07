@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jeeves_core.core.errors import die
+from jeeves_core.persistence.run_manifest import RunManifest
+
+ISSUE_WORKFILE_SNAPSHOT_ARTIFACT = "issue_workfile"
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,55 @@ def allowed_dirty_issue_paths(issue_entry: Mapping[str, object]) -> tuple[str, .
         if isinstance(value, str) and value and value not in paths:
             paths.append(value)
     return tuple(paths)
+
+
+def _matching_snapshot_paths(
+    raw_path: str,
+    *,
+    repository_root: Path,
+    cwd: Path,
+    snapshot_path: Path,
+) -> bool:
+    path = Path(raw_path)
+    candidates: list[Path] = []
+    if path.is_absolute():
+        candidates.append(path)
+    else:
+        candidates.extend((repository_root / path, cwd / path))
+    snapshot_text = snapshot_path.read_text(encoding="utf-8")
+    for candidate in candidates:
+        try:
+            if candidate.read_text(encoding="utf-8") == snapshot_text:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def owned_dirty_issue_paths(manifest: RunManifest, issue_index: int) -> tuple[str, ...]:
+    if manifest.issue_post_review_action(issue_index) != "advance_cycle":
+        return ()
+    issue_entry = manifest.selected_issues[issue_index]
+    allowed_paths = allowed_dirty_issue_paths(issue_entry)
+    if not allowed_paths:
+        return ()
+    snapshot_path = manifest.stage_artifact_path(
+        issue_index,
+        "review",
+        ISSUE_WORKFILE_SNAPSHOT_ARTIFACT,
+    )
+    if snapshot_path is None or not snapshot_path.is_file():
+        return ()
+    return tuple(
+        raw_path
+        for raw_path in allowed_paths
+        if _matching_snapshot_paths(
+            raw_path,
+            repository_root=manifest.repository_root,
+            cwd=manifest.execution_cwd,
+            snapshot_path=snapshot_path,
+        )
+    )
 
 
 def _read_git_value(repository_root: Path, cwd: Path, args: list[str]) -> str:

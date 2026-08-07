@@ -477,6 +477,16 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
     manifest.selected_issues[issue_index]["implementation_branch"] = "main"
     manifest.selected_issues[issue_index]["implementation_commit"] = head_commit
     manifest.record_issue_state(issue_index, "review_done")
+    review_prompt = artifact_dir / "review.prompt.md"
+    review_output = artifact_dir / "review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
     manifest.record_post_review_action(
         issue_index,
         action="advance_cycle",
@@ -485,6 +495,17 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
     issue_file.write_text(
         issue_text + "- **Results**: Review requested another cycle.\n",
         encoding="utf-8",
+    )
+    review_issue_snapshot = artifact_dir / "review-issue_workfile.md"
+    review_issue_snapshot.write_text(
+        issue_file.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    manifest.record_stage_artifact(
+        issue_index,
+        stage_name="review",
+        artifact_name="issue_workfile",
+        artifact_path=review_issue_snapshot,
     )
 
     class StopAfterImplementationBackend:
@@ -565,3 +586,152 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
     assert backend.calls == 1
     assert exc_info.value.details.classification == "dirty_worktree"
     assert "git worktree dirty before quality_gates" in exc_info.value.details.message
+
+
+def test_advance_cycle_refuses_manual_issue_file_dirty_before_next_implementation(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "docs" / "issues" / "130-follow-up-manual.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_text = (
+        "# Issue 130: Follow up cycle manual edit\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Base task\n"
+        "  - [ ] [Review note] Follow up in another cycle\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    head_commit = git(repo, "rev-parse", "HEAD")
+
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Follow up cycle manual edit",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=head_commit,
+        base_branch="main",
+        base_commit=head_commit,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+        max_issue_cycles=3,
+    )
+    manifest.selected_issues[issue_index]["implementation_branch"] = "main"
+    manifest.selected_issues[issue_index]["implementation_commit"] = head_commit
+    manifest.record_issue_state(issue_index, "review_done")
+    review_prompt = artifact_dir / "review.prompt.md"
+    review_output = artifact_dir / "review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+    issue_file.write_text(
+        issue_text + "- **Results**: Review requested another cycle.\n",
+        encoding="utf-8",
+    )
+    review_issue_snapshot = artifact_dir / "review-issue_workfile.md"
+    review_issue_snapshot.write_text(
+        issue_file.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    manifest.record_stage_artifact(
+        issue_index,
+        stage_name="review",
+        artifact_name="issue_workfile",
+        artifact_path=review_issue_snapshot,
+    )
+    issue_file.write_text(
+        issue_file.read_text(encoding="utf-8") + "Manual note outside harness.\n",
+        encoding="utf-8",
+    )
+
+    class UnexpectedBackend:
+        def __init__(self) -> None:
+            self.called = False
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.called = True
+            raise AssertionError(
+                f"backend must not run for manual dirty issue file: {request}"
+            )
+
+    backend = UnexpectedBackend()
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(JeevesExit) as exc_info:
+            run_selected_iteration(
+                context=SelectedIterationContext(
+                    stage=StageExecutionContext(
+                        config=Config(
+                            issue_source=IssueSourceConfig(
+                                issues_file=issue_file,
+                                issues_dir=None,
+                            ),
+                            runtime=RuntimeConfig(
+                                iterations=1,
+                                debug=False,
+                                keep_temp=True,
+                                max_issue_cycles=3,
+                            ),
+                            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+                        ),
+                        log=log,
+                        tmp_dir=artifact_dir,
+                        backend=backend,
+                        issue=IssueExecutionContext(
+                            iteration_number=1,
+                            manifest=manifest,
+                            issue_index=issue_index,
+                            issue=ObserverIssueContext(
+                                issue_file=issue_file,
+                                issue_work_context=local_issue_work_context(issue_file),
+                                issue_title="Follow up cycle manual edit",
+                                issue_heading=(
+                                    "# Issue 130: Follow up cycle manual edit"
+                                ),
+                                original_issue_file=issue_file,
+                                execution_issue_file=issue_file,
+                            ),
+                        ),
+                        git=build_git_runtime(),
+                        runtime=ObserverRuntimeContext(
+                            observer=NO_OP_HARNESS_OBSERVER,
+                            emit_failure_event=lambda *_args, **_kwargs: None,
+                            emit_interruption_event=lambda *_args, **_kwargs: None,
+                        ),
+                    ),
+                    issue_text=issue_file.read_text(encoding="utf-8"),
+                    start_stage_index=0,
+                    state_before_resume="review_done",
+                    issue_lifecycle=IssueLifecycle(),
+                    post_review_action="advance_cycle",
+                    post_review_target_cycle=2,
+                    provider_request_error_message=lambda *_args: "provider error",
+                    stage_index_by_name=stage_index_by_name,
+                )
+            )
+
+    assert backend.called is False
+    assert exc_info.value.details.classification == "dirty_worktree"
+    assert "git worktree dirty before implementation" in exc_info.value.details.message

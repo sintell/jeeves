@@ -33,10 +33,11 @@ from jeeves_core.execution.finalization import (
     resume_post_review_cycle,
 )
 from jeeves_core.execution.git_safety import (
-    allowed_dirty_issue_paths,
+    ISSUE_WORKFILE_SNAPSHOT_ARTIFACT,
     changed_files_since_commit,
     ensure_changed_files_match,
     ensure_clean_worktree,
+    owned_dirty_issue_paths,
 )
 from jeeves_core.execution.iteration_support import (
     enforce_budget_checks,
@@ -80,6 +81,27 @@ class CompletedStageRun:
     parsed_report: object
     canonical_commit: str | None
     artifact_paths: tuple[Path, ...]
+
+
+def _record_issue_workfile_snapshot(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    stage_name: str,
+    issue_file: Path,
+    artifact_store: StageArtifactStore,
+) -> None:
+    snapshot_path = artifact_store.write_text(
+        f"{ISSUE_WORKFILE_SNAPSHOT_ARTIFACT}.md",
+        issue_file.read_text(encoding="utf-8"),
+        atomic=True,
+    )
+    manifest.record_stage_artifact(
+        issue_index,
+        stage_name=stage_name,
+        artifact_name=ISSUE_WORKFILE_SNAPSHOT_ARTIFACT,
+        artifact_path=snapshot_path,
+    )
 
 
 def _emit_stage_finished_event(
@@ -579,6 +601,13 @@ def run_stage(
         log.line(f"{stage_label} token usage: {result.usage.summary()}")
         log.line(f"{stage_label} elapsed: {result.elapsed_seconds:.2f}s")
         stage.runner.report_logger(log, parsed_report)
+        _record_issue_workfile_snapshot(
+            manifest=manifest,
+            issue_index=issue_index,
+            stage_name=stage.name,
+            issue_file=issue.issue_work_context.editable_workfile,
+            artifact_store=artifact_store,
+        )
         manifest.record_stage_finish(
             issue_index,
             stage_name=stage.name,
@@ -777,20 +806,15 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 for stage in cursor.remaining():
                     try:
                         if manifest.issue_git_safety_enforced(issue_index):
-                            allowed_dirty_paths: tuple[str, ...] = ()
-                            if (
-                                stage.name == "implementation"
-                                and manifest.issue_post_review_action(issue_index)
-                                == "advance_cycle"
-                            ):
-                                allowed_dirty_paths = allowed_dirty_issue_paths(
-                                    manifest.selected_issues[issue_index]
-                                )
                             ensure_clean_worktree(
                                 manifest.repository_root,
                                 manifest.execution_cwd,
                                 when=f"before {stage.name}",
-                                allowed_dirty_paths=allowed_dirty_paths,
+                                allowed_dirty_paths=(
+                                    owned_dirty_issue_paths(manifest, issue_index)
+                                    if stage.name == "implementation"
+                                    else ()
+                                ),
                             )
                             if stage.name != "implementation":
                                 base_commit = manifest.issue_base_commit(issue_index)

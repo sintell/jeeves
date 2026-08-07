@@ -15,9 +15,9 @@ from jeeves_core.execution.finalization import (
     issue_open_acceptance_count,
 )
 from jeeves_core.execution.git_safety import (
-    allowed_dirty_issue_paths,
     ensure_changed_files_match,
     ensure_clean_worktree,
+    owned_dirty_issue_paths,
 )
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.postconditions import git_branch_exists
@@ -884,18 +884,19 @@ def validate_resume_plan(
         inferred_post_review_action,
         inferred_post_review_target_cycle,
     ) = infer_resume_target(manifest, issue_index, issue_entry)
-    allowed_dirty_paths: tuple[str, ...] = ()
     effective_post_review_action = cast(
         PostReviewAction | None,
         post_review_action or inferred_post_review_action,
     )
-    if effective_post_review_action == "advance_cycle":
-        allowed_dirty_paths = allowed_dirty_issue_paths(issue_entry)
     ensure_clean_worktree(
         manifest.repository_root,
         manifest.execution_cwd,
         when="before resume",
-        allowed_dirty_paths=allowed_dirty_paths,
+        allowed_dirty_paths=(
+            owned_dirty_issue_paths(manifest, issue_index)
+            if effective_post_review_action == "advance_cycle"
+            else ()
+        ),
     )
     if current_state == "review_done":
         inferred_post_review_action = cast(PostReviewAction | None, post_review_action)
