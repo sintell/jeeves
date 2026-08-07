@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.prompt_renderer import render_prompt_template
+
+if TYPE_CHECKING:
+    from jeeves_core.execution.stages import StageRecoveryContext
 
 IMPLEMENTATION_REPORT_PREFIXES = ("Implemented issue",)
 REVIEW_REPORT_PREFIXES = ("Reviewed issue",)
@@ -16,6 +20,7 @@ class _ImplementationPromptContext:
     issue_work_context_lines: tuple[str, ...]
     remote_provider_rules: tuple[str, ...]
     issue_text: str
+    recovery_context: StageRecoveryContext | None
 
 
 @dataclass(frozen=True)
@@ -24,6 +29,7 @@ class _ReviewPromptContext:
     issue_work_context_lines: tuple[str, ...]
     remote_provider_rules: tuple[str, ...]
     issue_text: str
+    recovery_context: StageRecoveryContext | None
 
 
 def _issue_work_context_lines(work_context: IssueWorkContext) -> list[str]:
@@ -47,7 +53,11 @@ def _remote_provider_rules(work_context: IssueWorkContext) -> tuple[str, ...]:
 
 
 def build_prompt(
-    instructions: str, work_context: IssueWorkContext, issue_text: str
+    instructions: str,
+    work_context: IssueWorkContext,
+    issue_text: str,
+    *,
+    recovery_context: StageRecoveryContext | None = None,
 ) -> str:
     update_instruction = (
         "If the task is completed, update the issue file with Results as "
@@ -66,11 +76,17 @@ def build_prompt(
             issue_work_context_lines=tuple(_issue_work_context_lines(work_context)),
             remote_provider_rules=_remote_provider_rules(work_context),
             issue_text=issue_text.rstrip("\n"),
+            recovery_context=recovery_context,
         ),
     )
 
 
-def build_review_prompt(work_context: IssueWorkContext, issue_text: str) -> str:
+def build_review_prompt(
+    work_context: IssueWorkContext,
+    issue_text: str,
+    *,
+    recovery_context: StageRecoveryContext | None = None,
+) -> str:
     update_instruction = (
         "Do not edit code. Do not commit. Only update the provided issue "
         "section in the issue file when needed."
@@ -94,5 +110,6 @@ def build_review_prompt(work_context: IssueWorkContext, issue_text: str) -> str:
             issue_work_context_lines=tuple(_issue_work_context_lines(work_context)),
             remote_provider_rules=remote_provider_rules,
             issue_text=issue_text.rstrip("\n"),
+            recovery_context=recovery_context,
         ),
     )

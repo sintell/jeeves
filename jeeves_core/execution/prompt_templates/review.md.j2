@@ -15,6 +15,9 @@ If there are no high or medium priority issues, add 'Review notes: none' to Resu
 {% if remote_provider_rules %}
 {% include "_remote_provider_rules.md.j2" -%}
 {% endif %}
+{% if recovery_context is defined and recovery_context %}
+{% include "_stage_recovery.md.j2" -%}
+{% endif -%}
 Issue section to review:
 
 {{ issue_text }}

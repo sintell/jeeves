@@ -11841,6 +11841,16 @@ def test_run_loop_resumes_review_after_completed_implementation(
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review.output"
     ]
+    assert manifest.selected_issues[0]["pipeline_cursor"] == {
+        "issue_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "group_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "atomic_task_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "issue_file": "024-issue.md",
+        "cycle_number": 1,
+        "stage_name": "review",
+        "status": "completed",
+        "attempt_number": 1,
+    }
 
 
 def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
@@ -12217,7 +12227,10 @@ def test_validate_resume_plan_refuses_when_issue_identity_no_longer_matches(
     )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
-        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Resume task\n",
         encoding="utf-8",
     )
     moved_issue_file = tmp_path / "024-renamed.md"
@@ -12387,7 +12400,10 @@ def test_validate_resume_plan_allows_provider_backed_issue_when_title_changes(
     )
     issue_file = tmp_path / "024-issue.md"
     issue_file.write_text(
-        "# Issue 24: Add resumable runs\n- **Status**: Open\n",
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Resume task\n",
         encoding="utf-8",
     )
     config = make_config(
@@ -14414,16 +14430,133 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     assert [request.output_file.name for request in requests] == [
         "iteration-001-review-attempt-02.output"
     ]
+    assert "Recovery context for rerun:" in requests[0].prompt
+    assert "Previous status: interrupted" in requests[0].prompt
+    assert "Prior artifacts:" in requests[0].prompt
+    assert "review.output" in requests[0].prompt
     resumed_manifest = read_manifest(tmp_path)
     assert resumed_manifest["selected_issues"][0]["stages"][1]["artifacts"][
         "output"
     ] == "iteration-001-review.output"
-    assert resumed_manifest["selected_issues"][0]["stages"][2]["attempt_number"] == 2
-    assert resumed_manifest["selected_issues"][0]["stages"][2]["artifacts"][
-        "output"
-    ] == relative_stage_attempt_artifact(
+    latest_review = [
+        stage
+        for stage in resumed_manifest["selected_issues"][0]["stages"]
+        if stage["stage_name"] == "review"
+    ][-1]
+    assert latest_review["attempt_number"] == 2
+    assert latest_review["artifacts"]["output"] == relative_stage_attempt_artifact(
         1, "review", "iteration-001-review-attempt-02.output", attempt_number=2
     )
+    assert resumed_manifest["selected_issues"][0]["pipeline_cursor"] == {
+        "issue_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "group_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "atomic_task_id": issue_identity_key(issue_file, "Add resumable runs"),
+        "issue_file": "024-issue.md",
+        "cycle_number": 1,
+        "stage_name": "review",
+        "status": "completed",
+        "attempt_number": 2,
+    }
+
+
+def test_run_loop_completes_interrupted_review_from_persisted_final_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_git_runtime(
+        monkeypatch, repository_root=tmp_path, branch="issue-24-resume", commit="def456"
+    )
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text(
+        "# Issue 24: Add resumable runs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Resume task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=["--issues-file", str(issue_file)],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add resumable runs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
+    implementation_output = tmp_path / "iteration-001-implement.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text(
+                "Add resumable runs", branch="issue-24-resume", commit="def456"
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    review_prompt = tmp_path / "iteration-001-review.prompt.md"
+    review_output = tmp_path / "iteration-001-review.output"
+    review_prompt.write_text("prompt", encoding="utf-8")
+    review_output.write_text("partial", encoding="utf-8")
+    review_report = review_report_text("Add resumable runs", commit="def456")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="review",
+        prompt_snapshot=review_prompt,
+        raw_output=review_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="review",
+        status="interrupted",
+        returncode=0,
+        final_report_text=review_report,
+        parsed_report=None,
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "interrupted")
+    requests: list[AgentRequest] = []
+    interrupt_idle_wait(monkeypatch)
+
+    with LogWriter(tmp_path / "jeeves.log") as log, pytest.raises(InterruptedRunError):
+        run_loop(
+            config,
+            log,
+            tmp_path,
+            FakeBackend(requests, reports=[]),
+            manifest,
+            loop_module.validate_resume_plan(config, manifest),
+        )
+
+    assert requests == []
+    resumed_manifest = read_manifest(tmp_path)
+    assert resumed_manifest["selected_issues"][0]["final_state"] == "review_done"
+    assert resumed_manifest["selected_issues"][0]["stages"][1]["status"] == "completed"
 
 
 def test_validate_resume_plan_allows_detached_head_review_resume(

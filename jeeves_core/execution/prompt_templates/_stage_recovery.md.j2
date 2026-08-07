@@ -1,0 +1,17 @@
+Recovery context for rerun:
+
+- Stage: {{ recovery_context.stage_name }}
+- Previous status: {{ recovery_context.prior_status }}
+- Previous attempt: {{ recovery_context.prior_attempt_number }}
+- Base git state: {{ recovery_context.base_git_branch or 'unknown' }} @ {{ recovery_context.base_git_commit or 'unknown' }}
+- Current git state: {{ recovery_context.current_git_branch or 'unknown' }} @ {{ recovery_context.current_git_commit or 'unknown' }}
+{% if recovery_context.artifact_paths %}
+Prior artifacts:
+{% for artifact in recovery_context.artifact_paths %}
+- {{ artifact.name }}: {{ artifact.path }}
+{% endfor %}
+{% else %}
+Prior artifacts: none recorded.
+{% endif %}
+
+Inspect prior artifacts before changing anything. Reuse valid existing work where safe. Do not duplicate already-applied edits, commands, commits, or issue updates. If earlier work is partial or invalid, continue from current repository state and repair it instead of starting blind. Produce a fresh final report for this rerun even when reusing prior artifacts.

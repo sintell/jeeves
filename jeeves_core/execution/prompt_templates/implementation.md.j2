@@ -7,6 +7,9 @@ First check uncommitted changes on current branch; if they match current issue a
 {% if remote_provider_rules %}
 {% include "_remote_provider_rules.md.j2" -%}
 {% endif %}
+{% if recovery_context is defined and recovery_context %}
+{% include "_stage_recovery.md.j2" -%}
+{% endif -%}
 Task-handling instructions:
 
 {{ instructions_text }}

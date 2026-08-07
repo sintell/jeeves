@@ -71,6 +71,18 @@ class PersistedStageBackendResult:
     elapsed_seconds: float
 
 
+@dataclass(frozen=True)
+class PersistedPipelineCursor:
+    issue_id: str
+    group_id: str
+    atomic_task_id: str
+    issue_file: str | None
+    cycle_number: int
+    stage_name: str
+    status: str
+    attempt_number: int
+
+
 class RunManifest:
     def __init__(
         self,
@@ -265,6 +277,72 @@ class RunManifest:
     def _issue_entry(self, issue_index: int) -> dict[str, object]:
         return self._issues()[issue_index]
 
+    def pipeline_cursor(self, issue_index: int) -> PersistedPipelineCursor | None:
+        issue_entry = self._issue_entry(issue_index)
+        payload = issue_entry.get("pipeline_cursor")
+        if not isinstance(payload, dict):
+            return None
+        issue_id = payload.get("issue_id")
+        group_id = payload.get("group_id")
+        atomic_task_id = payload.get("atomic_task_id")
+        cycle_number = payload.get("cycle_number")
+        stage_name = payload.get("stage_name")
+        status = payload.get("status")
+        attempt_number = payload.get("attempt_number")
+        issue_file = payload.get("issue_file")
+        if (
+            not isinstance(issue_id, str)
+            or not isinstance(group_id, str)
+            or not isinstance(atomic_task_id, str)
+            or not isinstance(cycle_number, int)
+            or not isinstance(stage_name, str)
+            or not isinstance(status, str)
+            or not isinstance(attempt_number, int)
+        ):
+            return None
+        return PersistedPipelineCursor(
+            issue_id=issue_id,
+            group_id=group_id,
+            atomic_task_id=atomic_task_id,
+            issue_file=(
+                issue_file if isinstance(issue_file, str) and issue_file else None
+            ),
+            cycle_number=cycle_number,
+            stage_name=stage_name,
+            status=status,
+            attempt_number=attempt_number,
+        )
+
+    def record_pipeline_cursor(
+        self,
+        issue_index: int,
+        *,
+        stage_name: str,
+        status: str,
+        attempt_number: int,
+        cycle_number: int,
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_id = issue_entry.get("issue_id")
+        issue_file = issue_entry.get("issue_file")
+        if not isinstance(issue_id, str) or not issue_id:
+            raise TypeError(
+                "manifest selected issue is missing issue identity metadata"
+            )
+        issue_entry["pipeline_cursor"] = {
+            "issue_id": issue_id,
+            "group_id": issue_id,
+            "atomic_task_id": issue_id,
+            "issue_file": (
+                issue_file if isinstance(issue_file, str) and issue_file else None
+            ),
+            "cycle_number": cycle_number,
+            "stage_name": stage_name,
+            "status": status,
+            "attempt_number": attempt_number,
+        }
+        self._write()
+
     def _stage_entries(self, issue_index: int) -> list[dict[str, object]]:
         return self._issue_entry(issue_index)["stages"]  # type: ignore[return-value]
 
@@ -407,6 +485,16 @@ class RunManifest:
             "current_issue_cycle": 1,
             "max_issue_cycles": max_issue_cycles,
             "remaining_issue_cycles": max_issue_cycles - 1,
+            "pipeline_cursor": {
+                "issue_id": issue_id,
+                "group_id": issue_id,
+                "atomic_task_id": issue_id,
+                "issue_file": self._relative_path(issue_file),
+                "cycle_number": 1,
+                "stage_name": "selection",
+                "status": "selected",
+                "attempt_number": 0,
+            },
             "post_review_action": None,
             "post_review_target_cycle": None,
             "worktree_branch": worktree_branch,
@@ -977,6 +1065,13 @@ class RunManifest:
                 artifact_type=artifact_name,
                 path=path,
             )
+        self.record_pipeline_cursor(
+            issue_index,
+            stage_name=stage_name,
+            status="running",
+            attempt_number=attempt_number,
+            cycle_number=cycle_number,
+        )
         self._write()
 
     def record_stage_artifact(
@@ -1116,8 +1211,18 @@ class RunManifest:
                 },
                 issue_index=issue_index,
                 stage_name=stage_name,
-            )
+                )
 
+        attempt_number = stage_entry.get("attempt_number")
+        cycle_number = stage_entry.get("cycle_number")
+        if isinstance(attempt_number, int) and isinstance(cycle_number, int):
+            self.record_pipeline_cursor(
+                issue_index,
+                stage_name=stage_name,
+                status=status,
+                attempt_number=attempt_number,
+                cycle_number=cycle_number,
+            )
         self._write()
 
     def record_review_skipped(
@@ -1139,6 +1244,13 @@ class RunManifest:
             },
             issue_index=issue_index,
             stage_name=stage_name,
+        )
+        self.record_pipeline_cursor(
+            issue_index,
+            stage_name=stage_name,
+            status="skipped",
+            attempt_number=self.stage_attempt_count(issue_index, stage_name),
+            cycle_number=self.issue_current_cycle(issue_index),
         )
         self._write()
 
@@ -1231,7 +1343,7 @@ class RunManifest:
             stage_entry = self._stage_entry(issue_index, stage_name)
         except KeyError:
             return None
-        if stage_entry.get("status") != "interrupted":
+        if stage_entry.get("status") not in {"interrupted", "running"}:
             return None
 
         attempt_number = stage_entry.get("attempt_number")
@@ -1307,6 +1419,16 @@ class RunManifest:
                 stage_name=stage_name,
                 artifact_type="result",
                 path=result_path,
+            )
+        attempt_number = stage_entry.get("attempt_number")
+        cycle_number = stage_entry.get("cycle_number")
+        if isinstance(attempt_number, int) and isinstance(cycle_number, int):
+            self.record_pipeline_cursor(
+                issue_index,
+                stage_name=stage_name,
+                status="interrupted",
+                attempt_number=attempt_number,
+                cycle_number=cycle_number,
             )
         self._write()
 

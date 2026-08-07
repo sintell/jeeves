@@ -17,8 +17,10 @@ from jeeves_core.execution.finalization import (
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.postconditions import git_branch_exists
 from jeeves_core.execution.stages import (
+    PipelineStage,
     StageState,
     pipeline_stage_index_by_name,
+    pipeline_stages,
 )
 from jeeves_core.issues.identity import (
     IssueProviderRef,
@@ -32,7 +34,10 @@ from jeeves_core.issues.models import (
     IssueLifecycleError,
 )
 from jeeves_core.issues.parsing import extract_issue_by_title, parse_issue_sections
-from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.run_manifest import (
+    PersistedPipelineCursor,
+    RunManifest,
+)
 from jeeves_core.providers.http import ProviderHttpError
 
 
@@ -96,6 +101,8 @@ def stage_index_by_name(stage_name: str) -> int:
 
 
 def infer_resume_target(
+    manifest: RunManifest,
+    issue_index: int,
     issue_entry: dict[str, object],
 ) -> tuple[StageState, int, PostReviewAction | None, int | None]:
     current_state = issue_entry.get("current_state")
@@ -126,74 +133,134 @@ def infer_resume_target(
     if not stages:
         return "selected", 0, None, None
 
-    last_stage = stages[-1]
-    stage_name = last_stage.get("stage_name")
-    stage_status = last_stage.get("status")
-    if not isinstance(stage_name, str) or not isinstance(stage_status, str):
+    cursor = manifest.pipeline_cursor(issue_index)
+    if cursor is None:
         raise ResumeValidationError(
             "resume_manifest_invalid",
-            "manifest selected issue has invalid stage metadata",
+            "manifest selected issue is missing pipeline cursor metadata",
         )
-
-    if stage_status == "failed":
-        raise ResumeValidationError(
-            "resume_failed_stage",
-            "manifest last recorded stage failed and cannot be resumed safely",
-        )
-
-    if stage_name == "implementation":
-        if stage_status == "completed":
-            return (
-                "implementation_done",
-                stage_index_by_name("quality_gates"),
-                None,
-                None,
-            )
-        return "selected", stage_index_by_name("implementation"), None, None
-
-    if stage_name == "quality_gates":
-        if stage_status == "completed":
-            return "quality_gates_done", stage_index_by_name("review"), None, None
-        return (
-            "implementation_done",
-            stage_index_by_name("quality_gates"),
-            None,
-            None,
-        )
-
-    if stage_name == "review":
-        post_review_action = issue_entry.get("post_review_action")
-        if not isinstance(post_review_action, str) or not post_review_action:
-            post_review_action = None
-        post_review_target_cycle = issue_entry.get("post_review_target_cycle")
-        if isinstance(post_review_target_cycle, bool):
-            post_review_target_cycle = int(post_review_target_cycle)
-        elif isinstance(post_review_target_cycle, (int, float, str)):
-            post_review_target_cycle = int(post_review_target_cycle)
-        else:
-            post_review_target_cycle = None
-        if stage_status == "completed":
-            if post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
-                return (
-                    "review_done",
-                    stage_index_by_name("review"),
-                    cast(PostReviewAction, post_review_action),
-                    post_review_target_cycle,
-                )
-            if post_review_action == "advance_cycle":
-                return (
-                    "review_done",
-                    stage_index_by_name("implementation"),
-                    "advance_cycle",
-                    post_review_target_cycle,
-                )
-            return "review_done", stage_index_by_name("implementation"), None, None
-        return "quality_gates_done", stage_index_by_name("review"), None, None
-
-    raise ResumeValidationError(
-        "resume_unsupported_stage",
-        f"manifest recorded unsupported stage {stage_name!r}",
+    _validate_pipeline_cursor(issue_entry, cursor)
+    cursor_stage_index = (
+        -1
+        if cursor.stage_name == "selection"
+        else stage_index_by_name(cursor.stage_name)
     )
+
+    last_completed_state: StageState = "selected"
+    for index, stage in enumerate(pipeline_stages()):
+        stage_entry = manifest.latest_stage_entry_for_cycle(
+            issue_index, stage.name, cursor.cycle_number
+        )
+        if stage_entry is None:
+            if index < cursor_stage_index:
+                last_completed_state = stage.completed_state
+                continue
+            return last_completed_state, index, None, None
+        _validate_stage_entry_identity(stage, stage_entry, cursor.cycle_number)
+        stage_status = stage_entry.get("status")
+        if stage_status == "failed":
+            raise ResumeValidationError(
+                "resume_failed_stage",
+                "manifest last recorded stage failed and cannot be resumed safely",
+            )
+        if stage_status == "completed":
+            _validate_completed_stage_result(stage, stage_entry)
+            last_completed_state = stage.completed_state
+            continue
+        if stage_status in {"running", "interrupted"}:
+            _validate_resume_cursor_stage(cursor, stage_entry)
+            return last_completed_state, index, None, None
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            f"manifest recorded unsupported stage status {stage_status!r}",
+        )
+
+    return "review_done", stage_index_by_name("implementation"), None, None
+
+
+def _validate_pipeline_cursor(
+    issue_entry: dict[str, object], cursor: PersistedPipelineCursor
+) -> None:
+    issue_id = issue_entry.get("issue_id")
+    if not isinstance(issue_id, str) or not issue_id:
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest selected issue is missing issue identity metadata",
+        )
+    if (
+        cursor.issue_id != issue_id
+        or cursor.group_id != issue_id
+        or cursor.atomic_task_id != issue_id
+    ):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest pipeline cursor identity does not match selected issue",
+        )
+    if cursor.attempt_number < 0 or cursor.cycle_number < 1:
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest pipeline cursor contains invalid cycle or attempt metadata",
+        )
+    if cursor.stage_name != "selection":
+        stage_index_by_name(cursor.stage_name)
+
+
+def _validate_stage_entry_identity(
+    stage: PipelineStage, stage_entry: dict[str, object], cycle_number: int
+) -> None:
+    stage_name = stage_entry.get("stage_name")
+    stage_kind = stage_entry.get("stage_kind")
+    recorded_cycle = stage_entry.get("cycle_number")
+    attempt_number = stage_entry.get("attempt_number")
+    expected_name = stage.name
+    expected_kind = stage.runner.kind
+    if stage_name != expected_name or stage_kind != expected_kind:
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            f"manifest recorded unexpected stage identity for {expected_name!r}",
+        )
+    if (
+        recorded_cycle != cycle_number
+        or not isinstance(attempt_number, int)
+        or attempt_number < 1
+    ):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            f"manifest recorded invalid stage metadata for {expected_name!r}",
+        )
+
+
+def _validate_completed_stage_result(
+    stage: PipelineStage, stage_entry: dict[str, object]
+) -> None:
+    expected_kind = stage.runner.kind
+    returncode = stage_entry.get("backend_return_code")
+    if returncode != 0:
+        raise ResumeValidationError(
+                "resume_manifest_invalid",
+                f"completed stage {stage.name!r} is missing successful result metadata",
+            )
+    if expected_kind == "model":
+        if stage_entry.get("parsed_report") is None:
+            raise ResumeValidationError(
+                "resume_manifest_invalid",
+                f"completed model stage {stage.name!r} is missing report artifacts",
+            )
+
+
+def _validate_resume_cursor_stage(
+    cursor: PersistedPipelineCursor, stage_entry: dict[str, object]
+) -> None:
+    if (
+        stage_entry.get("stage_name") != cursor.stage_name
+        or stage_entry.get("status") != cursor.status
+        or stage_entry.get("attempt_number") != cursor.attempt_number
+        or stage_entry.get("cycle_number") != cursor.cycle_number
+    ):
+        raise ResumeValidationError(
+            "resume_manifest_invalid",
+            "manifest pipeline cursor does not match last incomplete stage attempt",
+        )
 
 
 def infer_missing_post_review_intent(
@@ -783,7 +850,10 @@ def validate_resume_plan(
         start_stage_index,
         inferred_post_review_action,
         inferred_post_review_target_cycle,
-    ) = infer_resume_target(issue_entry)
+    ) = infer_resume_target(manifest, issue_index, issue_entry)
+    if current_state == "review_done":
+        inferred_post_review_action = cast(PostReviewAction | None, post_review_action)
+        inferred_post_review_target_cycle = post_review_target_cycle
     issue_lifecycle = IssueLifecycle()
     current_branch, current_commit = git_runtime.read_current_context(
         manifest.execution_cwd

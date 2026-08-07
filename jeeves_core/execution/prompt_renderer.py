@@ -17,6 +17,8 @@ class PromptTemplateContext(Protocol):
 def _template_context_values(
     context: PromptTemplateContext | object,
 ) -> Mapping[str, object]:
+    if isinstance(context, Mapping):
+        return context
     if isinstance(context, PromptTemplateContext):
         return context.to_template_context()
     if is_dataclass(context) and not isinstance(context, type):

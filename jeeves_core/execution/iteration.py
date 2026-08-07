@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from jeeves_core.core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.core.observer import (
@@ -40,6 +40,7 @@ from jeeves_core.execution.iteration_support import (
     record_interrupted_stage_if_started,
     record_issue_failure,
 )
+from jeeves_core.execution.prompt_renderer import render_prompt_template
 from jeeves_core.execution.quality_gates import (
     InterruptedRunError,
     interrupt_guard,
@@ -49,10 +50,12 @@ from jeeves_core.execution.stages import (
     IterationStateMachine,
     PipelineCursor,
     PipelineStage,
+    StageArtifactReference,
     StageCompletionContext,
     StageDispatchContext,
     StageLoopContext,
     StageOutcome,
+    StageRecoveryContext,
     StageRunContext,
     build_stage_artifact_path,
     log_postcondition_result,
@@ -118,6 +121,11 @@ def run_stage(
     persisted_result = manifest.load_persisted_stage_backend_result(
         issue_index, stage.name
     )
+    prior_stage_entry = manifest.latest_stage_entry_for_cycle(
+        issue_index,
+        stage.name,
+        manifest.issue_current_cycle(issue_index),
+    )
     attempt_number = (
         persisted_result.attempt_number
         if persisted_result is not None
@@ -159,6 +167,14 @@ def run_stage(
             ).name
         )
     )
+    recovery_context = _stage_recovery_context(
+        manifest=manifest,
+        issue_index=issue_index,
+        stage=stage,
+        prior_stage_entry=prior_stage_entry,
+        attempt_number=attempt_number,
+        git=context.git,
+    )
     dispatch_context = StageDispatchContext(
         config=config,
         log=log,
@@ -174,6 +190,7 @@ def run_stage(
         attempt_number=attempt_number,
         output_file=output_tmp,
         observer=observer,
+        recovery_context=recovery_context,
         interruption_is_teardown_caused=context.runtime.interruption_is_teardown_caused,
     )
     prepared_run = stage.runner.prepare_run(dispatch_context, issue_text)
@@ -188,10 +205,12 @@ def run_stage(
         )
         recovery_path = artifact_store.write_text(
             "recovery.md",
-            "# Recovery\n\n"
-            f"- Stage: {stage.name}\n"
-            "- Status: running\n"
-            f"- Attempt: {attempt_number}\n",
+            render_prompt_template(
+                "_stage_recovery.md.j2",
+                {"recovery_context": recovery_context},
+            )
+            if recovery_context is not None
+            else "Recovery context not needed for first attempt.\n",
             atomic=True,
         )
         manifest.record_stage_start(
@@ -584,6 +603,51 @@ def run_stage(
             canonical_commit=stage_result.canonical_commit,
             artifact_paths=stage_artifacts,
         )
+
+
+def _stage_recovery_context(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    stage: PipelineStage,
+    prior_stage_entry: dict[str, object] | None,
+    attempt_number: int,
+    git: object,
+) -> StageRecoveryContext | None:
+    if (
+        stage.runner.kind != "model"
+        or attempt_number <= 1
+        or not isinstance(prior_stage_entry, dict)
+    ):
+        return None
+    prior_status = prior_stage_entry.get("status")
+    prior_attempt_number = prior_stage_entry.get("attempt_number")
+    artifacts = prior_stage_entry.get("artifacts")
+    if not isinstance(prior_status, str) or not isinstance(prior_attempt_number, int):
+        return None
+    artifact_paths: list[StageArtifactReference] = []
+    if isinstance(artifacts, dict):
+        for name, path in artifacts.items():
+            if isinstance(name, str) and isinstance(path, str):
+                artifact_paths.append(StageArtifactReference(name=name, path=path))
+    current_branch, current_commit = cast(Any, git).read_current_context(
+        manifest.execution_cwd
+    )
+    issue_entry = manifest.selected_issues[issue_index]
+    selected_branch = issue_entry.get("selected_branch")
+    selected_commit = issue_entry.get("selected_commit")
+    return StageRecoveryContext(
+        stage_name=stage.name,
+        prior_status=prior_status,
+        prior_attempt_number=prior_attempt_number,
+        artifact_paths=tuple(artifact_paths),
+        base_git_branch=selected_branch if isinstance(selected_branch, str) else None,
+        base_git_commit=selected_commit if isinstance(selected_commit, str) else None,
+        current_git_branch=current_branch or None,
+        current_git_commit=current_commit or None,
+    )
+
+
 def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     stage_context = context.stage
     config = stage_context.config

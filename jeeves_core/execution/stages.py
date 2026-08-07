@@ -128,6 +128,24 @@ class StageRunResult:
 
 
 @dataclass(frozen=True)
+class StageArtifactReference:
+    name: str
+    path: str
+
+
+@dataclass(frozen=True)
+class StageRecoveryContext:
+    stage_name: str
+    prior_status: str
+    prior_attempt_number: int
+    artifact_paths: tuple[StageArtifactReference, ...]
+    base_git_branch: str | None
+    base_git_commit: str | None
+    current_git_branch: str | None
+    current_git_commit: str | None
+
+
+@dataclass(frozen=True)
 class StageDispatchContext:
     config: Config
     log: LogWriter
@@ -143,6 +161,7 @@ class StageDispatchContext:
     attempt_number: int
     output_file: Path
     observer: HarnessObserver
+    recovery_context: StageRecoveryContext | None = None
     interruption_is_teardown_caused: Callable[[], bool] | None = None
 
 
@@ -345,7 +364,7 @@ class StageRunner(Protocol):
 
 @dataclass(frozen=True)
 class ModelStageRunner:
-    prompt_builder: Callable[[Config, IssueWorkContext, str], str]
+    prompt_builder: Callable[[StageDispatchContext, str], str]
     expected_report_prefixes: tuple[str, ...]
     report_parser: Callable[[str], object]
     report_validator: Callable[
@@ -360,9 +379,9 @@ class ModelStageRunner:
     kind: Literal["model"] = "model"
 
     def build_prompt(
-        self, config: Config, issue_work_context: IssueWorkContext, issue_text: str
+        self, dispatch_context: StageDispatchContext, issue_text: str
     ) -> str:
-        return self.prompt_builder(config, issue_work_context, issue_text)
+        return self.prompt_builder(dispatch_context, issue_text)
 
     def prepare_run(
         self, dispatch_context: StageDispatchContext, issue_text: str
@@ -372,8 +391,7 @@ class ModelStageRunner:
         )
         return StagePreparedRun(
             prompt=self.build_prompt(
-                dispatch_context.config,
-                dispatch_context.issue_work_context,
+                dispatch_context,
                 issue_text,
             ),
             expected_report_prefixes=self.expected_report_prefixes,
@@ -574,16 +592,24 @@ def observer_issue_metadata(
 
 
 def _build_implementation_stage_prompt(
-    config: Config, issue_work_context: IssueWorkContext, issue_text: str
+    dispatch_context: StageDispatchContext, issue_text: str
 ) -> str:
-    return build_prompt(config.runtime.instruction_text, issue_work_context, issue_text)
+    return build_prompt(
+        dispatch_context.config.runtime.instruction_text,
+        dispatch_context.issue_work_context,
+        issue_text,
+        recovery_context=dispatch_context.recovery_context,
+    )
 
 
 def _build_review_stage_prompt(
-    config: Config, issue_work_context: IssueWorkContext, issue_text: str
+    dispatch_context: StageDispatchContext, issue_text: str
 ) -> str:
-    del config
-    return build_review_prompt(issue_work_context, issue_text)
+    return build_review_prompt(
+        dispatch_context.issue_work_context,
+        issue_text,
+        recovery_context=dispatch_context.recovery_context,
+    )
 
 
 def _validate_implementation_stage_report(
