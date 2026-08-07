@@ -33,6 +33,7 @@ from jeeves_core.execution.finalization import (
     resume_post_review_cycle,
 )
 from jeeves_core.execution.git_safety import (
+    allowed_dirty_issue_paths,
     changed_files_since_commit,
     ensure_changed_files_match,
     ensure_clean_worktree,
@@ -776,10 +777,20 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 for stage in cursor.remaining():
                     try:
                         if manifest.issue_git_safety_enforced(issue_index):
+                            allowed_dirty_paths: tuple[str, ...] = ()
+                            if (
+                                stage.name == "implementation"
+                                and manifest.issue_post_review_action(issue_index)
+                                == "advance_cycle"
+                            ):
+                                allowed_dirty_paths = allowed_dirty_issue_paths(
+                                    manifest.selected_issues[issue_index]
+                                )
                             ensure_clean_worktree(
                                 manifest.repository_root,
                                 manifest.execution_cwd,
                                 when=f"before {stage.name}",
+                                allowed_dirty_paths=allowed_dirty_paths,
                             )
                             if stage.name != "implementation":
                                 base_commit = manifest.issue_base_commit(issue_index)

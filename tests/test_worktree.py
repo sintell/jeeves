@@ -14,21 +14,34 @@ from jeeves_core.core.config import (
     WorktreeConfig,
 )
 from jeeves_core.core.errors import JeevesExit
+from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
-from jeeves_core.execution.issue_work import IssueWorkContext
+from jeeves_core.execution.contexts import (
+    IssueExecutionContext,
+    ObserverIssueContext,
+    ObserverRuntimeContext,
+    SelectedIterationContext,
+    StageExecutionContext,
+)
+from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
+from jeeves_core.execution.iteration import run_selected_iteration
 from jeeves_core.execution.loop import (
+    build_git_runtime,
     find_next_issue_for_execution,
     issue_lock_manager,
     resolve_issue_work_context,
     run_iteration,
 )
+from jeeves_core.execution.resume import stage_index_by_name
 from jeeves_core.execution.worktree import (
     cleanup_worktree_execution,
     prepare_worktree_execution,
 )
 from jeeves_core.issues.identity import issue_identity_key
 from jeeves_core.issues.locks import IssueLockOwner
+from jeeves_core.issues.models import IssueLifecycle
+from jeeves_core.issues.parsing import parse_issue_text
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 
@@ -418,3 +431,137 @@ def test_run_iteration_refuses_dirty_worktree_before_task_start(tmp_path: Path) 
     assert "README.md" in exc_info.value.details.message
     assert " M README.md" in exc_info.value.details.message
     assert backend.called is False
+
+
+def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "docs" / "issues" / "129-follow-up.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_text = (
+        "# Issue 129: Follow up cycle\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Base task\n"
+        "  - [ ] [Review note] Follow up in another cycle\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    head_commit = git(repo, "rev-parse", "HEAD")
+
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Follow up cycle",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=head_commit,
+        base_branch="main",
+        base_commit=head_commit,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+        max_issue_cycles=3,
+    )
+    manifest.selected_issues[issue_index]["implementation_branch"] = "main"
+    manifest.selected_issues[issue_index]["implementation_commit"] = head_commit
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_post_review_action(
+        issue_index,
+        action="advance_cycle",
+        target_cycle=2,
+    )
+    issue_file.write_text(
+        issue_text + "- **Results**: Review requested another cycle.\n",
+        encoding="utf-8",
+    )
+
+    class StopAfterImplementationBackend:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(
+                    report=(
+                        "Implemented issue: Follow up cycle\n"
+                        "Branch: main\n"
+                        f"Commit: {head_commit}\n"
+                        "Quality gates: not run\n"
+                        "Assumptions: none\n"
+                        "Follow-up: none"
+                    ),
+                    usage=UsageTotals(total_tokens=1),
+                    elapsed_seconds=0.1,
+                    returncode=0,
+                )
+            raise AssertionError(f"unexpected extra backend call: {request}")
+
+    backend = StopAfterImplementationBackend()
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(JeevesExit) as exc_info:
+            run_selected_iteration(
+                context=SelectedIterationContext(
+                    stage=StageExecutionContext(
+                        config=Config(
+                            issue_source=IssueSourceConfig(
+                                issues_file=issue_file,
+                                issues_dir=None,
+                            ),
+                            runtime=RuntimeConfig(
+                                iterations=1,
+                                debug=False,
+                                keep_temp=True,
+                                max_issue_cycles=3,
+                            ),
+                            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+                        ),
+                        log=log,
+                        tmp_dir=artifact_dir,
+                        backend=backend,
+                            issue=IssueExecutionContext(
+                                iteration_number=1,
+                                manifest=manifest,
+                                issue_index=issue_index,
+                                issue=ObserverIssueContext(
+                                    issue_file=issue_file,
+                                    issue_work_context=local_issue_work_context(issue_file),
+                                    issue_title="Follow up cycle",
+                                    issue_heading="# Issue 129: Follow up cycle",
+                                    original_issue_file=issue_file,
+                                    execution_issue_file=issue_file,
+                                ),
+                            ),
+                        git=build_git_runtime(),
+                        runtime=ObserverRuntimeContext(
+                            observer=NO_OP_HARNESS_OBSERVER,
+                            emit_failure_event=lambda *_args, **_kwargs: None,
+                            emit_interruption_event=lambda *_args, **_kwargs: None,
+                        ),
+                    ),
+                    issue_text=issue_file.read_text(encoding="utf-8"),
+                    start_stage_index=0,
+                    state_before_resume="review_done",
+                    issue_lifecycle=IssueLifecycle(),
+                    post_review_action="advance_cycle",
+                    post_review_target_cycle=2,
+                    provider_request_error_message=lambda *_args: "provider error",
+                    stage_index_by_name=stage_index_by_name,
+                )
+            )
+
+    assert backend.calls == 1
+    assert exc_info.value.details.classification == "dirty_worktree"
+    assert "git worktree dirty before quality_gates" in exc_info.value.details.message

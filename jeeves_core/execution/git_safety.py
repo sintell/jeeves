@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,68 @@ def _git(
 
 def _normalize_lines(output: str) -> tuple[str, ...]:
     return tuple(line.rstrip() for line in output.splitlines() if line.rstrip())
+
+
+def _status_entry_paths(entry: str) -> tuple[str, ...]:
+    if len(entry) < 4:
+        return ()
+    raw_paths = entry[3:]
+    if not raw_paths:
+        return ()
+    if " -> " not in raw_paths:
+        return (raw_paths,)
+    return tuple(part for part in raw_paths.split(" -> ") if part)
+
+
+def _unexpected_status_entries(
+    status_entries: tuple[str, ...],
+    *,
+    allowed_dirty_paths: frozenset[str],
+) -> tuple[str, ...]:
+    if not allowed_dirty_paths:
+        return status_entries
+    unexpected: list[str] = []
+    for entry in status_entries:
+        entry_paths = _status_entry_paths(entry)
+        if not entry_paths or any(
+            path not in allowed_dirty_paths for path in entry_paths
+        ):
+            unexpected.append(entry)
+    return tuple(unexpected)
+
+
+def _normalize_allowed_dirty_paths(
+    paths: Iterable[str],
+    *,
+    repository_root: Path,
+    cwd: Path,
+) -> frozenset[str]:
+    normalized: set[str] = set()
+    resolved_repository_root = repository_root.resolve()
+    resolved_cwd = cwd.resolve()
+    for raw_path in paths:
+        if not raw_path:
+            continue
+        normalized.add(raw_path)
+        path = Path(raw_path)
+        if path.is_absolute():
+            for root in (resolved_cwd, resolved_repository_root):
+                try:
+                    normalized.add(path.resolve().relative_to(root).as_posix())
+                except ValueError:
+                    continue
+        else:
+            normalized.add(path.as_posix())
+    return frozenset(normalized)
+
+
+def allowed_dirty_issue_paths(issue_entry: Mapping[str, object]) -> tuple[str, ...]:
+    paths: list[str] = []
+    for key in ("execution_issue_file", "workfile_path", "issue_file"):
+        value = issue_entry.get(key)
+        if isinstance(value, str) and value and value not in paths:
+            paths.append(value)
+    return tuple(paths)
 
 
 def _read_git_value(repository_root: Path, cwd: Path, args: list[str]) -> str:
@@ -66,10 +129,19 @@ def ensure_clean_worktree(
     cwd: Path,
     *,
     when: str,
+    allowed_dirty_paths: Iterable[str] = (),
 ) -> WorktreeGitState:
     state = read_worktree_git_state(repository_root, cwd)
-    if state.status_entries:
-        details = "\n".join(state.status_entries)
+    unexpected_entries = _unexpected_status_entries(
+        state.status_entries,
+        allowed_dirty_paths=_normalize_allowed_dirty_paths(
+            allowed_dirty_paths,
+            repository_root=repository_root,
+            cwd=cwd,
+        ),
+    )
+    if unexpected_entries:
+        details = "\n".join(unexpected_entries)
         die(
             f"git worktree dirty {when}:\n{details}",
             classification="dirty_worktree",
