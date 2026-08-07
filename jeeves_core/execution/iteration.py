@@ -16,7 +16,7 @@ from jeeves_core.core.reports import (
 )
 from jeeves_core.core.terminal import BOLD, MUTED, style
 from jeeves_core.execution.acceptance_mcp import start_acceptance_mcp_runtime
-from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.agent.types import AgentResult
 from jeeves_core.execution.contexts import (
     SelectedIterationContext,
     StageExecutionContext,
@@ -48,6 +48,8 @@ from jeeves_core.execution.stages import (
     PipelineCursor,
     PipelineStage,
     StageCompletionContext,
+    StageDispatchContext,
+    StageLoopContext,
     StageOutcome,
     StageRunContext,
     build_stage_artifact_path,
@@ -117,27 +119,29 @@ def run_stage(
             ).name
         )
     )
-    prompt = stage.runner.build_prompt(config, issue.issue_work_context, issue_text)
-    selected_model = config.opencode.model_for_stage(stage.name)
+    dispatch_context = StageDispatchContext(
+        config=config,
+        issue_work_context=issue.issue_work_context,
+        issue_title=issue.issue_title,
+        issue_heading=issue.issue_heading,
+        issue_file=issue.issue_file,
+        manifest=manifest,
+        issue_index=issue_index,
+        iteration_number=iteration_number,
+        stage_name=stage.name,
+        attempt_number=attempt_number,
+        output_file=output_tmp,
+        observer=observer,
+    )
+    prepared_run = stage.runner.prepare_run(dispatch_context, issue_text)
     if persisted_result is None:
         artifact_store.ensure_exists()
         input_path = artifact_store.write_json(
-            "input.json",
-            {
-                "attempt_number": attempt_number,
-                "cycle_number": manifest.issue_current_cycle(issue_index),
-                "issue_file": str(issue.issue_file),
-                "issue_heading": issue.issue_heading,
-                "issue_title": issue.issue_title,
-                "iteration_number": iteration_number,
-                "selected_model": selected_model,
-                "stage_kind": stage.runner.kind,
-                "stage_name": stage.name,
-            },
+            "input.json", prepared_run.input_payload,
             atomic=True,
         )
         prompt_snapshot = artifact_store.write_text(
-            prompt_snapshot.name, prompt, atomic=True
+            prompt_snapshot.name, prepared_run.prompt, atomic=True
         )
         recovery_path = artifact_store.write_text(
             "recovery.md",
@@ -151,7 +155,7 @@ def run_stage(
             issue_index,
             stage_name=stage.name,
             stage_kind=stage.runner.kind,
-            selected_model=selected_model,
+            selected_model=prepared_run.selected_model,
             cycle_number=manifest.issue_current_cycle(issue_index),
             attempt_dir=artifact_store.attempt_dir,
             artifacts={
@@ -212,23 +216,10 @@ def run_stage(
                     elapsed_seconds=persisted_result.elapsed_seconds,
                 )
                 if persisted_result is not None
-                else backend.run(
-                    AgentRequest(
-                        prompt=prompt,
-                        report_prefixes=stage.runner.expected_report_prefixes,
-                        output_file=output_tmp,
-                        model=selected_model,
-                        cwd=manifest.execution_cwd,
-                        timeline_event_recorder=(
-                            lambda event_type, payload: manifest.emit_timeline_event(
-                                event_type=event_type,
-                                payload=payload,
-                                issue_index=issue_index,
-                                stage_name=stage.name,
-                            )
-                        ),
-                        observer=observer,
-                    )
+                else stage.runner.execute(
+                    backend=backend,
+                    prepared_run=prepared_run,
+                    dispatch_context=dispatch_context,
                 )
             )
         except JeevesExit as error:
@@ -329,7 +320,7 @@ def run_stage(
                 classification="missing_report",
                 message=(
                     "opencode did not return a final report starting with "
-                    f"'{stage.runner.expected_report_prefixes[0]}' "
+                    f"'{prepared_run.expected_report_prefixes[0]}' "
                     f"for: {issue.issue_heading}"
                 ),
                 issue_title=issue.issue_title,
@@ -683,12 +674,13 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 cycle_advanced = False
                 for stage in cursor.remaining():
                     try:
-                        if (
-                            stage.name == "implementation"
-                            and manifest.issue_post_review_action(issue_index)
-                            == "advance_cycle"
-                        ):
-                            manifest.clear_post_review_action(issue_index)
+                        if stage.before_run is not None:
+                            stage.before_run(
+                                StageLoopContext(
+                                    manifest=manifest,
+                                    issue_index=issue_index,
+                                )
+                            )
                         enforce_budget_checks(
                             config=config,
                             log=log,
@@ -765,6 +757,77 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 )
                             if outcome.stop_pipeline:
                                 return
+                        elif outcome.kind == "failed":
+                            message = outcome.failure_message or (
+                                f"{stage.name} reported failed outcome"
+                            )
+                            record_issue_failure(
+                                manifest,
+                                issue_index,
+                                failure_category=outcome.failure_category
+                                or "stage_failed",
+                                failure_message=message,
+                            )
+                            state_machine.transition(
+                                "failed",
+                                stage_name=outcome.transition_stage_name or stage.name,
+                            )
+                            cast(
+                                Callable[..., None],
+                                stage_context.runtime.emit_failure_event,
+                            )(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=issue_file,
+                                issue_work_context=issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=outcome.transition_stage_name or stage.name,
+                                classification=outcome.failure_category,
+                                message=message,
+                                artifact_paths=(),
+                            )
+                            die(
+                                message,
+                                classification=outcome.failure_category
+                                or "stage_failed",
+                                issue_title=selected_issue_title,
+                                stage=outcome.transition_stage_name or stage.name,
+                            )
+                        elif outcome.kind == "interrupted":
+                            message = outcome.failure_message or (
+                                f"interrupted during {stage.name}"
+                            )
+                            record_issue_failure(
+                                manifest,
+                                issue_index,
+                                failure_category="interrupted",
+                                failure_message=message,
+                            )
+                            state_machine.transition(
+                                "interrupted",
+                                stage_name=outcome.transition_stage_name or stage.name,
+                            )
+                            cast(
+                                Callable[..., None],
+                                stage_context.runtime.emit_interruption_event,
+                            )(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=issue_file,
+                                issue_work_context=issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=outcome.transition_stage_name or stage.name,
+                                message=message,
+                            )
+                            raise InterruptedRunError(
+                                issue_heading=issue_heading,
+                                stage=outcome.transition_stage_name or stage.name,
+                                teardown_caused=teardown_interrupt_requested(
+                                    stage_context.runtime.interruption_is_teardown_caused
+                                ),
+                            )
                         elif outcome.kind in {"branch", "retry"}:
                             next_stage_name = outcome.next_stage_name
                             if next_stage_name is None:
@@ -820,7 +883,10 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             ),
                         ) from exc
                     except InterruptedRunError as error:
-                        if error.stage == "quality_gates":
+                        if (
+                            error.stage == "quality_gates"
+                            or state_machine.state == "interrupted"
+                        ):
                             raise
                         record_interrupted_stage_if_started(
                             manifest, issue_index, stage.name
@@ -847,7 +913,10 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         )
                         raise
                     except JeevesExit as error:
-                        if error.details.stage == "quality_gates":
+                        if (
+                            error.details.stage == "quality_gates"
+                            or state_machine.state == "failed"
+                        ):
                             raise
                         record_issue_failure(
                             manifest,

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 from jeeves_core.core.config import Config
 from jeeves_core.core.errors import die
@@ -21,6 +21,7 @@ from jeeves_core.core.reports import (
     validate_implementation_report,
     validate_review_report,
 )
+from jeeves_core.execution.agent.types import AgentBackend, AgentRequest, AgentResult
 from jeeves_core.execution.finalization import (
     finalize_issue_after_review,
     finalize_issue_after_skipped_review,
@@ -111,6 +112,30 @@ class StageRunResult:
 
 
 @dataclass(frozen=True)
+class StageDispatchContext:
+    config: Config
+    issue_work_context: IssueWorkContext
+    issue_title: str
+    issue_heading: str
+    issue_file: Path
+    manifest: RunManifest
+    issue_index: int
+    iteration_number: int
+    stage_name: str
+    attempt_number: int
+    output_file: Path
+    observer: HarnessObserver
+
+
+@dataclass(frozen=True)
+class StagePreparedRun:
+    prompt: str
+    expected_report_prefixes: tuple[str, ...]
+    selected_model: str | None
+    input_payload: dict[str, object]
+
+
+@dataclass(frozen=True)
 class StageOutcome:
     kind: StageOutcomeKind
     next_stage_name: str | None = None
@@ -118,10 +143,42 @@ class StageOutcome:
     transition_stage_name: str | None = None
     stop_pipeline: bool = False
     reload_issue_for_stage: str | None = None
+    failure_category: str | None = None
+    failure_message: str | None = None
 
     @classmethod
     def completed(cls) -> StageOutcome:
         return cls(kind="completed")
+
+    @classmethod
+    def failed(
+        cls,
+        *,
+        message: str,
+        category: str = "stage_failed",
+        transition_stage_name: str | None = None,
+    ) -> StageOutcome:
+        return cls(
+            kind="failed",
+            state="failed",
+            transition_stage_name=transition_stage_name,
+            stop_pipeline=True,
+            failure_category=category,
+            failure_message=message,
+        )
+
+    @classmethod
+    def interrupted(
+        cls, *, message: str, transition_stage_name: str | None = None
+    ) -> StageOutcome:
+        return cls(
+            kind="interrupted",
+            state="interrupted",
+            transition_stage_name=transition_stage_name,
+            stop_pipeline=True,
+            failure_category="interrupted",
+            failure_message=message,
+        )
 
     @classmethod
     def skip(
@@ -235,6 +292,39 @@ class StageCompletionContext:
 
 
 @dataclass(frozen=True)
+class StageLoopContext:
+    manifest: RunManifest
+    issue_index: int
+
+
+class StageRunner(Protocol):
+    @property
+    def kind(self) -> str: ...
+
+    def prepare_run(
+        self, dispatch_context: StageDispatchContext, issue_text: str
+    ) -> StagePreparedRun: ...
+
+    def execute(
+        self,
+        *,
+        backend: AgentBackend,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult: ...
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult: ...
+
+    def report_logger(self, log: LogWriter, report: object) -> None: ...
+
+    def postcondition_validator(
+        self, context: StageRunContext, parsed_report: object
+    ) -> list[PostconditionResult]: ...
+
+
+@dataclass(frozen=True)
 class ModelStageRunner:
     prompt_builder: Callable[[Config, IssueWorkContext, str], str]
     expected_report_prefixes: tuple[str, ...]
@@ -242,8 +332,8 @@ class ModelStageRunner:
     report_validator: Callable[
         [object, str, str, str, Callable[[str], str | None]], None
     ]
-    report_logger: Callable[[LogWriter, object], None]
-    postcondition_validator: Callable[
+    report_logger_fn: Callable[[LogWriter, object], None]
+    postcondition_validator_fn: Callable[
         [StageRunContext, object], list[PostconditionResult]
     ]
     validation_git_state: ValidationGitState
@@ -254,6 +344,71 @@ class ModelStageRunner:
         self, config: Config, issue_work_context: IssueWorkContext, issue_text: str
     ) -> str:
         return self.prompt_builder(config, issue_work_context, issue_text)
+
+    def prepare_run(
+        self, dispatch_context: StageDispatchContext, issue_text: str
+    ) -> StagePreparedRun:
+        selected_model = dispatch_context.config.opencode.model_for_stage(
+            dispatch_context.stage_name
+        )
+        return StagePreparedRun(
+            prompt=self.build_prompt(
+                dispatch_context.config,
+                dispatch_context.issue_work_context,
+                issue_text,
+            ),
+            expected_report_prefixes=self.expected_report_prefixes,
+            selected_model=selected_model,
+            input_payload={
+                "attempt_number": dispatch_context.attempt_number,
+                "cycle_number": dispatch_context.manifest.issue_current_cycle(
+                    dispatch_context.issue_index
+                ),
+                "issue_file": str(dispatch_context.issue_file),
+                "issue_heading": dispatch_context.issue_heading,
+                "issue_title": dispatch_context.issue_title,
+                "iteration_number": dispatch_context.iteration_number,
+                "selected_model": selected_model,
+                "stage_kind": self.kind,
+                "stage_name": dispatch_context.stage_name,
+            },
+        )
+
+    def execute(
+        self,
+        *,
+        backend: AgentBackend,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult:
+        return backend.run(
+            AgentRequest(
+                prompt=prepared_run.prompt,
+                report_prefixes=prepared_run.expected_report_prefixes,
+                output_file=dispatch_context.output_file,
+                model=prepared_run.selected_model,
+                cwd=dispatch_context.manifest.execution_cwd,
+                timeline_event_recorder=(
+                    lambda event_type, payload: (
+                        dispatch_context.manifest.emit_timeline_event(
+                            event_type=event_type,
+                            payload=payload,
+                            issue_index=dispatch_context.issue_index,
+                            stage_name=dispatch_context.stage_name,
+                        )
+                    )
+                ),
+                observer=dispatch_context.observer,
+            )
+        )
+
+    def report_logger(self, log: LogWriter, report: object) -> None:
+        self.report_logger_fn(log, report)
+
+    def postcondition_validator(
+        self, context: StageRunContext, parsed_report: object
+    ) -> list[PostconditionResult]:
+        return self.postcondition_validator_fn(context, parsed_report)
 
     def evaluate_report(
         self, report_text: str, context: StageRunContext
@@ -288,11 +443,12 @@ class ModelStageRunner:
 class PipelineStage:
     name: str
     artifact_slug: str
-    runner: ModelStageRunner
+    runner: StageRunner
     running_state: StageState
     completed_state: StageState
     requires_issue_reload: bool = False
     run_quality_gates_after: bool = False
+    before_run: Callable[[StageLoopContext], None] | None = None
     on_completed: Callable[[StageCompletionContext], StageOutcome] | None = None
 
 
@@ -574,6 +730,14 @@ def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     )
 
 
+def _implementation_stage_before_run(context: StageLoopContext) -> None:
+    if (
+        context.manifest.issue_post_review_action(context.issue_index)
+        == "advance_cycle"
+    ):
+        context.manifest.clear_post_review_action(context.issue_index)
+
+
 def pipeline_stages() -> tuple[PipelineStage, ...]:
     return (
         PipelineStage(
@@ -584,14 +748,15 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
                 expected_report_prefixes=IMPLEMENTATION_REPORT_PREFIXES,
                 report_parser=parse_implementation_report,
                 report_validator=_validate_implementation_stage_report,
-                report_logger=_log_implementation_stage_report,
-                postcondition_validator=_implementation_postconditions,
+                report_logger_fn=_log_implementation_stage_report,
+                postcondition_validator_fn=_implementation_postconditions,
                 validation_git_state="post_stage",
                 canonical_commit_git_state="post_stage",
             ),
             running_state="implementation_running",
             completed_state="implementation_done",
             run_quality_gates_after=True,
+            before_run=_implementation_stage_before_run,
             on_completed=_implementation_stage_outcome,
         ),
         PipelineStage(
@@ -602,8 +767,8 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
                 expected_report_prefixes=REVIEW_REPORT_PREFIXES,
                 report_parser=parse_review_report,
                 report_validator=_validate_review_stage_report,
-                report_logger=_log_review_stage_report,
-                postcondition_validator=_review_postconditions,
+                report_logger_fn=_log_review_stage_report,
+                postcondition_validator_fn=_review_postconditions,
                 validation_git_state="pre_stage",
             ),
             running_state="review_running",
