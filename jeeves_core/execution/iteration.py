@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 from jeeves_core.core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.core.observer import (
     HarnessEvent,
+    HarnessObserver,
     emit_observer_event,
     utc_timestamp,
 )
@@ -18,6 +21,7 @@ from jeeves_core.core.terminal import BOLD, MUTED, style
 from jeeves_core.execution.acceptance_mcp import start_acceptance_mcp_runtime
 from jeeves_core.execution.agent.types import AgentResult
 from jeeves_core.execution.contexts import (
+    ObserverIssueContext,
     SelectedIterationContext,
     StageExecutionContext,
 )
@@ -59,12 +63,50 @@ from jeeves_core.execution.stages import (
     validate_stage_postconditions,
 )
 from jeeves_core.issues.models import IssueLifecycle
+from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
+
+
+@dataclass(frozen=True)
+class CompletedStageRun:
+    result: AgentResult
+    parsed_report: object
+    canonical_commit: str | None
+    artifact_paths: tuple[Path, ...]
+
+
+def _emit_stage_finished_event(
+    *,
+    manifest: RunManifest,
+    stage: PipelineStage,
+    issue: ObserverIssueContext,
+    observer: HarnessObserver,
+    iteration_number: int,
+    status: str,
+    failure_category: str | None = None,
+    failure_message: str | None = None,
+    artifact_paths: tuple[Path, ...],
+) -> None:
+    emit_observer_event(
+        observer,
+        HarnessEvent(
+            event_type="stage_finished",
+            timestamp=utc_timestamp(),
+            run_id=manifest.run_id,
+            iteration_number=iteration_number,
+            **issue.event_kwargs(),
+            stage_name=stage.name,
+            status=status,
+            artifact_paths=artifact_paths,
+            failure_category=failure_category,
+            failure_message=failure_message,
+        ),
+    )
 
 
 def run_stage(
     *, stage: PipelineStage, context: StageExecutionContext, issue_text: str
-) -> None:
+) -> CompletedStageRun:
     config = context.config
     log = context.log
     tmp_dir = context.tmp_dir
@@ -522,19 +564,6 @@ def run_stage(
             elapsed_seconds=result.elapsed_seconds,
             canonical_commit=stage_result.canonical_commit,
         )
-        emit_observer_event(
-            observer,
-            HarnessEvent(
-                    event_type="stage_finished",
-                    timestamp=utc_timestamp(),
-                    run_id=manifest.run_id,
-                    iteration_number=iteration_number,
-                    **issue.event_kwargs(),
-                    stage_name=stage.name,
-                    status="completed",
-                    artifact_paths=stage_artifacts,
-            ),
-        )
         enforce_budget_checks(
             config=config,
             log=log,
@@ -547,6 +576,12 @@ def run_stage(
             stage_name=stage.name,
             timing="after_stage",
             stage_usage=result.usage,
+        )
+        return CompletedStageRun(
+            result=result,
+            parsed_report=parsed_report,
+            canonical_commit=stage_result.canonical_commit,
+            artifact_paths=stage_artifacts,
         )
 def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     stage_context = context.stage
@@ -700,7 +735,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             stage_issue_text = load_stage_issue_text(
                                 stage, issue_work_context, issue_heading
                             )
-                        run_stage(
+                        stage_run = run_stage(
                             stage=stage,
                             context=stage_context,
                             issue_text=stage_issue_text,
@@ -761,6 +796,32 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             message = outcome.failure_message or (
                                 f"{stage.name} reported failed outcome"
                             )
+                            manifest.record_stage_finish(
+                                issue_index,
+                                stage_name=stage.name,
+                                status="failed",
+                                returncode=stage_run.result.returncode,
+                                final_report_text=stage_run.result.report,
+                                parsed_report=stage_run.parsed_report,
+                                usage=stage_run.result.usage,
+                                elapsed_seconds=stage_run.result.elapsed_seconds,
+                                canonical_commit=stage_run.canonical_commit,
+                                failure_category=outcome.failure_category
+                                or "stage_failed",
+                                failure_message=message,
+                            )
+                            _emit_stage_finished_event(
+                                manifest=manifest,
+                                stage=stage,
+                                issue=issue,
+                                observer=observer,
+                                iteration_number=iteration_number,
+                                status="failed",
+                                failure_category=outcome.failure_category
+                                or "stage_failed",
+                                failure_message=message,
+                                artifact_paths=stage_run.artifact_paths,
+                            )
                             record_issue_failure(
                                 manifest,
                                 issue_index,
@@ -798,6 +859,30 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             message = outcome.failure_message or (
                                 f"interrupted during {stage.name}"
                             )
+                            manifest.record_stage_finish(
+                                issue_index,
+                                stage_name=stage.name,
+                                status="interrupted",
+                                returncode=stage_run.result.returncode,
+                                final_report_text=stage_run.result.report,
+                                parsed_report=stage_run.parsed_report,
+                                usage=stage_run.result.usage,
+                                elapsed_seconds=stage_run.result.elapsed_seconds,
+                                canonical_commit=stage_run.canonical_commit,
+                                failure_category="interrupted",
+                                failure_message=message,
+                            )
+                            _emit_stage_finished_event(
+                                manifest=manifest,
+                                stage=stage,
+                                issue=issue,
+                                observer=observer,
+                                iteration_number=iteration_number,
+                                status="interrupted",
+                                failure_category="interrupted",
+                                failure_message=message,
+                                artifact_paths=stage_run.artifact_paths,
+                            )
                             record_issue_failure(
                                 manifest,
                                 issue_index,
@@ -829,6 +914,15 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 ),
                             )
                         elif outcome.kind in {"branch", "retry"}:
+                            _emit_stage_finished_event(
+                                manifest=manifest,
+                                stage=stage,
+                                issue=issue,
+                                observer=observer,
+                                iteration_number=iteration_number,
+                                status="completed",
+                                artifact_paths=stage_run.artifact_paths,
+                            )
                             next_stage_name = outcome.next_stage_name
                             if next_stage_name is None:
                                 raise RuntimeError(
@@ -850,6 +944,15 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             cursor.jump_to(next_stage_name)
                             cycle_advanced = True
                             break
+                        _emit_stage_finished_event(
+                            manifest=manifest,
+                            stage=stage,
+                            issue=issue,
+                            observer=observer,
+                            iteration_number=iteration_number,
+                            status="completed",
+                            artifact_paths=stage_run.artifact_paths,
+                        )
                         cursor.advance()
                     except KeyboardInterrupt as exc:
                         record_interrupted_stage_if_started(

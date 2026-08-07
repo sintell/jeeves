@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -14,12 +15,13 @@ from jeeves_core.core.config import (
     RuntimeConfig,
 )
 from jeeves_core.core.errors import JeevesExit
-from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER
+from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER, HarnessEvent
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.issue_work import local_issue_work_context
 from jeeves_core.execution.loop import run_iteration
 from jeeves_core.execution.postconditions import PostconditionResult
+from jeeves_core.execution.quality_gates import InterruptedRunError
 from jeeves_core.execution.stages import (
     PipelineStage,
     StageDispatchContext,
@@ -57,6 +59,14 @@ class CapturingBackend:
     def run(self, request: AgentRequest) -> AgentResult:
         self.requests.append(request)
         return self.result
+
+
+class CollectingObserver:
+    def __init__(self) -> None:
+        self.events: list[HarnessEvent] = []
+
+    def on_event(self, event: HarnessEvent) -> None:
+        self.events.append(event)
 
 
 def test_model_stage_runner_prepares_and_executes_request(tmp_path: Path) -> None:
@@ -191,6 +201,7 @@ def test_run_iteration_supports_failed_stage_outcome(
     manifest_dir.mkdir()
     manifest = RunManifest(manifest_dir, cwd=tmp_path, command_line_inputs=[])
     config = make_config(issue_file)
+    observer = CollectingObserver()
     backend = CapturingBackend(
         AgentResult(
             returncode=0,
@@ -225,8 +236,89 @@ def test_run_iteration_supports_failed_stage_outcome(
                 issue_text,
                 manifest=manifest,
                 issue_work_context=local_issue_work_context(issue_file),
+                observer=observer,
             )
 
     assert excinfo.value.details.classification == "stage_failed"
     assert excinfo.value.details.message == "stage failed cleanly"
     assert manifest.selected_issues[0]["current_state"] == "failed"
+    failed_stage = cast(
+        list[dict[str, object]], manifest.selected_issues[0]["stages"]
+    )[0]
+    assert failed_stage["status"] == "failed"
+    assert failed_stage["failure_message"] == (
+        "stage failed cleanly"
+    )
+    finished_event = next(
+        event
+        for event in observer.events
+        if event.event_type == "stage_finished" and event.stage_name == "implementation"
+    )
+    assert finished_event.status == "failed"
+    assert finished_event.failure_message == "stage failed cleanly"
+
+
+def test_run_iteration_supports_interrupted_stage_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "125-issue.md"
+    issue_text = "# Issue 125: Generic stages\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest_dir = tmp_path / "artifacts"
+    manifest_dir.mkdir()
+    manifest = RunManifest(manifest_dir, cwd=tmp_path, command_line_inputs=[])
+    config = make_config(issue_file)
+    observer = CollectingObserver()
+    backend = CapturingBackend(
+        AgentResult(
+            returncode=0,
+            report="unused",
+            usage=UsageTotals(total_tokens=1),
+            elapsed_seconds=0.1,
+        )
+    )
+    stage = PipelineStage(
+        name="implementation",
+        artifact_slug="implement",
+        runner=StubRunner(),
+        running_state="implementation_running",
+        completed_state="implementation_done",
+        on_completed=lambda _context: StageOutcome.interrupted(
+            message="implementation interrupted cleanly"
+        ),
+    )
+    monkeypatch.setattr(loop_module, "pipeline_stages", lambda: (stage,))
+    monkeypatch.setattr(loop_module, "current_git_branch", lambda cwd=None: "issue-125")
+    monkeypatch.setattr(loop_module, "current_git_commit", lambda cwd=None: "abc123")
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_iteration(
+                config,
+                log,
+                manifest_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest=manifest,
+                issue_work_context=local_issue_work_context(issue_file),
+                observer=observer,
+            )
+
+    assert excinfo.value.stage == "implementation"
+    assert manifest.selected_issues[0]["current_state"] == "interrupted"
+    interrupted_stage = cast(
+        list[dict[str, object]], manifest.selected_issues[0]["stages"]
+    )[0]
+    assert interrupted_stage["status"] == "interrupted"
+    assert interrupted_stage["failure_message"] == (
+        "implementation interrupted cleanly"
+    )
+    finished_event = next(
+        event
+        for event in observer.events
+        if event.event_type == "stage_finished" and event.stage_name == "implementation"
+    )
+    assert finished_event.status == "interrupted"
+    assert finished_event.failure_message == "implementation interrupted cleanly"
