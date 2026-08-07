@@ -10,15 +10,15 @@
 - **Decomposition check**: This issue handles generic resume and model recovery messaging only. Stage-specific recovery for commit idempotency, planning task registration, and PR creation belongs to the issues that add those stages.
 - **Nuances**: Resume should skip completed stages, validate completed results before trusting them, and rerun interrupted/running model stages when no valid final result exists. Recovery paragraphs must come from editable templates, not embedded Python strings. The resume cursor should include enough identity to resume a future task group: group id, atomic task id, cycle number, stage name, status, and attempt number.
 - **Acceptance criteria**:
-  - [ ] The manifest stores a pipeline cursor with stage name, status, attempt number, cycle number, and enough issue identity for future task groups.
-  - [ ] Resume starts at the first incomplete stage after the last validated successful stage.
-  - [ ] Completed stages are skipped only after validating their recorded result and expected stage identity.
-  - [ ] Interrupted/running model stages with valid final reports can be completed from disk without another backend call.
-  - [ ] Interrupted/running model stages without valid final reports rerun the same stage with recovery context.
-  - [ ] Recovery prompt content is rendered from an editable template or partial and included in every rerun model stage prompt.
-  - [ ] Recovery context lists prior artifact paths, stage status, base/current git state when available, and clear instructions to inspect, reuse valid work, avoid duplicate changes, and produce a fresh final report.
-  - [ ] Resume tests cover completed-stage skipping, interrupted-stage rerun with recovery prompt, and unsafe failed-stage refusal.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The manifest stores a pipeline cursor with stage name, status, attempt number, cycle number, and enough issue identity for future task groups.
+  - [x] Resume starts at the first incomplete stage after the last validated successful stage.
+  - [x] Completed stages are skipped only after validating their recorded result and expected stage identity.
+  - [x] Interrupted/running model stages with valid final reports can be completed from disk without another backend call.
+  - [x] Interrupted/running model stages without valid final reports rerun the same stage with recovery context.
+  - [x] Recovery prompt content is rendered from an editable template or partial and included in every rerun model stage prompt.
+  - [x] Recovery context lists prior artifact paths, stage status, base/current git state when available, and clear instructions to inspect, reuse valid work, avoid duplicate changes, and produce a fresh final report.
+  - [x] Resume tests cover completed-stage skipping, interrupted-stage rerun with recovery prompt, and unsafe failed-stage refusal.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not add planning, commit, or PR stages. Do not silently retry failed stages.
