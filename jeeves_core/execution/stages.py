@@ -756,6 +756,7 @@ def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcom
             issue_index,
             reason=skip_reason,
             implementation_commit=implementation_commit,
+            stage_name="quality_gates",
         )
         context.log.line(
             "Skipping review after implementation: "

@@ -1126,6 +1126,7 @@ class RunManifest:
         *,
         reason: str,
         implementation_commit: str,
+        stage_name: str = "implementation",
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
         issue_entry["review_status"] = "skipped"
@@ -1137,7 +1138,7 @@ class RunManifest:
                 "implementation_commit": implementation_commit,
             },
             issue_index=issue_index,
-            stage_name="implementation",
+            stage_name=stage_name,
         )
         self._write()
 

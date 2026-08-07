@@ -292,6 +292,51 @@ def test_record_stage_finish_emits_stage_failure_event_for_failed_stage(
     }
 
 
+def test_record_review_skipped_uses_quality_gates_stage_when_requested(
+    tmp_path: Path,
+) -> None:
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[],
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=tmp_path / "docs" / "issues" / "126.md",
+        issue_title="Promote quality gates to pipeline stage",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-126-quality-gates-stage",
+        selected_commit="0123456789abcdef0123456789abcdef01234567",
+    )
+
+    manifest.record_review_skipped(
+        issue_index,
+        reason=(
+            "review skipped after implementation commit because quality gates passed"
+        ),
+        implementation_commit="abc123",
+        stage_name="quality_gates",
+    )
+
+    timeline = read_timeline(tmp_path / "event-timeline.jsonl")
+
+    assert timeline[-1] == {
+        "timestamp": timeline[-1]["timestamp"],
+        "run_id": timeline[-1]["run_id"],
+        "iteration_number": 1,
+        "issue_title": "Promote quality gates to pipeline stage",
+        "stage_name": "quality_gates",
+        "event_type": "review_skipped",
+        "payload": {
+            "reason": (
+                "review skipped after implementation commit because quality gates "
+                "passed"
+            ),
+            "implementation_commit": "abc123",
+        },
+    }
+
+
 def test_process_opencode_output_line_records_assistant_tool_and_token_timeline_events(
     tmp_path: Path,
 ) -> None:
