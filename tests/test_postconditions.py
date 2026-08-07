@@ -136,6 +136,88 @@ def test_validate_review_postconditions_rejects_review_commit_mismatch(
     ]
 
 
+def test_validate_implementation_postconditions_keeps_fatal_failures(
+    tmp_path: Path,
+) -> None:
+    # Unchanged issue sections should stay observable without aborting the run.
+    repo = init_repo(tmp_path)
+    issue_file = repo / "028-issue.md"
+    issue_text = "# Issue 28: Add git postcondition validation\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "028-issue.md")
+    git(repo, "commit", "-m", "chore: seed issue")
+    head_commit = git(repo, "rev-parse", "HEAD")
+
+    unchanged_results = validate_implementation_postconditions(
+        ImplementationReport(
+            issue_title="Add git postcondition validation",
+            branch=git(repo, "branch", "--show-current"),
+            commit=head_commit,
+            quality_gates="none",
+            assumptions="none",
+            follow_up="none",
+        ),
+        repository_root=repo,
+        issue_file=issue_file,
+        issue_heading="# Issue 28: Add git postcondition validation",
+        original_issue_text=issue_text,
+        current_branch=git(repo, "branch", "--show-current"),
+        head_commit=head_commit,
+    )
+
+    assert [result.status for result in unchanged_results] == [
+        "passed",
+        "passed",
+        "passed",
+        "observed",
+    ]
+    assert unchanged_results[-1].category == "issue_section_not_updated"
+
+    fatal_results = validate_implementation_postconditions(
+        ImplementationReport(
+            issue_title="Add git postcondition validation",
+            branch="wrong-branch",
+            commit="deadbeef",
+            quality_gates="none",
+            assumptions="none",
+            follow_up="none",
+        ),
+        repository_root=repo,
+        issue_file=issue_file,
+        issue_heading="# Issue 28: Add git postcondition validation",
+        original_issue_text=issue_text,
+        current_branch=git(repo, "branch", "--show-current"),
+        head_commit=head_commit,
+    )
+
+    assert [result.category for result in fatal_results[:3]] == [
+        "reported_branch_mismatch",
+        "reported_commit_missing",
+        "head_reported_commit_mismatch",
+    ]
+    assert all(result.status == "failed" for result in fatal_results[:3])
+
+    missing_section_results = validate_implementation_postconditions(
+        ImplementationReport(
+            issue_title="Add git postcondition validation",
+            branch=git(repo, "branch", "--show-current"),
+            commit=head_commit,
+            quality_gates="none",
+            assumptions="none",
+            follow_up="none",
+        ),
+        repository_root=repo,
+        issue_file=issue_file,
+        issue_heading="# Issue 28: Missing section",
+        original_issue_text=issue_text,
+        current_branch=git(repo, "branch", "--show-current"),
+        head_commit=head_commit,
+    )
+
+    assert missing_section_results[-1].category == "issue_section_missing"
+    assert missing_section_results[-1].status == "failed"
+
+
 def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,10 +311,9 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     assert "Postcondition validation: stage=review status=passed" in log_text
 
 
-def test_run_iteration_fails_when_implementation_does_not_update_issue_section(
+def test_run_iteration_allows_implementation_without_issue_section_changes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     repo = init_repo(tmp_path)
     monkeypatch.chdir(repo)
@@ -246,16 +327,26 @@ def test_run_iteration_fails_when_implementation_does_not_update_issue_section(
 
     class NonUpdatingBackend:
         def run(self, request: AgentRequest) -> AgentResult:
-            report = "\n".join(
-                [
-                    "Implemented issue: Add git postcondition validation",
-                    f"Branch: {git(repo, 'branch', '--show-current')}",
-                    f"Commit: {head_commit}",
-                    "Quality gates: none",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            )
+            if request.report_prefixes == ("Implemented issue",):
+                report = "\n".join(
+                    [
+                        "Implemented issue: Add git postcondition validation",
+                        f"Branch: {git(repo, 'branch', '--show-current')}",
+                        f"Commit: {head_commit}",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Add git postcondition validation",
+                        f"Commit: {head_commit}",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
             return AgentResult(
                 returncode=0,
                 report=report,
@@ -264,21 +355,28 @@ def test_run_iteration_fails_when_implementation_does_not_update_issue_section(
             )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
-        with pytest.raises(SystemExit) as excinfo:
-            run_iteration(
-                config,
-                log,
-                tmp_path,
-                NonUpdatingBackend(),
-                1,
-                issue_file,
-                issue_text,
-            )
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            NonUpdatingBackend(),
+            1,
+            issue_file,
+            issue_text,
+        )
 
-    assert excinfo.value.code == 1
-    assert "issue_section_not_updated" in capsys.readouterr().err
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
-    assert issue_entry["failure_category"] == "validation_failed"
-    assert issue_entry["postconditions"][-1]["category"] == "issue_section_not_updated"
-    assert issue_entry["stages"][0]["postconditions"][-1]["status"] == "failed"
+    implementation_stage = issue_entry["stages"][0]
+    assert issue_entry["failure_category"] is None
+    assert (
+        implementation_stage["postconditions"][-1]["category"]
+        == "issue_section_not_updated"
+    )
+    assert implementation_stage["postconditions"][-1]["status"] == "observed"
+    assert implementation_stage["status"] == "completed"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert (
+        "Postcondition validation: stage=implementation status=observed "
+        "category=issue_section_not_updated"
+    ) in log_text

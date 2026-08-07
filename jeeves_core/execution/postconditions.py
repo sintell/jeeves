@@ -13,13 +13,17 @@ from jeeves_core.issues.parsing import extract_issue_by_title
 @dataclass(frozen=True)
 class PostconditionResult:
     stage: str
-    status: Literal["passed", "failed"]
+    status: Literal["passed", "failed", "observed"]
     category: str
     message: str
 
 
 def _result(
-    *, stage: str, status: Literal["passed", "failed"], category: str, message: str
+    *,
+    stage: str,
+    status: Literal["passed", "failed", "observed"],
+    category: str,
+    message: str,
 ) -> PostconditionResult:
     return PostconditionResult(
         stage=stage,
@@ -178,7 +182,7 @@ def validate_implementation_postconditions(
         results.append(
             _result(
                 stage="implementation",
-                status="failed",
+                status="observed",
                 category="issue_section_not_updated",
                 message="selected issue section was not updated after implementation",
             )
