@@ -214,12 +214,12 @@ def run_quality_gates(
         return
 
     cycle_number = manifest.issue_current_cycle(issue_index)
-    attempt_number = manifest.stage_attempt_count(issue_index, "quality_gates")
+    attempt_number = manifest.stage_attempt_count(issue_index, "quality_gates") + 1
     quality_gate_store = StageArtifactStore.for_attempt(
         tmp_dir,
         iteration_number,
         "quality-gates",
-        attempt_number=max(attempt_number, 1),
+        attempt_number=attempt_number,
     )
     recorded_results = [
         result
@@ -245,9 +245,9 @@ def run_quality_gates(
         log.line(
             f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
         )
-    try:
-        manifest._stage_entry(issue_index, "quality_gates")
-    except KeyError:
+    if manifest.latest_stage_entry_for_cycle(
+        issue_index, "quality_gates", cycle_number
+    ) is None:
         quality_gate_store.ensure_exists()
         input_path = quality_gate_store.write_json(
             "input.json",
@@ -280,7 +280,7 @@ def run_quality_gates(
                 "checkpoints": checkpoints_path,
                 "recovery": recovery_path,
             },
-            attempt_number=max(attempt_number, 1),
+            attempt_number=attempt_number,
         )
     for gate_index, command in enumerate(
         commands[len(recorded_results) :], start=len(recorded_results) + 1

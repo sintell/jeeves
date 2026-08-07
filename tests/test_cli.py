@@ -18,6 +18,7 @@ import pytest
 
 import jeeves_core.cli.main as cli_module
 import jeeves_core.execution.loop as loop_module
+import jeeves_core.execution.quality_gates as quality_gates_module
 from jeeves_core.cli.main import (
     BackendCancellationHandle,
     MissingTuiDependencyError,
@@ -53,6 +54,7 @@ from jeeves_core.core.terminal import suppress_terminal_output
 from jeeves_core.execution.agent import opencode as opencode_module
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.contexts import GitRuntimeContext
+from jeeves_core.execution.iteration_support import failure_details, log_failure
 from jeeves_core.execution.loop import (
     InterruptedRunError,
     build_stage_artifact_path,
@@ -6156,6 +6158,120 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
     assert "category=validation_failed" in log_text
     assert "stage=quality_gates" in log_text
     assert "review_running" not in log_text
+
+
+def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate_events: list[str] = []
+
+    def fake_run_quality_gate(
+        *,
+        command: str,
+        stdout_path: Path,
+        stderr_path: Path,
+        **_kwargs: object,
+    ) -> tuple[int, float]:
+        gate_events.append(command)
+        stdout_path.write_text(f"stdout for {command}\n", encoding="utf-8")
+        stderr_path.write_text(f"stderr for {command}\n", encoding="utf-8")
+        return 0, 0.1
+
+    monkeypatch.setattr(
+        quality_gates_module, "run_quality_gate_command", fake_run_quality_gate
+    )
+    issue_file = tmp_path / "124-issue.md"
+    issue_file.write_text(
+        "# Issue 124: Durable artifacts\n- **Status**: Open\n", encoding="utf-8"
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        quality_gates=("poetry run pytest",),
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Durable artifacts",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-124-durable-artifacts",
+        selected_commit="abc123",
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        quality_gates_module.run_quality_gates(
+            config=config,
+            log=log,
+            tmp_dir=tmp_path,
+            iteration_number=1,
+            issue_title="Durable artifacts",
+            manifest=manifest,
+            issue_index=issue_index,
+            failure_details=failure_details,
+            log_failure=log_failure,
+        )
+        manifest.advance_issue_cycle(issue_index)
+        quality_gates_module.run_quality_gates(
+            config=config,
+            log=log,
+            tmp_dir=tmp_path,
+            iteration_number=1,
+            issue_title="Durable artifacts",
+            manifest=manifest,
+            issue_index=issue_index,
+            failure_details=failure_details,
+            log_failure=log_failure,
+        )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    quality_gate_stages = [
+        stage
+        for stage in issue_entry["stages"]
+        if stage["stage_name"] == "quality_gates"
+    ]
+
+    assert gate_events == ["poetry run pytest", "poetry run pytest"]
+    assert len(quality_gate_stages) == 2
+    assert [stage["cycle_number"] for stage in quality_gate_stages] == [1, 2]
+    assert [stage["attempt_number"] for stage in quality_gate_stages] == [1, 2]
+    assert quality_gate_stages[0]["attempt_dir"] == "iteration-001-quality-gates"
+    assert (
+        quality_gate_stages[1]["attempt_dir"]
+        == "iteration-001-quality-gates-attempt-02"
+    )
+    assert quality_gate_stages[0]["artifacts"] == {
+        "input": relative_stage_attempt_artifact(1, "quality-gates", "input.json"),
+        "checkpoints": relative_stage_attempt_artifact(
+            1, "quality-gates", "checkpoints.jsonl"
+        ),
+        "recovery": relative_stage_attempt_artifact(1, "quality-gates", "recovery.md"),
+        "gate_01_stdout": "iteration-001-quality-gate-01.stdout",
+        "gate_01_stderr": "iteration-001-quality-gate-01.stderr",
+        "result": relative_stage_attempt_artifact(1, "quality-gates", "result.json"),
+    }
+    assert quality_gate_stages[1]["artifacts"] == {
+        "input": relative_stage_attempt_artifact(
+            1, "quality-gates", "input.json", attempt_number=2
+        ),
+        "checkpoints": relative_stage_attempt_artifact(
+            1, "quality-gates", "checkpoints.jsonl", attempt_number=2
+        ),
+        "recovery": relative_stage_attempt_artifact(
+            1, "quality-gates", "recovery.md", attempt_number=2
+        ),
+        "gate_02_stdout": "iteration-001-quality-gate-01.stdout",
+        "gate_02_stderr": "iteration-001-quality-gate-01.stderr",
+        "result": relative_stage_attempt_artifact(
+            1, "quality-gates", "result.json", attempt_number=2
+        ),
+    }
 
 
 def test_run_loop_resumes_pending_skipped_review_finalization_without_running_review(

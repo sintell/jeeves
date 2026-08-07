@@ -279,6 +279,17 @@ class RunManifest:
                 return stage_entry
         raise KeyError(stage_name)
 
+    def latest_stage_entry_for_cycle(
+        self, issue_index: int, stage_name: str, cycle_number: int
+    ) -> dict[str, object] | None:
+        for stage_entry in reversed(self._stage_entries(issue_index)):
+            if (
+                stage_entry["stage_name"] == stage_name
+                and stage_entry.get("cycle_number") == cycle_number
+            ):
+                return stage_entry
+        return None
+
     def _stage_artifacts(self, stage_entry: dict[str, object]) -> dict[str, object]:
         artifacts = stage_entry.setdefault("artifacts", {})
         if not isinstance(artifacts, dict):
