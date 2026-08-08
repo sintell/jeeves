@@ -70,6 +70,10 @@ class PlannedTaskObserverEntry:
     remaining_issue_cycles: int | None = None
     post_review_action: str | None = None
     post_review_target_cycle: int | None = None
+    parent_issue_id: str | None = None
+    parent_issue_title: str | None = None
+    atomic_task_id: str | None = None
+    atomic_task_title: str | None = None
 
 
 @dataclass(frozen=True)

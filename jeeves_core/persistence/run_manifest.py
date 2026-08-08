@@ -27,6 +27,10 @@ from jeeves_core.issues.identity import (
     issue_provider_ref_to_dict,
 )
 from jeeves_core.issues.locks import IssueLockLease
+from jeeves_core.persistence.issue_groups import (
+    AtomicIssueManifest,
+    IssueGroupManifest,
+)
 from jeeves_core.persistence.manifest_codec import (
     serialize_acceptance_criteria_items,
     serialize_acceptance_records,
@@ -59,6 +63,47 @@ def issue_machine_status(state: str) -> str:
         "failed": "failed",
         "interrupted": "interrupted",
     }.get(state, state)
+
+
+TASK_OWNED_FIELDS = {
+    "issue_file",
+    "original_issue_file",
+    "execution_issue_file",
+    "issue_title",
+    "initial_state",
+    "current_state",
+    "final_state",
+    "status_history",
+    "implementation_changed_files",
+    "current_issue_cycle",
+    "max_issue_cycles",
+    "remaining_issue_cycles",
+    "pipeline_cursor",
+    "post_review_action",
+    "post_review_target_cycle",
+    "workfile_path",
+    "acceptance_state",
+    "acceptance_criteria_items",
+    "source_acceptance_criteria_items",
+    "acceptance_issue_status",
+    "implementation_branch",
+    "implementation_commit",
+    "implementation_work_summary",
+    "review_status",
+    "review_skip_reason",
+    "review_commit",
+    "commit_hash",
+    "commit_branch",
+    "commit_changed_files",
+    "commit_message",
+    "commit_artifact_paths",
+    "postconditions",
+    "failure_category",
+    "failure_message",
+    "budget_checks",
+    "quality_gates",
+    "stages",
+}
 
 
 @dataclass(frozen=True)
@@ -200,12 +245,167 @@ class RunManifest:
     def _issues(self) -> list[dict[str, object]]:
         return self._data["selected_issues"]  # type: ignore[return-value]
 
+    def _task_entry_from_issue_entry(
+        self, issue_entry: dict[str, object]
+    ) -> dict[str, object]:
+        group_entry = issue_entry.get("issue_group")
+        if not isinstance(group_entry, dict):
+            group_entry = self._migrate_issue_entry_to_group(issue_entry)
+        atomic_tasks = group_entry.get("atomic_tasks")
+        if not isinstance(atomic_tasks, list) or not atomic_tasks:
+            raise TypeError("manifest issue group must contain atomic tasks")
+        current_atomic_task_id = group_entry.get("current_atomic_task_id")
+        for task_entry in atomic_tasks:
+            if not isinstance(task_entry, dict):
+                continue
+            if task_entry.get("atomic_task_id") == current_atomic_task_id:
+                return task_entry
+        first_task = atomic_tasks[0]
+        if not isinstance(first_task, dict):
+            raise TypeError("manifest atomic task must be an object")
+        return first_task
+
+    def _task_entry(self, issue_index: int) -> dict[str, object]:
+        return self._task_entry_from_issue_entry(self._issue_entry(issue_index))
+
+    def _migrate_issue_entry_to_group(
+        self, issue_entry: dict[str, object]
+    ) -> dict[str, object]:
+        issue_id = str(issue_entry.get("issue_id") or "")
+        if not issue_id:
+            issue_id = issue_identity_key(
+                Path(str(issue_entry.get("issue_file") or "legacy-selected-issue")),
+                str(issue_entry.get("issue_title") or "legacy selected issue"),
+            )
+            issue_entry["issue_id"] = issue_id
+        task_entry = {
+            field_name: issue_entry.get(field_name)
+            for field_name in TASK_OWNED_FIELDS
+            if field_name in issue_entry
+        }
+        task_entry.setdefault("issue_file", issue_entry.get("issue_file"))
+        task_entry.setdefault("execution_issue_file", issue_entry.get("issue_file"))
+        task_entry.setdefault("issue_title", issue_entry.get("issue_title"))
+        task_entry.setdefault("current_issue_cycle", 1)
+        task_entry.setdefault("max_issue_cycles", 1)
+        task_entry.setdefault("remaining_issue_cycles", 0)
+        task_entry.setdefault("acceptance_state", [])
+        task_entry.setdefault("acceptance_criteria_items", [])
+        task_entry.setdefault("source_acceptance_criteria_items", [])
+        task_entry.setdefault("commit_artifact_paths", {})
+        task_entry.setdefault("commit_changed_files", [])
+        task_entry.setdefault("postconditions", [])
+        task_entry.setdefault("budget_checks", [])
+        task_entry.setdefault("quality_gates", [])
+        task_entry.setdefault("stages", [])
+        task_entry["atomic_task_id"] = issue_id
+        task_entry["order"] = 1
+        task_entry["body_workfile_path"] = (
+            issue_entry.get("workfile_path") or issue_entry.get("issue_file")
+        )
+        task_entry["commit_metadata"] = {
+            "commit_hash": task_entry.get("commit_hash"),
+            "commit_branch": task_entry.get("commit_branch"),
+            "commit_changed_files": task_entry.get("commit_changed_files", []),
+            "commit_message": task_entry.get("commit_message"),
+            "commit_artifact_paths": task_entry.get("commit_artifact_paths", {}),
+        }
+        group_entry: dict[str, object] = {
+            "group_id": issue_id,
+            "parent_issue_id": issue_id,
+            "parent_issue_file": issue_entry.get("original_issue_file")
+            or issue_entry.get("issue_file"),
+            "parent_issue_title": issue_entry.get("issue_title"),
+            "parent_provider_type": issue_entry.get("issue_provider_type"),
+            "parent_issue_source_ref": issue_entry.get("issue_source_ref"),
+            "parent_provider_ref": issue_entry.get("provider_ref"),
+            "parent_display_ref": issue_entry.get("display_ref"),
+            "parent_provider_name": issue_entry.get("provider_name"),
+            "parent_provider_issue_id": issue_entry.get("provider_issue_id"),
+            "parent_provider_issue_ref": issue_entry.get("provider_issue_ref"),
+            "parent_source_url": issue_entry.get("source_url"),
+            "current_atomic_task_id": issue_id,
+            "atomic_tasks": [task_entry],
+        }
+        issue_entry["issue_group"] = group_entry
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        return group_entry
+
+    def _sync_issue_entry_from_task(
+        self,
+        issue_entry: dict[str, object],
+        task_entry: dict[str, object] | None = None,
+    ) -> None:
+        if task_entry is None:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+        for field_name in TASK_OWNED_FIELDS:
+            if field_name in task_entry:
+                issue_entry[field_name] = task_entry[field_name]
+
+    def issue_group_model(self, issue_index: int) -> IssueGroupManifest:
+        issue_entry = self._issue_entry(issue_index)
+        group_entry = issue_entry.get("issue_group")
+        if not isinstance(group_entry, dict):
+            group_entry = self._migrate_issue_entry_to_group(issue_entry)
+        atomic_tasks = group_entry.get("atomic_tasks")
+        if not isinstance(atomic_tasks, list):
+            raise TypeError("manifest issue group atomic_tasks must be a list")
+        task_models: list[AtomicIssueManifest] = []
+        for task_entry in atomic_tasks:
+            if not isinstance(task_entry, dict):
+                raise TypeError("manifest atomic task must be an object")
+            task_models.append(
+                AtomicIssueManifest(
+                    atomic_task_id=str(task_entry["atomic_task_id"]),
+                    order=int(task_entry["order"]),
+                    title=str(task_entry.get("issue_title") or ""),
+                    issue_file=Path(str(task_entry.get("issue_file") or "")),
+                    body_workfile_path=(
+                        Path(str(task_entry["body_workfile_path"]))
+                        if task_entry.get("body_workfile_path")
+                        else None
+                    ),
+                    acceptance_state=tuple(
+                        cast(
+                            list[dict[str, object]],
+                            task_entry.get("acceptance_state", []),
+                        )
+                    ),
+                    current_cycle=int(task_entry.get("current_issue_cycle", 1)),
+                    max_cycles=int(task_entry.get("max_issue_cycles", 1)),
+                    pipeline_cursor=cast(
+                        dict[str, object] | None, task_entry.get("pipeline_cursor")
+                    ),
+                    stage_records=tuple(
+                        cast(list[dict[str, object]], task_entry.get("stages", []))
+                    ),
+                    commit_metadata=cast(
+                        dict[str, object | None], task_entry.get("commit_metadata", {})
+                    ),
+                )
+            )
+        return IssueGroupManifest(
+            group_id=str(group_entry["group_id"]),
+            parent_issue_id=str(group_entry["parent_issue_id"]),
+            parent_issue_file=Path(str(group_entry.get("parent_issue_file") or "")),
+            parent_issue_title=str(group_entry.get("parent_issue_title") or ""),
+            provider_type=str(group_entry.get("parent_provider_type") or "local"),
+            provider_issue_id=(
+                str(group_entry["parent_provider_issue_id"])
+                if group_entry.get("parent_provider_issue_id") is not None
+                else None
+            ),
+            current_atomic_task_id=str(group_entry["current_atomic_task_id"]),
+            atomic_tasks=tuple(task_models),
+        )
+
     def _issue_context(self, issue_index: int | None) -> tuple[int | None, str | None]:
         if issue_index is None:
             return None, None
         issue_entry = self._issue_entry(issue_index)
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
         iteration_number = issue_entry.get("iteration_number")
-        issue_title = issue_entry.get("issue_title")
+        issue_title = task_entry.get("issue_title") or issue_entry.get("issue_title")
         return (
             iteration_number if isinstance(iteration_number, int) else None,
             issue_title if isinstance(issue_title, str) else None,
@@ -280,8 +480,7 @@ class RunManifest:
         return self._issues()[issue_index]
 
     def pipeline_cursor(self, issue_index: int) -> PersistedPipelineCursor | None:
-        issue_entry = self._issue_entry(issue_index)
-        payload = issue_entry.get("pipeline_cursor")
+        payload = self._task_entry(issue_index).get("pipeline_cursor")
         if not isinstance(payload, dict):
             return None
         issue_id = payload.get("issue_id")
@@ -325,16 +524,28 @@ class RunManifest:
         cycle_number: int,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        issue_group = issue_entry.get("issue_group")
+        if not isinstance(issue_group, dict):
+            raise TypeError("manifest selected issue is missing issue group metadata")
         issue_id = issue_entry.get("issue_id")
-        issue_file = issue_entry.get("issue_file")
+        group_id = issue_group.get("group_id")
+        atomic_task_id = task_entry.get("atomic_task_id")
+        issue_file = task_entry.get("issue_file")
         if not isinstance(issue_id, str) or not issue_id:
             raise TypeError(
                 "manifest selected issue is missing issue identity metadata"
             )
-        issue_entry["pipeline_cursor"] = {
+        if not isinstance(group_id, str) or not group_id:
+            raise TypeError(
+                "manifest selected issue is missing group identity metadata"
+            )
+        if not isinstance(atomic_task_id, str) or not atomic_task_id:
+            raise TypeError("manifest selected issue is missing task identity metadata")
+        task_entry["pipeline_cursor"] = {
             "issue_id": issue_id,
-            "group_id": issue_id,
-            "atomic_task_id": issue_id,
+            "group_id": group_id,
+            "atomic_task_id": atomic_task_id,
             "issue_file": (
                 issue_file if isinstance(issue_file, str) and issue_file else None
             ),
@@ -343,14 +554,15 @@ class RunManifest:
             "status": status,
             "attempt_number": attempt_number,
         }
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self._write()
 
     def _stage_entries(self, issue_index: int) -> list[dict[str, object]]:
-        return self._issue_entry(issue_index)["stages"]  # type: ignore[return-value]
+        return self._task_entry(issue_index)["stages"]  # type: ignore[return-value]
 
     def quality_gate_results(self, issue_index: int) -> list[dict[str, object]]:
-        issue_entry = self._issue_entry(issue_index)
-        quality_gates = issue_entry.setdefault("quality_gates", [])
+        task_entry = self._task_entry(issue_index)
+        quality_gates = task_entry.setdefault("quality_gates", [])
         if not isinstance(quality_gates, list):
             raise TypeError("manifest issue quality_gates must be a list")
         return quality_gates
@@ -540,9 +752,51 @@ class RunManifest:
             "quality_gates": [],
             "stages": [],
         }
+        atomic_task_entry = {
+            field_name: issue_entry[field_name]
+            for field_name in TASK_OWNED_FIELDS
+            if field_name in issue_entry
+        }
+        atomic_task_entry["atomic_task_id"] = issue_id
+        atomic_task_entry["order"] = 1
+        atomic_task_entry["body_workfile_path"] = (
+            self._relative_path(workfile_path)
+            if workfile_path is not None
+            else self._relative_path(issue_file)
+        )
+        atomic_task_entry["commit_metadata"] = {
+            "commit_hash": None,
+            "commit_branch": None,
+            "commit_changed_files": [],
+            "commit_message": None,
+            "commit_artifact_paths": {},
+        }
+        issue_entry["issue_group"] = {
+            "group_id": issue_id,
+            "parent_issue_id": issue_id,
+            "parent_issue_file": (
+                self._relative_path(original_issue_file)
+                if original_issue_file is not None
+                else self._relative_path(issue_file)
+            ),
+            "parent_issue_title": issue_title,
+            "parent_provider_type": issue_provider_type,
+            "parent_issue_source_ref": issue_source_ref,
+            "parent_provider_ref": None,
+            "parent_display_ref": None,
+            "parent_provider_name": provider_name,
+            "parent_provider_issue_id": provider_issue_id,
+            "parent_provider_issue_ref": provider_issue_ref,
+            "parent_source_url": source_url,
+            "current_atomic_task_id": issue_id,
+            "atomic_tasks": [atomic_task_entry],
+        }
         if issue_ref is not None:
             issue_entry["provider_ref"] = issue_provider_ref_to_dict(issue_ref)
             issue_entry["display_ref"] = issue_ref.display_ref
+            issue_group = cast(dict[str, object], issue_entry["issue_group"])
+            issue_group["parent_provider_ref"] = issue_entry["provider_ref"]
+            issue_group["parent_display_ref"] = issue_ref.display_ref
         if source_url is not None:
             issue_entry["source_url"] = source_url
         if issue_lock is not None:
@@ -567,6 +821,7 @@ class RunManifest:
             issue_entry["source_label"] = source_label
         if workfile_path is not None:
             issue_entry["workfile_path"] = self._relative_path(workfile_path)
+            atomic_task_entry["workfile_path"] = self._relative_path(workfile_path)
         issues.append(issue_entry)
         event_payload: dict[str, object] = {
             "issue_id": issue_id,
@@ -626,8 +881,10 @@ class RunManifest:
         base_commit: str,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["implementation_changed_files"] = list(changed_files)
-        issue_entry["implementation_changed_files_base_commit"] = base_commit
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["implementation_changed_files"] = list(changed_files)
+        task_entry["implementation_changed_files_base_commit"] = base_commit
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="implementation_changed_files",
             payload={
@@ -647,7 +904,7 @@ class RunManifest:
         return self._issue_entry(issue_index).get("git_safety_enforced") is not False
 
     def issue_implementation_changed_files(self, issue_index: int) -> tuple[str, ...]:
-        value = self._issue_entry(issue_index).get("implementation_changed_files")
+        value = self._task_entry(issue_index).get("implementation_changed_files")
         if not isinstance(value, list):
             return ()
         return tuple(str(item) for item in value if str(item))
@@ -660,8 +917,9 @@ class RunManifest:
         acceptance_issue_status: str | None = None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
         previous_source_items = acceptance_criteria_items_from_mapping_list(
-            issue_entry.get("source_acceptance_criteria_items")
+            task_entry.get("source_acceptance_criteria_items")
         )
         acceptance_records = reconcile_acceptance_criteria_records(
             self.issue_acceptance_records(issue_index),
@@ -669,27 +927,29 @@ class RunManifest:
             issue_status=acceptance_issue_status,
             previous_source_items=previous_source_items,
         )
-        issue_entry["acceptance_state"] = serialize_acceptance_records(
+        task_entry["acceptance_state"] = serialize_acceptance_records(
             acceptance_records
         )
-        issue_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
+        task_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
             active_acceptance_criteria_items(acceptance_records)
         )
-        issue_entry["source_acceptance_criteria_items"] = (
+        task_entry["source_acceptance_criteria_items"] = (
             serialize_acceptance_criteria_items(acceptance_criteria_items)
         )
-        issue_entry["acceptance_issue_status"] = acceptance_issue_status
+        task_entry["acceptance_issue_status"] = acceptance_issue_status
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self._write()
 
     def issue_acceptance_records(
         self, issue_index: int
     ) -> tuple[AcceptanceCriterionRecord, ...]:
         issue_entry = self._issue_entry(issue_index)
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
         issue_provider_type = issue_entry.get("issue_provider_type")
-        acceptance_issue_status = issue_entry.get("acceptance_issue_status")
+        acceptance_issue_status = task_entry.get("acceptance_issue_status")
         return manifest_acceptance_criteria_records(
-            issue_entry.get("acceptance_state"),
-            compatibility_items=issue_entry.get("acceptance_criteria_items"),
+            task_entry.get("acceptance_state"),
+            compatibility_items=task_entry.get("acceptance_criteria_items"),
             issue_provider_type=(
                 issue_provider_type if isinstance(issue_provider_type, str) else None
             ),
@@ -706,12 +966,14 @@ class RunManifest:
         acceptance_records: tuple[AcceptanceCriterionRecord, ...],
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["acceptance_state"] = serialize_acceptance_records(
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["acceptance_state"] = serialize_acceptance_records(
             acceptance_records
         )
-        issue_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
+        task_entry["acceptance_criteria_items"] = serialize_acceptance_criteria_items(
             active_acceptance_criteria_items(acceptance_records)
         )
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self._write()
 
     def emit_timeline_event(
@@ -795,8 +1057,9 @@ class RunManifest:
 
     def record_issue_state(self, issue_index: int, state: str) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["current_state"] = state
-        status_history = issue_entry.setdefault("status_history", [])
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["current_state"] = state
+        status_history = task_entry.setdefault("status_history", [])
         if not isinstance(status_history, list):
             raise TypeError("manifest issue status_history must be a list")
         status_history.append(
@@ -813,9 +1076,10 @@ class RunManifest:
             "failed",
             "interrupted",
         }:
-            issue_entry["final_state"] = state
+            task_entry["final_state"] = state
         else:
-            issue_entry["final_state"] = None
+            task_entry["final_state"] = None
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="issue_state",
             payload={"state": state},
@@ -824,7 +1088,7 @@ class RunManifest:
         self._write()
 
     def issue_current_cycle(self, issue_index: int) -> int:
-        value = self._issue_entry(issue_index).get("current_issue_cycle", 1)
+        value = self._task_entry(issue_index).get("current_issue_cycle", 1)
         if isinstance(value, bool):
             return int(value)
         if isinstance(value, (int, float, str)):
@@ -832,7 +1096,7 @@ class RunManifest:
         return 1
 
     def issue_max_cycles(self, issue_index: int) -> int:
-        value = self._issue_entry(issue_index).get("max_issue_cycles", 1)
+        value = self._task_entry(issue_index).get("max_issue_cycles", 1)
         if isinstance(value, bool):
             return int(value)
         if isinstance(value, (int, float, str)):
@@ -840,7 +1104,7 @@ class RunManifest:
         return 1
 
     def issue_remaining_cycles(self, issue_index: int) -> int:
-        value = self._issue_entry(issue_index).get("remaining_issue_cycles")
+        value = self._task_entry(issue_index).get("remaining_issue_cycles")
         if isinstance(value, bool):
             return int(value)
         if isinstance(value, (int, float, str)):
@@ -852,10 +1116,12 @@ class RunManifest:
 
     def advance_issue_cycle(self, issue_index: int) -> int:
         issue_entry = self._issue_entry(issue_index)
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
         next_cycle = self.issue_current_cycle(issue_index) + 1
         max_cycles = self.issue_max_cycles(issue_index)
-        issue_entry["current_issue_cycle"] = next_cycle
-        issue_entry["remaining_issue_cycles"] = max(max_cycles - next_cycle, 0)
+        task_entry["current_issue_cycle"] = next_cycle
+        task_entry["remaining_issue_cycles"] = max(max_cycles - next_cycle, 0)
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="issue_cycle",
             payload={
@@ -869,11 +1135,11 @@ class RunManifest:
         return next_cycle
 
     def issue_post_review_action(self, issue_index: int) -> str | None:
-        value = self._issue_entry(issue_index).get("post_review_action")
+        value = self._task_entry(issue_index).get("post_review_action")
         return value if isinstance(value, str) and value else None
 
     def issue_post_review_target_cycle(self, issue_index: int) -> int | None:
-        value = self._issue_entry(issue_index).get("post_review_target_cycle")
+        value = self._task_entry(issue_index).get("post_review_target_cycle")
         if isinstance(value, bool):
             return int(value)
         if isinstance(value, (int, float, str)):
@@ -888,8 +1154,10 @@ class RunManifest:
         target_cycle: int | None = None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["post_review_action"] = action
-        issue_entry["post_review_target_cycle"] = target_cycle
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["post_review_action"] = action
+        task_entry["post_review_target_cycle"] = target_cycle
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         payload: dict[str, object] = {"action": action}
         if target_cycle is not None:
             payload["target_cycle"] = target_cycle
@@ -902,8 +1170,10 @@ class RunManifest:
 
     def clear_post_review_action(self, issue_index: int) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["post_review_action"] = None
-        issue_entry["post_review_target_cycle"] = None
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["post_review_action"] = None
+        task_entry["post_review_target_cycle"] = None
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="issue_post_review_action",
             payload={"action": None},
@@ -919,8 +1189,10 @@ class RunManifest:
         failure_message: str | None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["failure_category"] = failure_category
-        issue_entry["failure_message"] = failure_message
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["failure_category"] = failure_category
+        task_entry["failure_message"] = failure_message
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="failure",
             payload={
@@ -934,7 +1206,8 @@ class RunManifest:
 
     def record_budget_check(self, issue_index: int, decision: BudgetDecision) -> None:
         issue_entry = self._issue_entry(issue_index)
-        budget_checks_value = issue_entry.setdefault("budget_checks", [])
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        budget_checks_value = task_entry.setdefault("budget_checks", [])
         if not isinstance(budget_checks_value, list):
             raise TypeError("manifest issue budget_checks must be a list")
         budget_checks = budget_checks_value
@@ -950,6 +1223,7 @@ class RunManifest:
                 "message": decision.message,
             }
         )
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="budget_check",
             payload={
@@ -989,6 +1263,8 @@ class RunManifest:
                 "status": status,
             }
         )
+        issue_entry = self._issue_entry(issue_index)
+        self._sync_issue_entry_from_task(issue_entry)
         self.emit_timeline_event(
             event_type="validation",
             payload={
@@ -1104,6 +1380,7 @@ class RunManifest:
             "status": "running",
         }
         self._stage_entries(issue_index).append(stage_entry)
+        self._sync_issue_entry_from_task(self._issue_entry(issue_index))
         self.emit_timeline_event(
             event_type="stage_start",
             payload={
@@ -1155,6 +1432,7 @@ class RunManifest:
             artifact_type=artifact_name,
             path=artifact_path,
         )
+        self._sync_issue_entry_from_task(self._issue_entry(issue_index))
         self._write()
 
     def record_stage_finish(
@@ -1233,16 +1511,18 @@ class RunManifest:
             )
 
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["failure_category"] = failure_category
-        issue_entry["failure_message"] = failure_message
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["failure_category"] = failure_category
+        task_entry["failure_message"] = failure_message
         if isinstance(parsed_report, ImplementationReport):
-            issue_entry["implementation_branch"] = parsed_report.branch
-            issue_entry["implementation_commit"] = canonical_commit
-            issue_entry["implementation_work_summary"] = parsed_report.changed_files
+            task_entry["implementation_branch"] = parsed_report.branch
+            task_entry["implementation_commit"] = canonical_commit
+            task_entry["implementation_work_summary"] = parsed_report.changed_files
         elif isinstance(parsed_report, ReviewReport):
-            issue_entry["review_status"] = "completed"
-            issue_entry["review_skip_reason"] = None
-            issue_entry["review_commit"] = parsed_report.base_commit
+            task_entry["review_status"] = "completed"
+            task_entry["review_skip_reason"] = None
+            task_entry["review_commit"] = parsed_report.base_commit
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
 
         self.emit_timeline_event(
             event_type="stage_finish",
@@ -1294,14 +1574,23 @@ class RunManifest:
         artifact_paths: dict[str, Path],
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["commit_hash"] = commit_hash
-        issue_entry["commit_branch"] = branch
-        issue_entry["commit_changed_files"] = list(changed_files)
-        issue_entry["commit_message"] = commit_message
-        issue_entry["commit_artifact_paths"] = {
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["commit_hash"] = commit_hash
+        task_entry["commit_branch"] = branch
+        task_entry["commit_changed_files"] = list(changed_files)
+        task_entry["commit_message"] = commit_message
+        task_entry["commit_artifact_paths"] = {
             name: self._relative_path(path) for name, path in artifact_paths.items()
         }
-        issue_entry["implementation_commit"] = commit_hash
+        task_entry["implementation_commit"] = commit_hash
+        task_entry["commit_metadata"] = {
+            "commit_hash": commit_hash,
+            "commit_branch": branch,
+            "commit_changed_files": list(changed_files),
+            "commit_message": commit_message,
+            "commit_artifact_paths": task_entry["commit_artifact_paths"],
+        }
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="commit_created",
             payload={
@@ -1327,8 +1616,10 @@ class RunManifest:
         stage_name: str = "implementation",
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["review_status"] = "skipped"
-        issue_entry["review_skip_reason"] = reason
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["review_status"] = "skipped"
+        task_entry["review_skip_reason"] = reason
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="review_skipped",
             payload={
@@ -1406,7 +1697,8 @@ class RunManifest:
             "message": message,
         }
         issue_entry = self._issue_entry(issue_index)
-        postconditions = issue_entry.setdefault("postconditions", [])
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        postconditions = task_entry.setdefault("postconditions", [])
         if not isinstance(postconditions, list):
             raise TypeError("manifest issue postconditions must be a list")
         postconditions.append(result)
@@ -1416,6 +1708,7 @@ class RunManifest:
         if not isinstance(stage_postconditions, list):
             raise TypeError("manifest stage postconditions must be a list")
         stage_postconditions.append(result.copy())
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="validation",
             payload={
@@ -1427,6 +1720,7 @@ class RunManifest:
             issue_index=issue_index,
             stage_name=stage_name,
         )
+        self._sync_issue_entry_from_task(self._issue_entry(issue_index))
         self._write()
 
     def load_persisted_stage_backend_result(
@@ -1485,8 +1779,10 @@ class RunManifest:
         stage_entry["finished_at"] = _utc_now()
 
         issue_entry = self._issue_entry(issue_index)
-        issue_entry["failure_category"] = "interrupted"
-        issue_entry["failure_message"] = failure_message
+        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        task_entry["failure_category"] = "interrupted"
+        task_entry["failure_message"] = failure_message
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="failure",
             payload={

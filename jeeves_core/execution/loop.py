@@ -305,18 +305,56 @@ def planned_task_observer_entries(
         remaining_issue_cycles = None
         post_review_action = None
         post_review_target_cycle = None
+        parent_issue_id = None
+        parent_issue_title = None
+        atomic_task_id = None
+        atomic_task_title = None
         acceptance_items = entry.acceptance_criteria.items
         acceptance_completed = entry.acceptance_criteria.completed_count
         acceptance_total = entry.acceptance_criteria.total_count
         if isinstance(manifest_issue_entry, dict):
+            manifest_task_entry = _manifest_current_atomic_task_entry(
+                manifest_issue_entry
+            )
+            manifest_acceptance_entry = manifest_task_entry or manifest_issue_entry
+            group_entry = manifest_issue_entry.get("issue_group")
+            if isinstance(group_entry, dict):
+                parent_issue_id = cast(
+                    str | None,
+                    group_entry.get("parent_issue_id")
+                    if isinstance(group_entry.get("parent_issue_id"), str)
+                    else None,
+                )
+                parent_issue_title = cast(
+                    str | None,
+                    group_entry.get("parent_issue_title")
+                    if isinstance(group_entry.get("parent_issue_title"), str)
+                    else None,
+                )
+            if isinstance(manifest_task_entry, dict):
+                atomic_task_id = cast(
+                    str | None,
+                    manifest_task_entry.get("atomic_task_id")
+                    if isinstance(manifest_task_entry.get("atomic_task_id"), str)
+                    else None,
+                )
+                atomic_task_title = cast(
+                    str | None,
+                    manifest_task_entry.get("issue_title")
+                    if isinstance(manifest_task_entry.get("issue_title"), str)
+                    else None,
+                )
+            raw_acceptance_issue_status = manifest_acceptance_entry.get(
+                "acceptance_issue_status"
+            )
             acceptance_issue_status = (
-                cast(str, manifest_issue_entry.get("acceptance_issue_status"))
-                if isinstance(manifest_issue_entry.get("acceptance_issue_status"), str)
+                cast(str, raw_acceptance_issue_status)
+                if isinstance(raw_acceptance_issue_status, str)
                 else None
             )
             acceptance_records = manifest_acceptance_criteria_records(
-                manifest_issue_entry.get("acceptance_state"),
-                compatibility_items=manifest_issue_entry.get(
+                manifest_acceptance_entry.get("acceptance_state"),
+                compatibility_items=manifest_acceptance_entry.get(
                     "acceptance_criteria_items"
                 ),
                 issue_provider_type=(
@@ -327,7 +365,7 @@ def planned_task_observer_entries(
                 issue_status=acceptance_issue_status,
             )
             has_persisted_acceptance_state = isinstance(
-                manifest_issue_entry.get("acceptance_state"), list
+                manifest_acceptance_entry.get("acceptance_state"), list
             )
             if has_persisted_acceptance_state or acceptance_records:
                 acceptance_items = active_acceptance_criteria_items(acceptance_records)
@@ -336,21 +374,21 @@ def planned_task_observer_entries(
                 )
                 acceptance_total = len(acceptance_items)
             current_issue_cycle = _manifest_issue_int(
-                manifest_issue_entry, "current_issue_cycle"
+                manifest_acceptance_entry, "current_issue_cycle"
             )
             max_issue_cycles = _manifest_issue_int(
-                manifest_issue_entry, "max_issue_cycles"
+                manifest_acceptance_entry, "max_issue_cycles"
             )
             remaining_issue_cycles = _manifest_issue_int(
-                manifest_issue_entry, "remaining_issue_cycles"
+                manifest_acceptance_entry, "remaining_issue_cycles"
             )
             post_review_action = (
-                cast(str, manifest_issue_entry.get("post_review_action"))
-                if isinstance(manifest_issue_entry.get("post_review_action"), str)
+                cast(str, manifest_acceptance_entry.get("post_review_action"))
+                if isinstance(manifest_acceptance_entry.get("post_review_action"), str)
                 else None
             )
             post_review_target_cycle = _manifest_issue_int(
-                manifest_issue_entry, "post_review_target_cycle"
+                manifest_acceptance_entry, "post_review_target_cycle"
             )
         planned_tasks.append(
             PlannedTaskObserverEntry(
@@ -375,9 +413,31 @@ def planned_task_observer_entries(
                 remaining_issue_cycles=remaining_issue_cycles,
                 post_review_action=post_review_action,
                 post_review_target_cycle=post_review_target_cycle,
+                parent_issue_id=parent_issue_id,
+                parent_issue_title=parent_issue_title,
+                atomic_task_id=atomic_task_id,
+                atomic_task_title=atomic_task_title,
             )
         )
     return tuple(planned_tasks)
+
+
+def _manifest_current_atomic_task_entry(
+    issue_entry: dict[str, object]
+) -> dict[str, object] | None:
+    group_entry = issue_entry.get("issue_group")
+    if not isinstance(group_entry, dict):
+        return None
+    current_atomic_task_id = group_entry.get("current_atomic_task_id")
+    atomic_tasks = group_entry.get("atomic_tasks")
+    if not isinstance(atomic_tasks, list):
+        return None
+    for task_entry in atomic_tasks:
+        if not isinstance(task_entry, dict):
+            continue
+        if task_entry.get("atomic_task_id") == current_atomic_task_id:
+            return task_entry
+    return None
 
 
 def _manifest_issue_int(issue_entry: dict[str, object], field_name: str) -> int | None:

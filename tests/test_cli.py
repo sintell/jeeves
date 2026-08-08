@@ -555,6 +555,118 @@ def test_run_manifest_fsyncs_parent_directory_after_atomic_replace(
     assert ("close", directory_fd) in events[directory_open_index + 1 :]
 
 
+def test_run_manifest_records_single_issue_as_one_task_group(tmp_path: Path) -> None:
+    issue_file = tmp_path / "131-issue.md"
+    issue_file.write_text("# Issue 131: Group model\n", encoding="utf-8")
+    manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
+
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Group model",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        acceptance_criteria_items=(
+            AcceptanceCriterionItem(text="Store acceptance on task", checked=False),
+        ),
+    )
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=tmp_path / "prompt.md",
+        raw_output=tmp_path / "output.txt",
+    )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    issue_group = cast(dict[str, Any], issue_entry["issue_group"])
+    atomic_tasks = cast(list[dict[str, Any]], issue_group["atomic_tasks"])
+    task_entry = atomic_tasks[0]
+
+    assert issue_group["parent_issue_id"] == issue_entry["issue_id"]
+    assert issue_group["parent_issue_title"] == "Group model"
+    assert issue_group["current_atomic_task_id"] == issue_entry["issue_id"]
+    assert [task["atomic_task_id"] for task in atomic_tasks] == [
+        issue_entry["issue_id"]
+    ]
+    assert task_entry["order"] == 1
+    assert task_entry["body_workfile_path"] == "131-issue.md"
+    assert task_entry["acceptance_state"][0]["text"] == "Store acceptance on task"
+    assert task_entry["current_issue_cycle"] == 1
+    assert task_entry["max_issue_cycles"] == 1
+    assert task_entry["pipeline_cursor"]["atomic_task_id"] == issue_entry["issue_id"]
+    assert task_entry["stages"][0]["stage_name"] == "implementation"
+    assert task_entry["commit_metadata"] == {
+        "commit_hash": None,
+        "commit_branch": None,
+        "commit_changed_files": [],
+        "commit_message": None,
+        "commit_artifact_paths": {},
+    }
+
+
+def test_run_manifest_loads_multi_task_group_payload(tmp_path: Path) -> None:
+    issue_file = tmp_path / "131-issue.md"
+    issue_file.write_text("# Issue 131: Group model\n", encoding="utf-8")
+    manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Group model",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+    )
+    issue_entry = manifest.selected_issues[issue_index]
+    issue_group = cast(dict[str, Any], issue_entry["issue_group"])
+    atomic_tasks = cast(list[dict[str, Any]], issue_group["atomic_tasks"])
+    second_task = dict(atomic_tasks[0])
+    second_task.update(
+        {
+            "atomic_task_id": "task-002",
+            "order": 2,
+            "issue_title": "Second task",
+            "body_workfile_path": "task-002.md",
+            "acceptance_state": [],
+            "current_issue_cycle": 2,
+            "max_issue_cycles": 3,
+            "pipeline_cursor": {
+                "issue_id": issue_entry["issue_id"],
+                "group_id": issue_group["group_id"],
+                "atomic_task_id": "task-002",
+                "issue_file": "task-002.md",
+                "cycle_number": 2,
+                "stage_name": "review",
+                "status": "running",
+                "attempt_number": 1,
+            },
+            "stages": [{"stage_name": "review"}],
+            "commit_metadata": {"commit_hash": "def456"},
+        }
+    )
+    atomic_tasks.append(second_task)
+    issue_group["current_atomic_task_id"] = "task-002"
+    manifest.record_completed_iterations(0)
+
+    loaded = RunManifest.load(manifest.path)
+    group_model = loaded.issue_group_model(issue_index)
+    cursor = loaded.pipeline_cursor(issue_index)
+
+    assert [task.atomic_task_id for task in group_model.atomic_tasks] == [
+        issue_entry["issue_id"],
+        "task-002",
+    ]
+    assert [task.order for task in group_model.atomic_tasks] == [1, 2]
+    assert group_model.current_atomic_task_id == "task-002"
+    assert group_model.atomic_tasks[1].title == "Second task"
+    assert group_model.atomic_tasks[1].current_cycle == 2
+    assert group_model.atomic_tasks[1].max_cycles == 3
+    assert group_model.atomic_tasks[1].stage_records == ({"stage_name": "review"},)
+    assert group_model.atomic_tasks[1].commit_metadata == {"commit_hash": "def456"}
+    assert cursor is not None
+    assert cursor.atomic_task_id == "task-002"
+
+
 def test_help_output() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "jeeves.py"), "--help"],
