@@ -189,6 +189,7 @@ def test_build_opencode_environment_sets_inline_mcp_config() -> None:
 def test_backend_keeps_separate_server_slots_alive_until_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
     started_mcp_configs: list[tuple[str, dict[str, object]]] = []
     runner_calls: list[tuple[Path, str, str | None, str | None]] = []
     stopped: list[str] = []

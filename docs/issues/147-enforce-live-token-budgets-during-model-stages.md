@@ -1,7 +1,7 @@
 # Issue 147: Enforce live token budgets during model stages
 
 - **Type**: Harness safety
-- **Status**: Todo
+- **Status**: Done
 - **Priority**: Next
 - **Blocked by**: Issue 146
 - **Problem**: Jeeves already supports `--max-stage-tokens`, `--max-run-tokens`, and cost budgets, but model-stage budget checks are effectively after-the-fact. A runaway stage can consume millions of tokens before Jeeves stops. The inspected run showed individual implementation stages above 4M tokens and an active preserved implementation already above 12M total stage tokens before any harness-level cutoff could help. Most of those tokens were cache-read from a long model conversation, so each extra step became expensive.
@@ -20,4 +20,4 @@
   - [ ] `poetry run ruff check .` passes.
   - [ ] `poetry run mypy` passes.
 - **Non-goals**: Do not change default budget values. Do not attempt to predict token use before the first model response. Do not kill procedural quality gates unless they are already covered by existing interruption behavior.
-- **Results**: Added live budget enforcement inside `OpenCodeRunner` so `backend_tokens_updated` checks stage/run token and cost budgets against prior manifest usage plus in-flight stage usage, records `during_stage` budget checks, and stops backend PTY immediately on first exceeded limit. Budget-triggered stops now surface as `budget_exceeded` failures instead of generic interruptions while preserving prompt/output/recovery/result/usage-summary artifacts through stage failure handling. Added fake-session tests for live stage-token, run-token, cost, and allowed paths plus stage-artifact coverage, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
+- **Results**: Added live budget enforcement inside `OpenCodeRunner` so `backend_tokens_updated` checks stage/run token and cost budgets against prior manifest usage plus in-flight stage usage, records `during_stage` budget checks, and stops backend PTY immediately on first exceeded limit. Budget-triggered stops now surface as `budget_exceeded` failures instead of generic interruptions while preserving prompt/output/recovery/result/usage-summary artifacts through stage failure handling. Added fake-session tests for live stage-token, run-token, cost, and allowed paths plus stage-artifact coverage, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Final verification on this branch also isolated inherited `OPENCODE_CONFIG_CONTENT` in `tests/test_opencode_runner.py` so full-suite server-slot coverage stays deterministic. Review notes: none.
