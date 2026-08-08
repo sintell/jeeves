@@ -1,0 +1,24 @@
+# Issue 140: Preserve run artifacts after failures
+
+- **Type**: Harness reliability
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Builds on run manifests from Issue 23, resumable runs from Issue 24, stale-lock cleanup from Issue 99, and durable stage artifacts from Issue 124.
+- **Problem**: Fresh Jeeves runs create their artifact directory with `tempfile.TemporaryDirectory(prefix="jeeves.")` when `--keep-temp` is not set. On validation failure, internal error, interrupt, or TUI quit, Jeeves emits `run-manifest.json`, `event-timeline.jsonl`, prompt, output, and quality-gate paths while they still exist, then the temporary-directory context exits and deletes those same paths. The TUI and failure report can therefore point at artifacts that are already gone, and failed runs become harder to inspect or resume.
+- **What to build**: Make fresh run artifacts durable enough for failure investigation by default. New runs should create artifact directories under a repository-local ignored root such as `.jeeves/runs/`, preserve that directory automatically for failed or interrupted runs, and clean it up only after successful runs unless `--keep-temp` is set. Resume should continue to reuse the manifest's existing artifact directory unchanged.
+- **Nuances**: Avoid moving artifacts after manifest creation; paths recorded in the manifest, timeline, observer events, and issue locks should point at the final location from the start of the run. Keep `--keep-temp` as an always-preserve mode, but update its meaning so failures are preserved even without it and successful runs are the main difference. Do not preserve artifacts for preflight failures that happen before a run manifest exists. Keep raw prompt/output artifact redaction policy unchanged.
+- **Action plan**: Replace the `TemporaryDirectory`-backed fresh-run context with an explicit run-artifact lifecycle helper that creates a unique directory below `.jeeves/runs/` and deletes it only when the run completes successfully and `--keep-temp` is false. Thread the repository root into artifact-directory creation before `RunManifest` is instantiated, and mark the lifecycle as successful only after `manifest.mark_finished(status="completed")` and the completed `session_finished` event are written. Leave the directory intact on `JeevesExit`, validation failures, backend startup failures after manifest creation, `KeyboardInterrupt`, `InterruptedRunError`, and unexpected exceptions. Update CLI help and README wording so users know failed/interrupted artifacts are preserved by default and `--keep-temp` preserves successful runs too. Add focused tests for the helper, plain CLI failure, TUI/cancellation failure reporting, and resume/stale-lock behavior with preserved artifact paths.
+- **Acceptance criteria**:
+  - [ ] Fresh non-resume runs create their manifest and stage artifacts under an ignored repository-local artifact root such as `.jeeves/runs/` instead of OS temp.
+  - [ ] Successful runs without `--keep-temp` remove the fresh artifact directory after manifest/timeline/log completion events are written.
+  - [ ] Successful runs with `--keep-temp` preserve the fresh artifact directory.
+  - [ ] Failed runs preserve `run-manifest.json`, `event-timeline.jsonl`, stage prompt/output artifacts, and `jeeves.log` paths referenced by failure reports.
+  - [ ] Interrupted runs and TUI quit cancellation preserve the same artifact set and leave resume paths readable.
+  - [ ] Resume runs continue using the existing manifest artifact directory and do not create, move, or delete a new run directory.
+  - [ ] Stale-lock startup recovery can find preserved failed/interrupted manifests under the new artifact root instead of reporting missing temp paths immediately after failure.
+  - [ ] Failure/TUI summaries never display artifact paths that Jeeves deletes as part of the same failure handling path.
+  - [ ] CLI help and README document the new artifact retention behavior and the narrowed role of `--keep-temp`.
+  - [ ] `poetry run pytest tests/test_tempfiles.py tests/test_cli.py tests/test_tui.py tests/test_issue_locks.py` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not add an artifact database, background retention policy, or automatic pruning in this issue. Do not change manifest schema beyond path values required by the new artifact root. Do not change raw prompt/output redaction behavior. Do not automatically delete stale locks or failed-run manifests.
