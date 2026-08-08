@@ -4,6 +4,7 @@ import hashlib
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, cast
 
@@ -90,6 +91,10 @@ def _render_task_workfile(
     else:
         lines.append("  - [ ] Complete planned task.")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class ManifestPlanningStateService:
@@ -338,6 +343,16 @@ class ManifestPlanningStateService:
                     _int_value(issue_entry.get("max_issue_cycles"), 1) - 1,
                     0,
                 ),
+                "initial_state": "selected",
+                "current_state": "selected",
+                "final_state": None,
+                "status_history": [
+                    {
+                        "state": "selected",
+                        "machine_status": "selected",
+                        "recorded_at": _utc_now(),
+                    }
+                ],
                 "post_review_action": None,
                 "post_review_target_cycle": None,
                 "planning_rationale": rationale,
@@ -355,9 +370,23 @@ class ManifestPlanningStateService:
                 {
                     "pipeline_cursor": None,
                     "stages": [],
+                    "budget_checks": [],
                     "quality_gates": [],
                     "postconditions": [],
                     "implementation_changed_files": [],
+                    "implementation_branch": None,
+                    "implementation_commit": None,
+                    "implementation_work_summary": None,
+                    "review_status": None,
+                    "review_skip_reason": None,
+                    "review_commit": None,
+                    "commit_hash": None,
+                    "commit_branch": None,
+                    "commit_changed_files": [],
+                    "commit_message": None,
+                    "commit_artifact_paths": {},
+                    "failure_category": None,
+                    "failure_message": None,
                 }
             )
         return task

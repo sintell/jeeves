@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -25,9 +24,11 @@ from jeeves_core.core.reports import (
     format_report,
 )
 from jeeves_core.core.terminal import BOLD, MUTED, style
+from jeeves_core.execution import iteration_support as iteration_support_module
 from jeeves_core.execution.acceptance_mcp import start_acceptance_mcp_runtime
 from jeeves_core.execution.agent.types import AgentResult
 from jeeves_core.execution.contexts import (
+    IssueExecutionContext,
     ObserverIssueContext,
     SelectedIterationContext,
     StageExecutionContext,
@@ -46,10 +47,10 @@ from jeeves_core.execution.git_safety import (
     ensure_clean_worktree,
     owned_dirty_issue_paths,
 )
+from jeeves_core.execution.issue_work import local_issue_work_context
 from jeeves_core.execution.iteration_support import (
     enforce_budget_checks,
     failure_details,
-    load_stage_issue_text,
     log_failure,
     record_interrupted_stage_if_started,
     record_issue_failure,
@@ -78,6 +79,7 @@ from jeeves_core.execution.stages import (
     validate_stage_postconditions,
 )
 from jeeves_core.issues.models import IssueLifecycle
+from jeeves_core.issues.parsing import extract_issue_by_title
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
 
@@ -88,6 +90,80 @@ class CompletedStageRun:
     parsed_report: object
     canonical_commit: str | None
     artifact_paths: tuple[Path, ...]
+
+
+def _recorded_issue_path(manifest: RunManifest, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else manifest.artifact_dir / path
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    try:
+        return left.resolve() == right.resolve()
+    except OSError:
+        return left == right
+
+
+def _active_task_issue_context(
+    *, manifest: RunManifest, issue_index: int, fallback_issue: ObserverIssueContext
+) -> ObserverIssueContext:
+    issue_entry = manifest.selected_issues[issue_index]
+    issue_file = _recorded_issue_path(
+        manifest,
+        issue_entry.get("execution_issue_file") or issue_entry.get("issue_file"),
+    ) or fallback_issue.issue_file
+    issue_work_context = local_issue_work_context(issue_file)
+    issue_title = str(issue_entry.get("issue_title") or fallback_issue.issue_title)
+    issue_heading = fallback_issue.issue_heading
+    same_parent_file = _same_file(issue_file, fallback_issue.issue_file)
+    if issue_file.exists():
+        stored_heading = issue_entry.get("issue_heading")
+        issue_text = None
+        if same_parent_file and isinstance(stored_heading, str) and stored_heading:
+            issue_text = extract_issue_by_title(issue_file, stored_heading)
+        if issue_text is None and (
+            not same_parent_file
+            or fallback_issue.original_issue_file is not None
+        ):
+            issue_text = issue_file.read_text(encoding="utf-8")
+        if issue_text is not None:
+            first_line = issue_text.splitlines()[0:1]
+            if first_line:
+                issue_heading = first_line[0]
+                stripped_heading = issue_heading.lstrip("#").strip()
+                if ": " in stripped_heading:
+                    issue_title = stripped_heading.split(": ", 1)[1]
+                elif stripped_heading:
+                    issue_title = stripped_heading
+    workfile_path = _recorded_issue_path(manifest, issue_entry.get("workfile_path"))
+    return ObserverIssueContext(
+        issue_file=issue_file,
+        issue_work_context=issue_work_context,
+        issue_title=issue_title,
+        issue_heading=issue_heading,
+        original_issue_file=fallback_issue.original_issue_file,
+        execution_issue_file=issue_file,
+        provider_name=fallback_issue.provider_name,
+        provider_issue_id=fallback_issue.provider_issue_id,
+        provider_issue_ref=fallback_issue.provider_issue_ref,
+        source_label=fallback_issue.source_label,
+        workfile_path=workfile_path,
+    )
+
+
+def _refresh_state_machine_issue(
+    state_machine: IterationStateMachine, issue: ObserverIssueContext
+) -> None:
+    object.__setattr__(state_machine, "issue_title", issue.issue_title)
+    object.__setattr__(state_machine, "issue_heading", issue.issue_heading)
+    object.__setattr__(state_machine, "issue_file", issue.issue_file)
+    object.__setattr__(state_machine, "issue_work_context", issue.issue_work_context)
+    object.__setattr__(state_machine, "workfile_path", issue.workfile_path)
+    object.__setattr__(
+        state_machine, "execution_issue_file", issue.execution_issue_file
+    )
 
 
 def _record_issue_workfile_snapshot(
@@ -771,6 +847,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     issue_work_context = issue.issue_work_context
     issue_heading = issue.issue_heading
     selected_issue_title = issue.issue_title
+    parent_issue = issue
     state_machine = IterationStateMachine(
         selected_issue_title,
         issue_heading,
@@ -882,10 +959,72 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
             cursor = PipelineCursor(
                 stages=stages, stage_index=start_stage_index
             )
+            last_selected_task_id: str | None = None
+            stage_issue_file: Path | None = issue_file
             while True:
                 cycle_advanced = False
                 for stage in cursor.remaining():
                     try:
+                        active_issue = (
+                            parent_issue
+                            if stage.name == "planning"
+                            else _active_task_issue_context(
+                                manifest=manifest,
+                                issue_index=issue_index,
+                                fallback_issue=parent_issue,
+                            )
+                        )
+                        if stage.name != "planning":
+                            active_task_id = manifest.current_atomic_task_id(
+                                issue_index
+                            )
+                            if active_task_id != last_selected_task_id:
+                                emit_observer_event(
+                                    observer,
+                                    HarnessEvent(
+                                        event_type="issue_selected",
+                                        timestamp=utc_timestamp(),
+                                        run_id=manifest.run_id,
+                                        iteration_number=iteration_number,
+                                        **active_issue.event_kwargs(),
+                                        status="selected",
+                                        artifact_paths=(
+                                            manifest.path,
+                                            manifest.timeline_path,
+                                        ),
+                                    ),
+                                )
+                                last_selected_task_id = active_task_id
+                        _refresh_state_machine_issue(state_machine, active_issue)
+                        if stage.name == "planning":
+                            stage_issue_text = issue_text
+                            stage_issue_file = parent_issue.issue_file
+                        elif (
+                            not stage.requires_issue_reload
+                            and stage_issue_file != active_issue.issue_file
+                        ):
+                            stage_issue_text = (
+                                iteration_support_module.load_stage_issue_text(
+                                    stage,
+                                    active_issue.issue_work_context,
+                                    active_issue.issue_heading,
+                                )
+                            )
+                            stage_issue_file = active_issue.issue_file
+                        active_stage_context = StageExecutionContext(
+                            config=stage_context.config,
+                            log=stage_context.log,
+                            tmp_dir=stage_context.tmp_dir,
+                            backend=stage_context.backend,
+                            issue=IssueExecutionContext(
+                                iteration_number=iteration_number,
+                                manifest=manifest,
+                                issue_index=issue_index,
+                                issue=active_issue,
+                            ),
+                            git=stage_context.git,
+                            runtime=stage_context.runtime,
+                        )
                         if manifest.issue_git_safety_enforced(issue_index):
                             implementation_changed_files = (
                                 manifest.issue_implementation_changed_files(issue_index)
@@ -943,7 +1082,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             observer=observer,
                             issue_index=issue_index,
                             issue_title=selected_issue_title,
-                            issue_file=issue_file,
+                            issue_file=active_issue.issue_file,
                             iteration_number=iteration_number,
                             stage_name=stage.name,
                             timing="before_stage",
@@ -952,19 +1091,24 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             stage.running_state, stage_name=stage.name
                         )
                         if stage.requires_issue_reload:
-                            stage_issue_text = load_stage_issue_text(
-                                stage, issue_work_context, issue_heading
+                            stage_issue_text = (
+                                iteration_support_module.load_stage_issue_text(
+                                    stage,
+                                    active_issue.issue_work_context,
+                                    active_issue.issue_heading,
+                                )
                             )
+                            stage_issue_file = active_issue.issue_file
                         stage_run = run_stage(
                             stage=stage,
-                            context=stage_context,
+                            context=active_stage_context,
                             issue_text=stage_issue_text,
                         )
                         refresh_manifest_issue_acceptance_criteria(
                             manifest,
                             issue_index=issue_index,
-                            issue_work_context=issue_work_context,
-                            issue_heading=issue_heading,
+                            issue_work_context=active_issue.issue_work_context,
+                            issue_heading=active_issue.issue_heading,
                         )
                         state_machine.transition(
                             stage.completed_state, stage_name=stage.name
@@ -977,9 +1121,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                     manifest=manifest,
                                     issue_index=issue_index,
                                     issue_title=selected_issue_title,
-                                    issue_heading=issue_heading,
-                                    issue_file=issue_file,
-                                    issue_work_context=issue_work_context,
+                                    issue_heading=active_issue.issue_heading,
+                                    issue_file=active_issue.issue_file,
+                                    issue_work_context=active_issue.issue_work_context,
                                     stage_issue_text=stage_issue_text,
                                     state_machine=state_machine,
                                     lifecycle=lifecycle,
@@ -1000,7 +1144,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 _emit_stage_finished_event(
                                     manifest=manifest,
                                     stage=stage,
-                                    issue=issue,
+                                    issue=active_issue,
                                     observer=observer,
                                     iteration_number=iteration_number,
                                     status="completed",
@@ -1028,7 +1172,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             _emit_stage_finished_event(
                                 manifest=manifest,
                                 stage=stage,
-                                issue=issue,
+                                issue=active_issue,
                                 observer=observer,
                                 iteration_number=iteration_number,
                                 status="failed",
@@ -1048,21 +1192,21 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 "failed",
                                 stage_name=outcome.transition_stage_name or stage.name,
                             )
-                            cast(
-                                Callable[..., None],
-                                stage_context.runtime.emit_failure_event,
-                            )(
-                                observer=observer,
-                                manifest=manifest,
-                                iteration_number=iteration_number,
-                                issue_file=issue_file,
-                                issue_work_context=issue_work_context,
-                                issue_title=selected_issue_title,
-                                stage_name=outcome.transition_stage_name or stage.name,
-                                classification=outcome.failure_category,
-                                message=message,
-                                artifact_paths=(),
-                            )
+                            if callable(stage_context.runtime.emit_failure_event):
+                                stage_context.runtime.emit_failure_event(
+                                    observer=observer,
+                                    manifest=manifest,
+                                    iteration_number=iteration_number,
+                                    issue_file=active_issue.issue_file,
+                                    issue_work_context=active_issue.issue_work_context,
+                                    issue_title=selected_issue_title,
+                                    stage_name=(
+                                        outcome.transition_stage_name or stage.name
+                                    ),
+                                    classification=outcome.failure_category,
+                                    message=message,
+                                    artifact_paths=(),
+                                )
                             die(
                                 message,
                                 classification=outcome.failure_category
@@ -1090,7 +1234,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             _emit_stage_finished_event(
                                 manifest=manifest,
                                 stage=stage,
-                                issue=issue,
+                                issue=active_issue,
                                 observer=observer,
                                 iteration_number=iteration_number,
                                 status="interrupted",
@@ -1108,21 +1252,21 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 "interrupted",
                                 stage_name=outcome.transition_stage_name or stage.name,
                             )
-                            cast(
-                                Callable[..., None],
-                                stage_context.runtime.emit_interruption_event,
-                            )(
-                                observer=observer,
-                                manifest=manifest,
-                                iteration_number=iteration_number,
-                                issue_file=issue_file,
-                                issue_work_context=issue_work_context,
-                                issue_title=selected_issue_title,
-                                stage_name=outcome.transition_stage_name or stage.name,
-                                message=message,
-                            )
+                            if callable(stage_context.runtime.emit_interruption_event):
+                                stage_context.runtime.emit_interruption_event(
+                                    observer=observer,
+                                    manifest=manifest,
+                                    iteration_number=iteration_number,
+                                    issue_file=active_issue.issue_file,
+                                    issue_work_context=active_issue.issue_work_context,
+                                    issue_title=selected_issue_title,
+                                    stage_name=(
+                                        outcome.transition_stage_name or stage.name
+                                    ),
+                                    message=message,
+                                )
                             raise InterruptedRunError(
-                                issue_heading=issue_heading,
+                                issue_heading=active_issue.issue_heading,
                                 stage=outcome.transition_stage_name or stage.name,
                                 teardown_caused=teardown_interrupt_requested(
                                     stage_context.runtime.interruption_is_teardown_caused
@@ -1132,7 +1276,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             _emit_stage_finished_event(
                                 manifest=manifest,
                                 stage=stage,
-                                issue=issue,
+                                issue=active_issue,
                                 observer=observer,
                                 iteration_number=iteration_number,
                                 status="completed",
@@ -1153,9 +1297,14 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                         == outcome.reload_issue_for_stage
                                     )
                                 )
-                                stage_issue_text = load_stage_issue_text(
-                                    reload_stage, issue_work_context, issue_heading
+                                stage_issue_text = (
+                                    iteration_support_module.load_stage_issue_text(
+                                        reload_stage,
+                                        active_issue.issue_work_context,
+                                        active_issue.issue_heading,
+                                    )
                                 )
+                                stage_issue_file = active_issue.issue_file
                             cursor.jump_to(next_stage_name)
                             cycle_advanced = True
                             break
@@ -1163,7 +1312,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             _emit_stage_finished_event(
                                 manifest=manifest,
                                 stage=stage,
-                                issue=issue,
+                                issue=active_issue,
                                 observer=observer,
                                 iteration_number=iteration_number,
                                 status="completed",
@@ -1173,7 +1322,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         _emit_stage_finished_event(
                             manifest=manifest,
                             stage=stage,
-                            issue=issue,
+                            issue=active_issue,
                             observer=observer,
                             iteration_number=iteration_number,
                             status="completed",
@@ -1191,21 +1340,19 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             failure_message=f"interrupted during {stage.name}",
                         )
                         state_machine.transition("interrupted", stage_name=stage.name)
-                        cast(
-                            Callable[..., None],
-                            stage_context.runtime.emit_interruption_event,
-                        )(
-                            observer=observer,
-                            manifest=manifest,
-                            iteration_number=iteration_number,
-                            issue_file=issue_file,
-                            issue_work_context=issue_work_context,
-                            issue_title=selected_issue_title,
-                            stage_name=stage.name,
-                            message=f"interrupted during {stage.name}",
-                        )
+                        if callable(stage_context.runtime.emit_interruption_event):
+                            stage_context.runtime.emit_interruption_event(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=active_issue.issue_file,
+                                issue_work_context=active_issue.issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=stage.name,
+                                message=f"interrupted during {stage.name}",
+                            )
                         raise InterruptedRunError(
-                            issue_heading=issue_heading,
+                            issue_heading=active_issue.issue_heading,
                             stage=stage.name,
                             teardown_caused=teardown_interrupt_requested(
                                 stage_context.runtime.interruption_is_teardown_caused
@@ -1224,19 +1371,17 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             failure_message=f"interrupted during {stage.name}",
                         )
                         state_machine.transition("interrupted", stage_name=stage.name)
-                        cast(
-                            Callable[..., None],
-                            stage_context.runtime.emit_interruption_event,
-                        )(
-                            observer=observer,
-                            manifest=manifest,
-                            iteration_number=iteration_number,
-                            issue_file=issue_file,
-                            issue_work_context=issue_work_context,
-                            issue_title=selected_issue_title,
-                            stage_name=stage.name,
-                            message=f"interrupted during {stage.name}",
-                        )
+                        if callable(stage_context.runtime.emit_interruption_event):
+                            stage_context.runtime.emit_interruption_event(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=active_issue.issue_file,
+                                issue_work_context=active_issue.issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=stage.name,
+                                message=f"interrupted during {stage.name}",
+                            )
                         raise
                     except JeevesExit as error:
                         if state_machine.state == "failed":
@@ -1249,21 +1394,19 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             failure_message=error.details.message,
                         )
                         state_machine.transition("failed", stage_name=stage.name)
-                        cast(
-                            Callable[..., None],
-                            stage_context.runtime.emit_failure_event,
-                        )(
-                            observer=observer,
-                            manifest=manifest,
-                            iteration_number=iteration_number,
-                            issue_file=issue_file,
-                            issue_work_context=issue_work_context,
-                            issue_title=selected_issue_title,
-                            stage_name=stage.name,
-                            classification=error.details.classification,
-                            message=error.details.message,
-                            artifact_paths=error.details.artifact_paths,
-                        )
+                        if callable(stage_context.runtime.emit_failure_event):
+                            stage_context.runtime.emit_failure_event(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=active_issue.issue_file,
+                                issue_work_context=active_issue.issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=stage.name,
+                                classification=error.details.classification,
+                                message=error.details.message,
+                                artifact_paths=error.details.artifact_paths,
+                            )
                         raise
                     except SystemExit:
                         state_machine.transition("failed", stage_name=stage.name)
@@ -1281,20 +1424,18 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             failure_message=message,
                         )
                         state_machine.transition("failed", stage_name=stage.name)
-                        cast(
-                            Callable[..., None],
-                            stage_context.runtime.emit_failure_event,
-                        )(
-                            observer=observer,
-                            manifest=manifest,
-                            iteration_number=iteration_number,
-                            issue_file=issue_file,
-                            issue_work_context=issue_work_context,
-                            issue_title=selected_issue_title,
-                            stage_name=stage.name,
-                            classification="internal_error",
-                            message=message,
-                        )
+                        if callable(stage_context.runtime.emit_failure_event):
+                            stage_context.runtime.emit_failure_event(
+                                observer=observer,
+                                manifest=manifest,
+                                iteration_number=iteration_number,
+                                issue_file=active_issue.issue_file,
+                                issue_work_context=active_issue.issue_work_context,
+                                issue_title=selected_issue_title,
+                                stage_name=stage.name,
+                                classification="internal_error",
+                                message=message,
+                            )
                         raise
                 if not cycle_advanced:
                     return

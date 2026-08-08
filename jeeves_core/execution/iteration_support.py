@@ -88,6 +88,13 @@ def load_stage_issue_text(
         issue_work_context.editable_workfile, issue_heading
     )
     if issue_text is None:
+        whole_file_text = issue_work_context.editable_workfile.read_text(
+            encoding="utf-8"
+        )
+        first_line = whole_file_text.splitlines()[0:1]
+        if first_line and first_line[0] == issue_heading:
+            return whole_file_text
+    if issue_text is None:
         die(
             f"completed issue section disappeared before {spec.name}: {issue_heading}",
             classification="internal_error",

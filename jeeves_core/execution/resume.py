@@ -443,14 +443,21 @@ def resolve_resume_issue_identity(
     issue_ref: IssueProviderRef | None,
 ) -> tuple[str, str]:
     sections = parse_issue_sections(issue_file)
+    whole_file_text = issue_file.read_text(encoding="utf-8")
+    whole_file_heading, whole_file_title = issue_heading_title(whole_file_text)
+    plain_whole_file_title = whole_file_heading.lstrip("#").strip()
     if isinstance(issue_heading, str) and issue_heading:
         for section in sections:
             if section.title == issue_heading:
                 return issue_heading_title(section.text)
+        if whole_file_heading == issue_heading:
+            return whole_file_heading, whole_file_title
     for section in sections:
         section_heading, section_title = issue_heading_title(section.text)
         if section_title == issue_title:
             return section_heading, section_title
+    if whole_file_title == issue_title or plain_whole_file_title == issue_title:
+        return whole_file_heading, whole_file_title
     if issue_ref is None:
         raise ResumeValidationError(
             "resume_issue_title_mismatch",
@@ -527,6 +534,11 @@ def load_resume_issue_text(
     issue_ref: IssueProviderRef | None,
 ) -> str:
     issue_text = extract_issue_by_title(issue_file, issue_heading)
+    if issue_text is None:
+        whole_file_text = issue_file.read_text(encoding="utf-8")
+        first_line = whole_file_text.splitlines()[0:1]
+        if first_line and first_line[0] == issue_heading:
+            return whole_file_text
     if issue_text is None and issue_ref is not None:
         execution_issue_heading, _execution_issue_title = resolve_resume_issue_identity(
             issue_file,
@@ -535,6 +547,11 @@ def load_resume_issue_text(
             issue_ref=issue_ref,
         )
         issue_text = extract_issue_by_title(issue_file, execution_issue_heading)
+        if issue_text is None:
+            whole_file_text = issue_file.read_text(encoding="utf-8")
+            first_line = whole_file_text.splitlines()[0:1]
+            if first_line and first_line[0] == execution_issue_heading:
+                return whole_file_text
     if issue_text is None:
         raise ResumeValidationError(
             "resume_issue_title_mismatch",
@@ -902,9 +919,39 @@ def validate_resume_plan(
         issue_title=issue_title_value,
         issue_ref=issue_ref,
     )
+    identity_title = resolved_issue_title
+    identity_file_for_check = identity_issue_file
+    group_entry = issue_entry.get("issue_group")
+    if isinstance(group_entry, dict):
+        current_atomic_task_id = group_entry.get("current_atomic_task_id")
+        parent_issue_file_value = group_entry.get("parent_issue_file")
+        parent_issue_title_value = group_entry.get("parent_issue_title")
+        if (
+            isinstance(current_atomic_task_id, str)
+            and current_atomic_task_id
+            and current_atomic_task_id != issue_id_value
+            and isinstance(parent_issue_file_value, str)
+            and parent_issue_file_value
+            and isinstance(parent_issue_title_value, str)
+            and parent_issue_title_value
+        ):
+            parent_identity_file = manifest.artifact_dir.joinpath(
+                parent_issue_file_value
+            )
+            if not parent_identity_file.is_absolute():
+                parent_identity_file = manifest.cwd.joinpath(parent_issue_file_value)
+            parent_identity_file = parent_identity_file.resolve()
+            _parent_heading, parent_identity_title = resolve_resume_issue_identity(
+                parent_identity_file,
+                issue_heading=None,
+                issue_title=parent_issue_title_value,
+                issue_ref=issue_ref,
+            )
+            identity_file_for_check = parent_identity_file
+            identity_title = parent_identity_title
     if issue_id_value != issue_identity_key(
-        identity_issue_file,
-        resolved_issue_title,
+        identity_file_for_check,
+        identity_title,
         issue_ref=issue_ref,
     ):
         raise ResumeValidationError(

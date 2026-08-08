@@ -174,6 +174,10 @@ def _planned_task_entries_signature(
             entry.remaining_issue_cycles,
             entry.post_review_action,
             entry.post_review_target_cycle,
+            entry.parent_issue_id,
+            entry.parent_issue_title,
+            entry.atomic_task_id,
+            entry.atomic_task_title,
         )
         for entry in planned_tasks
     )

@@ -127,6 +127,11 @@ def validate_implementation_postconditions(
 
     updated_issue_text = extract_issue_by_title(issue_file, issue_heading)
     if updated_issue_text is None:
+        whole_file_text = issue_file.read_text(encoding="utf-8")
+        first_line = whole_file_text.splitlines()[0:1]
+        if first_line and first_line[0] == issue_heading:
+            updated_issue_text = whole_file_text
+    if updated_issue_text is None:
         results.append(
             _result(
                 stage="implementation",

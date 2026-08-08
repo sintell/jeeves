@@ -147,7 +147,6 @@ def _sync_runtime_facade_dependencies() -> None:
     import jeeves_core.execution.stages as stages_module
 
     iteration_module.pipeline_stages = pipeline_stages
-    iteration_module.load_stage_issue_text = load_stage_issue_text
     iteration_module.start_acceptance_mcp_runtime = start_acceptance_mcp_runtime
     iteration_module.validate_stage_postconditions = validate_stage_postconditions
     quality_gates_module.run_quality_gate_command = run_quality_gate_command

@@ -68,57 +68,163 @@ def _parsed_stage_report(
     raise RuntimeError(f"manifest missing completed {stage_name} report")
 
 
+def _field_text(report: dict[str, object], field_name: str) -> str:
+    value = report.get(field_name)
+    return value if isinstance(value, str) and value else "none"
+
+
+def _group_task_entries(
+    manifest: RunManifest, issue_index: int
+) -> tuple[dict[str, object], ...]:
+    issue_entry = manifest.selected_issues[issue_index]
+    group_entry = issue_entry.get("issue_group")
+    if not isinstance(group_entry, dict):
+        return (issue_entry,)
+    atomic_tasks = group_entry.get("atomic_tasks")
+    if not isinstance(atomic_tasks, list) or not atomic_tasks:
+        return (issue_entry,)
+    tasks = tuple(task for task in atomic_tasks if isinstance(task, dict))
+    return tasks or (issue_entry,)
+
+
+def _parsed_stage_report_from_task(
+    task_entry: dict[str, object], stage_name: str
+) -> dict[str, object] | None:
+    stages = task_entry.get("stages")
+    if not isinstance(stages, list):
+        return None
+    for stage_entry in reversed(stages):
+        if not isinstance(stage_entry, dict):
+            continue
+        if stage_entry.get("stage_name") != stage_name:
+            continue
+        if stage_entry.get("status") != "completed":
+            continue
+        parsed_report = stage_entry.get("parsed_report")
+        if isinstance(parsed_report, dict):
+            return cast(dict[str, object], parsed_report)
+        return None
+    return None
+
+
 def build_completion_publication(
     manifest: RunManifest, issue_index: int
 ) -> CompletionPublication:
     issue_entry = manifest.selected_issues[issue_index]
-    implementation_report = _parsed_stage_report(
-        manifest, issue_index, "implementation"
-    )
-    review_status = issue_entry.get("review_status")
-    review_skip_reason = issue_entry.get("review_skip_reason")
-    implementation_commit = issue_entry.get("implementation_commit")
-    if not isinstance(implementation_commit, str) or not implementation_commit:
-        implementation_commit = None
-    implementation_work_summary = implementation_report.get("changed_files")
-    if (
-        not isinstance(implementation_work_summary, str)
-        or not implementation_work_summary
-    ):
-        implementation_work_summary = "none"
-
-    def field_text(report: dict[str, object], field_name: str) -> str:
-        value = report.get(field_name)
-        return value if isinstance(value, str) and value else "none"
-
-    review_findings = "none"
-    review_notes = "none"
-    if review_status == "skipped":
-        skip_reason = (
-            review_skip_reason
-            if isinstance(review_skip_reason, str) and review_skip_reason
-            else "review skipped after implementation"
+    task_entries = _group_task_entries(manifest, issue_index)
+    if len(task_entries) == 1:
+        implementation_report = _parsed_stage_report(
+            manifest, issue_index, "implementation"
         )
-        review_findings = f"not run ({skip_reason})"
-        review_notes = f"not run ({skip_reason})"
-    else:
-        review_report = _parsed_stage_report(manifest, issue_index, "review")
-        review_findings = field_text(review_report, "findings")
-        review_notes = field_text(review_report, "review_notes")
+        review_status = issue_entry.get("review_status")
+        review_skip_reason = issue_entry.get("review_skip_reason")
+        implementation_commit = issue_entry.get("implementation_commit")
+        if not isinstance(implementation_commit, str) or not implementation_commit:
+            implementation_commit = None
+        implementation_work_summary = implementation_report.get("changed_files")
+        if (
+            not isinstance(implementation_work_summary, str)
+            or not implementation_work_summary
+        ):
+            implementation_work_summary = "none"
+
+        single_review_findings = "none"
+        single_review_notes = "none"
+        if review_status == "skipped":
+            skip_reason = (
+                review_skip_reason
+                if isinstance(review_skip_reason, str) and review_skip_reason
+                else "review skipped after implementation"
+            )
+            single_review_findings = f"not run ({skip_reason})"
+            single_review_notes = f"not run ({skip_reason})"
+        else:
+            review_report = _parsed_stage_report(manifest, issue_index, "review")
+            single_review_findings = _field_text(review_report, "findings")
+            single_review_notes = _field_text(review_report, "review_notes")
+
+        return CompletionPublication(
+            task_key=implementation_commit
+            or (
+                f"{issue_entry.get('base_commit', 'working-tree')}:"
+                f"{implementation_work_summary}"
+            ),
+            implementation_commit=implementation_commit,
+            implementation_work_summary=implementation_work_summary,
+            quality_gates=_field_text(implementation_report, "quality_gates"),
+            assumptions=_field_text(implementation_report, "assumptions"),
+            follow_up=_field_text(implementation_report, "follow_up"),
+            review_findings=single_review_findings,
+            review_notes=single_review_notes,
+        )
+
+    implementation_commits: list[str] = []
+    implementation_work: list[str] = []
+    quality_gates: list[str] = []
+    assumptions: list[str] = []
+    follow_up: list[str] = []
+    review_findings_parts: list[str] = []
+    review_notes_parts: list[str] = []
+    for task_entry in task_entries:
+        task_title = str(task_entry.get("issue_title") or "atomic task")
+        task_implementation_report = _parsed_stage_report_from_task(
+            task_entry, "implementation"
+        )
+        if task_implementation_report is None:
+            raise RuntimeError(
+                f"manifest missing completed implementation report for {task_title!r}"
+            )
+        implementation_commit = task_entry.get("implementation_commit")
+        if isinstance(implementation_commit, str) and implementation_commit:
+            implementation_commits.append(implementation_commit)
+        implementation_work.append(
+            f"{task_title}: {_field_text(task_implementation_report, 'changed_files')}"
+        )
+        quality_gates.append(
+            f"{task_title}: {_field_text(task_implementation_report, 'quality_gates')}"
+        )
+        assumptions.append(
+            f"{task_title}: {_field_text(task_implementation_report, 'assumptions')}"
+        )
+        follow_up.append(
+            f"{task_title}: {_field_text(task_implementation_report, 'follow_up')}"
+        )
+        review_status = task_entry.get("review_status")
+        review_skip_reason = task_entry.get("review_skip_reason")
+        if review_status == "skipped":
+            skip_reason = (
+                review_skip_reason
+                if isinstance(review_skip_reason, str) and review_skip_reason
+                else "review skipped after implementation"
+            )
+            review_findings_parts.append(f"{task_title}: not run ({skip_reason})")
+            review_notes_parts.append(f"{task_title}: not run ({skip_reason})")
+            continue
+        task_review_report = _parsed_stage_report_from_task(task_entry, "review")
+        if task_review_report is None:
+            raise RuntimeError(
+                f"manifest missing completed review report for {task_title!r}"
+            )
+        review_findings_parts.append(
+            f"{task_title}: {_field_text(task_review_report, 'findings')}"
+        )
+        review_notes_parts.append(
+            f"{task_title}: {_field_text(task_review_report, 'review_notes')}"
+        )
 
     return CompletionPublication(
-        task_key=implementation_commit
-        or (
-            f"{issue_entry.get('base_commit', 'working-tree')}:"
-            f"{implementation_work_summary}"
+        task_key=str(
+            issue_entry.get("issue_id")
+            or issue_entry.get("base_commit")
+            or "task-group"
         ),
-        implementation_commit=implementation_commit,
-        implementation_work_summary=implementation_work_summary,
-        quality_gates=field_text(implementation_report, "quality_gates"),
-        assumptions=field_text(implementation_report, "assumptions"),
-        follow_up=field_text(implementation_report, "follow_up"),
-        review_findings=review_findings,
-        review_notes=review_notes,
+        implementation_commit=", ".join(implementation_commits) or None,
+        implementation_work_summary="; ".join(implementation_work) or "none",
+        quality_gates="; ".join(quality_gates) or "none",
+        assumptions="; ".join(assumptions) or "none",
+        follow_up="; ".join(follow_up) or "none",
+        review_findings="; ".join(review_findings_parts) or "none",
+        review_notes="; ".join(review_notes_parts) or "none",
     )
 
 
@@ -312,6 +418,13 @@ def refresh_manifest_issue_acceptance_criteria(
     issue_text = extract_issue_by_title(
         issue_work_context.editable_workfile, issue_heading
     )
+    if issue_text is None:
+        whole_file_text = issue_work_context.editable_workfile.read_text(
+            encoding="utf-8"
+        )
+        first_line = whole_file_text.splitlines()[0:1]
+        if first_line and first_line[0] == issue_heading:
+            issue_text = whole_file_text
     if issue_text is None:
         return
     parsed_issue = parse_issue_text(issue_text)

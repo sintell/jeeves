@@ -5934,7 +5934,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["selected_branch"] == "issue-14-report-parsing"
     assert issue_entry["selected_commit"] == "abc123"
     assert issue_entry["implementation_branch"] == "issue-14-report-parsing"
-    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["final_state"] == "commit_done"
     assert [entry["machine_status"] for entry in issue_entry["status_history"]] == [
         "selected",
         "selected",
@@ -5944,6 +5944,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "completed",
         "in_progress",
         "reviewed",
+        "in_progress",
+        "completed",
     ]
     assert issue_entry["implementation_commit"] is None
     assert issue_entry["review_commit"] == "abc123"
@@ -5952,7 +5954,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert issue_entry["budget_checks"] == []
     assert issue_entry["quality_gates"] == []
     assert issue_entry["postconditions"] == []
-    implementation_stage, quality_gates_stage, review_stage = issue_entry["stages"]
+    (
+        implementation_stage,
+        quality_gates_stage,
+        review_stage,
+        commit_stage,
+    ) = issue_entry["stages"]
     assert implementation_stage["stage_name"] == "implementation"
     assert implementation_stage["stage_kind"] == "model"
     assert implementation_stage["attempt_dir"] == "iteration-001-implement"
@@ -6037,6 +6044,9 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert review_stage["backend_return_code"] == 0
     assert review_stage["started_at"]
     assert review_stage["finished_at"]
+    assert commit_stage["stage_name"] == "commit"
+    assert commit_stage["stage_kind"] == "procedural"
+    assert commit_stage["status"] == "completed"
 
 
 def test_record_issue_selection_stores_provider_identity_and_lock_metadata(
@@ -6498,14 +6508,15 @@ def test_run_iteration_skips_review_without_quality_gate_commands(
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["quality_gates"] == []
-    assert issue_entry["current_state"] == "review_done"
-    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["current_state"] == "commit_done"
+    assert issue_entry["final_state"] == "commit_done"
     assert issue_entry["review_status"] == "completed"
     assert issue_entry["review_skip_reason"] is None
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
         "implementation",
         "quality_gates",
         "review",
+        "commit",
     ]
     issue_text_after = issue_file.read_text(encoding="utf-8")
     assert "Review findings: none" in issue_text_after
@@ -7450,11 +7461,12 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["max_issue_cycles"] == 2
     assert issue_entry["remaining_issue_cycles"] == 0
-    assert issue_entry["current_state"] == "review_done"
+    assert issue_entry["current_state"] == "commit_done"
     assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [
         1,
         1,
         1,
+        2,
         2,
         2,
         2,
@@ -8116,7 +8128,7 @@ def test_run_loop_resumes_pending_post_review_cycle_advance_once(
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["remaining_issue_cycles"] == 1
     assert issue_entry["post_review_action"] is None
-    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["final_state"] == "commit_done"
 
 
 def test_validate_resume_plan_allows_pending_post_review_finalization(
@@ -8883,10 +8895,11 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         "implementation",
         "quality_gates",
         "review",
+        "commit",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
-    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["final_state"] == "commit_done"
 
 
 def test_run_loop_resume_reuses_provider_backed_lock_identity(
@@ -9083,7 +9096,7 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.execution.loop.load_stage_issue_text",
+        "jeeves_core.execution.iteration_support.load_stage_issue_text",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
@@ -9111,6 +9124,7 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
         "quality_gates",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
+    assert issue_entry["stages"][1]["status"] == "completed"
 
 
 def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_crashes(
@@ -9150,7 +9164,7 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
         ],
     )
     monkeypatch.setattr(
-        "jeeves_core.execution.loop.load_stage_issue_text",
+        "jeeves_core.execution.iteration_support.load_stage_issue_text",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
 
@@ -12435,7 +12449,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
         "atomic_task_id": issue_identity_key(issue_file, "Add resumable runs"),
         "issue_file": "024-issue.md",
         "cycle_number": 1,
-        "stage_name": "review",
+        "stage_name": "commit",
         "status": "completed",
         "attempt_number": 1,
     }
@@ -14908,7 +14922,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
     final_manifest = read_manifest(tmp_path)
     final_issue = final_manifest["selected_issues"][0]
     final_quality_gates = cast(list[dict[str, object]], final_issue["quality_gates"])
-    assert final_issue["final_state"] == "review_done"
+    assert final_issue["final_state"] == "commit_done"
     assert [entry["command"] for entry in final_quality_gates] == [
         "poetry run pytest",
         "poetry run mypy",
@@ -15176,9 +15190,9 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
         "atomic_task_id": issue_identity_key(issue_file, "Add resumable runs"),
         "issue_file": "024-issue.md",
         "cycle_number": 1,
-        "stage_name": "review",
+        "stage_name": "commit",
         "status": "completed",
-        "attempt_number": 2,
+        "attempt_number": 1,
     }
 
 
@@ -15280,7 +15294,7 @@ def test_run_loop_completes_interrupted_review_from_persisted_final_report(
 
     assert requests == []
     resumed_manifest = read_manifest(tmp_path)
-    assert resumed_manifest["selected_issues"][0]["final_state"] == "review_done"
+    assert resumed_manifest["selected_issues"][0]["final_state"] == "commit_done"
     assert resumed_manifest["selected_issues"][0]["stages"][1]["status"] == "completed"
 
 
@@ -16115,12 +16129,6 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
         keep_temp=False,
     )
 
-    def replace_issue_file() -> None:
-        issue_file.write_text(
-            "# Issue 99: Different issue\n- **Status**: Open\n",
-            encoding="utf-8",
-        )
-
     requests: list[AgentRequest] = []
     backend = FakeBackend(
         requests,
@@ -16136,7 +16144,10 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
                 ]
             )
         ],
-        on_run=replace_issue_file,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.iteration_support.load_stage_issue_text",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(SystemExit()),
     )
 
     with LogWriter(tmp_path / "jeeves.log") as log:
@@ -16968,6 +16979,7 @@ def test_run_iteration_passes_stage_model_override_to_backend(
     assert [entry["selected_model"] for entry in stage_entries] == [
         "openai/o3",
         None,
+        "openai/gpt-5.5",
         "openai/gpt-5.5",
     ]
 

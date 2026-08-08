@@ -72,6 +72,11 @@ TASK_OWNED_FIELDS = {
     "original_issue_file",
     "execution_issue_file",
     "issue_title",
+    "selected_branch",
+    "selected_commit",
+    "base_branch",
+    "base_commit",
+    "base_worktree_status",
     "initial_state",
     "current_state",
     "final_state",
@@ -275,6 +280,23 @@ class RunManifest:
 
     def _task_entry(self, issue_index: int) -> dict[str, object]:
         return self._task_entry_from_issue_entry(self._issue_entry(issue_index))
+
+    def _issue_group_entry(self, issue_index: int) -> dict[str, object]:
+        issue_entry = self._issue_entry(issue_index)
+        group_entry = issue_entry.get("issue_group")
+        if not isinstance(group_entry, dict):
+            group_entry = self._migrate_issue_entry_to_group(issue_entry)
+        return group_entry
+
+    def _group_task_entries(self, issue_index: int) -> list[dict[str, object]]:
+        group_entry = self._issue_group_entry(issue_index)
+        atomic_tasks = group_entry.get("atomic_tasks")
+        if not isinstance(atomic_tasks, list) or not atomic_tasks:
+            raise TypeError("manifest issue group must contain atomic tasks")
+        task_entries = [task for task in atomic_tasks if isinstance(task, dict)]
+        if not task_entries:
+            raise TypeError("manifest atomic task must be an object")
+        return task_entries
 
     def _migrate_issue_entry_to_group(
         self, issue_entry: dict[str, object]
@@ -488,6 +510,90 @@ class RunManifest:
             )
             self._sync_issue_entry_from_task(issue_entry, current_task)
         self._write()
+
+    def current_atomic_task_id(self, issue_index: int) -> str:
+        group_entry = self._issue_group_entry(issue_index)
+        current_atomic_task_id = group_entry.get("current_atomic_task_id")
+        if not isinstance(current_atomic_task_id, str) or not current_atomic_task_id:
+            raise TypeError("manifest selected issue is missing current atomic task")
+        return current_atomic_task_id
+
+    def has_next_atomic_task(self, issue_index: int) -> bool:
+        current_task_id = self.current_atomic_task_id(issue_index)
+        seen_current = False
+        for task_entry in self._group_task_entries(issue_index):
+            if seen_current:
+                return True
+            if task_entry.get("atomic_task_id") == current_task_id:
+                seen_current = True
+        return False
+
+    def advance_to_next_atomic_task(
+        self,
+        issue_index: int,
+        *,
+        selected_branch: str,
+        selected_commit: str,
+        base_branch: str,
+        base_commit: str,
+        base_worktree_status: tuple[str, ...],
+    ) -> str:
+        issue_entry = self._issue_entry(issue_index)
+        group_entry = self._issue_group_entry(issue_index)
+        current_task_id = self.current_atomic_task_id(issue_index)
+        task_entries = self._group_task_entries(issue_index)
+        current_index = next(
+            (
+                index
+                for index, task_entry in enumerate(task_entries)
+                if task_entry.get("atomic_task_id") == current_task_id
+            ),
+            None,
+        )
+        if current_index is None:
+            raise TypeError("manifest selected issue is missing current atomic task")
+        next_index = current_index + 1
+        if next_index >= len(task_entries):
+            raise IndexError("manifest selected issue has no later atomic task")
+        next_task = task_entries[next_index]
+        next_task_id = next_task.get("atomic_task_id")
+        if not isinstance(next_task_id, str) or not next_task_id:
+            raise TypeError("manifest selected issue is missing next atomic task")
+        next_task["selected_branch"] = selected_branch
+        next_task["selected_commit"] = selected_commit
+        next_task["base_branch"] = base_branch
+        next_task["base_commit"] = base_commit
+        next_task["base_worktree_status"] = list(base_worktree_status)
+        next_task["initial_state"] = "selected"
+        next_task["current_state"] = "selected"
+        next_task["final_state"] = None
+        next_task["failure_category"] = None
+        next_task["failure_message"] = None
+        next_task["post_review_action"] = None
+        next_task["post_review_target_cycle"] = None
+        status_history = next_task.get("status_history")
+        if not isinstance(status_history, list) or not status_history:
+            next_task["status_history"] = [
+                {
+                    "state": "selected",
+                    "machine_status": issue_machine_status("selected"),
+                    "recorded_at": _utc_now(),
+                }
+            ]
+        group_entry["current_atomic_task_id"] = next_task_id
+        next_task["pipeline_cursor"] = {
+            "issue_id": issue_entry["issue_id"],
+            "group_id": group_entry["group_id"],
+            "atomic_task_id": next_task_id,
+            "issue_file": next_task.get("issue_file"),
+            "cycle_number": self.issue_current_cycle(issue_index),
+            "stage_name": "selection",
+            "status": "selected",
+            "attempt_number": 0,
+        }
+        self._sync_issue_entry_from_task(issue_entry, next_task)
+        self._write()
+        return str(next_task.get("issue_title") or next_task_id)
 
     def _issue_context(self, issue_index: int | None) -> tuple[int | None, str | None]:
         if issue_index is None:
@@ -987,7 +1093,7 @@ class RunManifest:
         self._write()
 
     def issue_base_commit(self, issue_index: int) -> str | None:
-        value = self._issue_entry(issue_index).get("base_commit")
+        value = self._task_entry(issue_index).get("base_commit")
         return value if isinstance(value, str) and value else None
 
     def issue_git_safety_enforced(self, issue_index: int) -> bool:

@@ -1,12 +1,19 @@
 # Issue 133: Execute atomic task groups through pipeline
 
 - **Type**: Harness feature
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 130, Issue 132
 - **Problem**: Once planning can materialize atomic tasks, the loop must process each task individually through the full develop-review-commit cycle while keeping the parent provider issue open until every task has committed successfully.
 - **What to build**: Update issue execution so a selected parent issue runs planning, then executes each atomic task in order through clean-tree validation, implementation, quality gates, review cycles, and automatic commit. After every atomic task commits, finalize the parent issue through the existing provider lifecycle.
 - **Decomposition check**: This is the integration issue for planning plus commit. PR creation remains separate and explicit, so normal issue execution ends at committed tasks and provider issue completion.
 - **Nuances**: Each atomic task gets its own base commit, changed-file ownership, acceptance state, cycle counter, stage artifacts, recovery context, and commit result. If any task reaches the cycle cap with open review notices, Jeeves stops/fails with the existing cycle-limit behavior and does not continue to later tasks or complete the parent issue. The next task should start only after the previous task has committed and the tree is clean.
+- **Action plan**: Wire the iteration loop to run planning once, then advance persisted atomic tasks in manifest order with per-task git base state, stage records, review retry/cycle-cap handling, and commit gating before parent finalization. Update observer/current-task metadata from the active atomic task, keep resume aligned to the manifest cursor, and cover single-task, multi-task, retry, cycle-cap, and resume flows with `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**:
+  - Wired planning-driven atomic task execution through per-task implementation, quality-gate, review, commit, resume, and parent finalization flow, with manifest/task metadata updates across iteration, resume, stages, finalization, TUI, and tests.
+  - Fixed the single-task review-reload regression in `iteration.py` by only reloading issue text after an actual file switch from already-loaded context and by preserving provider-backed renamed execution issue titles without treating them as local issue swaps.
+  - Added regression coverage for single-task review reload handling and updated CLI expectations for commit-stage completion and review-stage interruption/failure behavior.
+  - Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
+  - Review notes: none.
 - **Acceptance criteria**:
   - [ ] A selected parent issue runs the planning stage before task execution.
   - [ ] A single-task planning result preserves current behavior except for the new commit-after-review semantics.

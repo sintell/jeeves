@@ -35,6 +35,7 @@ from jeeves_core.execution.finalization import (
     issue_cycle_exhaustion_message,
     issue_open_acceptance_count,
 )
+from jeeves_core.execution.git_safety import read_worktree_git_state
 from jeeves_core.execution.issue_work import IssueWorkContext
 from jeeves_core.execution.planning_mcp import (
     ManifestPlanningStateService,
@@ -117,7 +118,7 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
         {"implementation_running", "commit_running", "failed", "interrupted"}
     ),
     "commit_running": frozenset({"commit_done", "failed", "interrupted"}),
-    "commit_done": frozenset({"failed", "interrupted"}),
+    "commit_done": frozenset({"implementation_running", "failed", "interrupted"}),
     "failed": frozenset(),
     "interrupted": frozenset(),
 }
@@ -975,19 +976,6 @@ def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     current_cycle = manifest.issue_current_cycle(issue_index)
     max_issue_cycles = manifest.issue_max_cycles(issue_index)
     if open_count == 0:
-        if not manifest.issue_implementation_changed_files(issue_index):
-            finalize_issue_after_review(
-                config=context.config,
-                log=context.log,
-                manifest=manifest,
-                issue_index=issue_index,
-                issue_title=context.issue_title,
-                issue_file=context.issue_file,
-                stage_issue_text=context.stage_issue_text,
-                lifecycle=context.lifecycle,
-                provider_request_error_message=context.provider_request_error_message,
-            )
-            return StageOutcome.terminal_completed()
         return StageOutcome.completed()
     if current_cycle >= max_issue_cycles:
         die(
@@ -1018,14 +1006,48 @@ def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
 
 
 def _commit_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    if context.manifest.has_next_atomic_task(context.issue_index):
+        git_state = read_worktree_git_state(
+            context.manifest.repository_root,
+            context.manifest.execution_cwd,
+        )
+        next_task_title = context.manifest.advance_to_next_atomic_task(
+            context.issue_index,
+            selected_branch=git_state.branch,
+            selected_commit=git_state.commit,
+            base_branch=git_state.branch,
+            base_commit=git_state.commit,
+            base_worktree_status=git_state.status_entries,
+        )
+        context.log.line(
+            f"Atomic task committed; continuing with next task {next_task_title!r}"
+        )
+        return StageOutcome.branch(next_stage_name="implementation")
+
+    parent_issue_file = context.issue_file
+    parent_issue_text = context.stage_issue_text
+    issue_group = context.manifest.selected_issues[context.issue_index].get(
+        "issue_group"
+    )
+    if isinstance(issue_group, dict):
+        parent_issue_file_value = issue_group.get("parent_issue_file")
+        if isinstance(parent_issue_file_value, str) and parent_issue_file_value:
+            candidate = Path(parent_issue_file_value)
+            parent_issue_file = (
+                candidate
+                if candidate.is_absolute()
+                else context.manifest.artifact_dir / candidate
+            )
+            if parent_issue_file.exists():
+                parent_issue_text = parent_issue_file.read_text(encoding="utf-8")
     finalize_issue_after_review(
         config=context.config,
         log=context.log,
         manifest=context.manifest,
         issue_index=context.issue_index,
         issue_title=context.issue_title,
-        issue_file=context.issue_file,
-        stage_issue_text=context.stage_issue_text,
+        issue_file=parent_issue_file,
+        stage_issue_text=parent_issue_text,
         lifecycle=context.lifecycle,
         provider_request_error_message=context.provider_request_error_message,
     )
