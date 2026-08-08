@@ -1,7 +1,7 @@
 # Issue 147: Enforce live token budgets during model stages
 
 - **Type**: Harness safety
-- **Status**: Done
+- **Status**: Todo
 - **Priority**: Next
 - **Blocked by**: Issue 146
 - **Problem**: Jeeves already supports `--max-stage-tokens`, `--max-run-tokens`, and cost budgets, but model-stage budget checks are effectively after-the-fact. A runaway stage can consume millions of tokens before Jeeves stops. The inspected run showed individual implementation stages above 4M tokens and an active preserved implementation already above 12M total stage tokens before any harness-level cutoff could help. Most of those tokens were cache-read from a long model conversation, so each extra step became expensive.

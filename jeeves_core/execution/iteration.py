@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -881,7 +883,9 @@ def _quality_gate_feedback_recovery_context(
 def _stages_for_backend(config: Config, backend: object) -> tuple[PipelineStage, ...]:
     if not config.runtime.planning_enabled:
         return _pipeline_stages()
-    if callable(getattr(backend, "set_planning_mcp_url", None)):
+    if callable(getattr(backend, "set_planning_mcp_context", None)) or callable(
+        getattr(backend, "set_planning_mcp_url", None)
+    ):
         return _pipeline_stages(include_planning=True)
     stages = _pipeline_stages()
     filtered = tuple(stage for stage in stages if stage.name != "planning")
@@ -930,6 +934,23 @@ def _stage_index_for_backend(
     if requested_stage_name == "planning":
         return 0
     return len(stages)
+
+
+@contextmanager
+def _acceptance_mcp_context(
+    backend: object, manifest: RunManifest, issue_index: int
+) -> Iterator[Callable[[str | None], None] | None]:
+    set_acceptance_mcp_context = getattr(backend, "set_acceptance_mcp_context", None)
+    if callable(set_acceptance_mcp_context):
+        set_acceptance_mcp_context(manifest, issue_index)
+        yield None
+        return
+
+    set_acceptance_mcp_url = getattr(backend, "set_acceptance_mcp_url", None)
+    with start_acceptance_mcp_runtime(manifest, issue_index) as acceptance_mcp_runtime:
+        if callable(set_acceptance_mcp_url):
+            set_acceptance_mcp_url(acceptance_mcp_runtime.url)
+        yield set_acceptance_mcp_url if callable(set_acceptance_mcp_url) else None
 
 
 def run_selected_iteration(*, context: SelectedIterationContext) -> None:
@@ -1053,10 +1074,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
         )
     start_stage_index = _stage_index_for_backend(stages, start_stage_name)
 
-    with start_acceptance_mcp_runtime(manifest, issue_index) as acceptance_mcp_runtime:
-        set_acceptance_mcp_url = getattr(backend, "set_acceptance_mcp_url", None)
-        if callable(set_acceptance_mcp_url):
-            set_acceptance_mcp_url(acceptance_mcp_runtime.url)
+    with _acceptance_mcp_context(
+        backend, manifest, issue_index
+    ) as set_acceptance_mcp_url:
         try:
             cursor = PipelineCursor(
                 stages=stages, stage_index=start_stage_index

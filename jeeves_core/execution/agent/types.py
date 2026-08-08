@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from jeeves_core.core.budgets import BudgetDecision
 from jeeves_core.core.config import BudgetConfig
 from jeeves_core.core.observer import HarnessObserver
 from jeeves_core.core.reports import UsageTotals
+
+AgentServerContext = Literal["default", "planning"]
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class AgentRequest:
     timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
     observer: HarnessObserver | None = None
     live_budget: LiveBudgetContext | None = None
+    server_context: AgentServerContext = "default"
 
 
 @dataclass(frozen=True)

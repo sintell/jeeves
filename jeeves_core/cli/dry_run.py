@@ -129,7 +129,7 @@ def build_dry_run_plan(
                 prompt_snapshot=prompt_snapshot,
                 raw_output=raw_output,
                 run_command=build_opencode_command(
-                    "<opencode-web-url>",
+                    "<opencode-server-url>",
                     config.opencode.model,
                     f"<{spec.name} prompt>",
                     cwd=cwd,

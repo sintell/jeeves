@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, cast
+from typing import Any, List, Protocol, cast
 
 from mcp.server.mcpserver import MCPServer
 
@@ -405,7 +406,132 @@ class ManifestPlanningStateService:
         return ""
 
 
-def build_planning_mcp_server(service: ManifestPlanningStateService) -> MCPServer[Any]:
+class PlanningStateService(Protocol):
+    def list(self) -> dict[str, object]: ...
+
+    def keep_single(
+        self,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+        rationale: str = "Already atomic.",
+        acceptance_criteria: List[str] | None = None,
+    ) -> dict[str, object]: ...
+
+    def register_task(
+        self,
+        *,
+        title: str,
+        body: str,
+        rationale: str,
+        acceptance_criteria: List[str],
+        order: int | None = None,
+        task_id: str | None = None,
+        workfile_path: str | None = None,
+    ) -> dict[str, object]: ...
+
+    def update_task(
+        self,
+        *,
+        task_id: str,
+        title: str | None = None,
+        body: str | None = None,
+        rationale: str | None = None,
+        acceptance_criteria: List[str] | None = None,
+        order: int | None = None,
+    ) -> dict[str, object]: ...
+
+    def drop_task(self, *, task_id: str) -> dict[str, object]: ...
+
+
+class RoutedPlanningStateService:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._service: ManifestPlanningStateService | None = None
+
+    def set_context(
+        self, manifest: RunManifest, issue_index: int, issue_text: str
+    ) -> None:
+        with self._lock:
+            self._service = ManifestPlanningStateService(
+                manifest,
+                issue_index,
+                issue_text,
+            )
+
+    def list(self) -> dict[str, object]:
+        with self._lock:
+            return self._active().list()
+
+    def keep_single(
+        self,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+        rationale: str = "Already atomic.",
+        acceptance_criteria: List[str] | None = None,
+    ) -> dict[str, object]:
+        with self._lock:
+            return self._active().keep_single(
+                title=title,
+                body=body,
+                rationale=rationale,
+                acceptance_criteria=acceptance_criteria,
+            )
+
+    def register_task(
+        self,
+        *,
+        title: str,
+        body: str,
+        rationale: str,
+        acceptance_criteria: List[str],
+        order: int | None = None,
+        task_id: str | None = None,
+        workfile_path: str | None = None,
+    ) -> dict[str, object]:
+        with self._lock:
+            return self._active().register_task(
+                title=title,
+                body=body,
+                rationale=rationale,
+                acceptance_criteria=acceptance_criteria,
+                order=order,
+                task_id=task_id,
+                workfile_path=workfile_path,
+            )
+
+    def update_task(
+        self,
+        *,
+        task_id: str,
+        title: str | None = None,
+        body: str | None = None,
+        rationale: str | None = None,
+        acceptance_criteria: List[str] | None = None,
+        order: int | None = None,
+    ) -> dict[str, object]:
+        with self._lock:
+            return self._active().update_task(
+                task_id=task_id,
+                title=title,
+                body=body,
+                rationale=rationale,
+                acceptance_criteria=acceptance_criteria,
+                order=order,
+            )
+
+    def drop_task(self, *, task_id: str) -> dict[str, object]:
+        with self._lock:
+            return self._active().drop_task(task_id=task_id)
+
+    def _active(self) -> ManifestPlanningStateService:
+        if self._service is None:
+            raise RuntimeError("planning MCP context is not active")
+        return self._service
+
+
+def build_planning_mcp_server(service: PlanningStateService) -> MCPServer[Any]:
     server: MCPServer[Any] = MCPServer(
         name="planning",
         title="Jeeves planning state",

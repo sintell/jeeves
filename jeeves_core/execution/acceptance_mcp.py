@@ -5,7 +5,7 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Iterator, Protocol
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
@@ -112,8 +112,61 @@ class ManifestAcceptanceStateService:
         raise ValueError(f"acceptance criterion not found: {criterion_id}")
 
 
+class AcceptanceStateService(Protocol):
+    def list(self) -> dict[str, object]: ...
+
+    def add(self, *, text: str) -> dict[str, object]: ...
+
+    def complete(self, *, criterion_id: str) -> dict[str, object]: ...
+
+    def reopen(self, *, criterion_id: str) -> dict[str, object]: ...
+
+    def drop(self, *, criterion_id: str) -> dict[str, object]: ...
+
+    def summary(self) -> dict[str, int]: ...
+
+
+class RoutedAcceptanceStateService:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._service: ManifestAcceptanceStateService | None = None
+
+    def set_context(self, manifest: RunManifest, issue_index: int) -> None:
+        with self._lock:
+            self._service = ManifestAcceptanceStateService(manifest, issue_index)
+
+    def list(self) -> dict[str, object]:
+        with self._lock:
+            return self._active().list()
+
+    def add(self, *, text: str) -> dict[str, object]:
+        with self._lock:
+            return self._active().add(text=text)
+
+    def complete(self, *, criterion_id: str) -> dict[str, object]:
+        with self._lock:
+            return self._active().complete(criterion_id=criterion_id)
+
+    def reopen(self, *, criterion_id: str) -> dict[str, object]:
+        with self._lock:
+            return self._active().reopen(criterion_id=criterion_id)
+
+    def drop(self, *, criterion_id: str) -> dict[str, object]:
+        with self._lock:
+            return self._active().drop(criterion_id=criterion_id)
+
+    def summary(self) -> dict[str, int]:
+        with self._lock:
+            return self._active().summary()
+
+    def _active(self) -> ManifestAcceptanceStateService:
+        if self._service is None:
+            raise RuntimeError("acceptance MCP context is not active")
+        return self._service
+
+
 def build_acceptance_mcp_server(
-    service: ManifestAcceptanceStateService,
+    service: AcceptanceStateService,
 ) -> MCPServer[Any]:
     server: MCPServer[Any] = MCPServer(
         name="acceptance",

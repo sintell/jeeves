@@ -2234,9 +2234,9 @@ def test_main_dry_run_prints_plan_without_backend_or_file_changes(
     assert "iteration-001-implement.prompt.md" in output
     assert "review raw output:" in output
     assert "iteration-001-review.output" in output
-    assert "Backend server command: opencode web" in output
+    assert "Backend server command: opencode serve" in output
     assert "Backend implementation command: opencode run --attach" in output
-    assert "<opencode-web-url>" in output
+    assert "<opencode-server-url>" in output
     assert not (tmp_path / "jeeves.log").exists()
     assert not (tmp_path / "run-manifest.json").exists()
     assert not preview_dir.exists()
@@ -15980,7 +15980,7 @@ def test_run_iteration_classifies_backend_start_failure_separately_from_run_fail
     class BackendStartFailingBackend:
         def run(self, _request: AgentRequest) -> AgentResult:
             die(
-                "opencode web did not report a web URL; see server.output",
+                "opencode serve did not report a server URL; see server.output",
                 classification="backend_start_failed",
                 artifact_paths=(tmp_path / "server.output",),
             )
@@ -16506,7 +16506,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
     observer = CollectingObserver()
 
     class FakeServer:
-        def __init__(self, tmp_dir: Path) -> None:
+        def __init__(self, tmp_dir: Path, _server_context: str) -> None:
             started.append(tmp_dir)
 
         def start(self, *, env: dict[str, str] | None = None) -> str:
@@ -16589,7 +16589,7 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
         ),
     ]
     output = capsys.readouterr().out
-    assert output.count("OpenCode web: http://127.0.0.1:4321") == 2
+    assert output.count("OpenCode server: http://127.0.0.1:4321") == 1
     backend_started = [
         event for event in observer.events if event.event_type == "backend_started"
     ]
@@ -16610,7 +16610,7 @@ def test_opencode_backend_suppresses_direct_web_url_output_while_tui_is_active(
     observer = CollectingObserver()
 
     class FakeServer:
-        def __init__(self, _tmp_dir: Path) -> None:
+        def __init__(self, _tmp_dir: Path, _server_context: str) -> None:
             pass
 
         def start(self, *, env: dict[str, str] | None = None) -> str:
@@ -16659,7 +16659,7 @@ def test_opencode_backend_suppresses_direct_web_url_output_while_tui_is_active(
                 )
 
     output = capsys.readouterr()
-    assert "OpenCode web: http://127.0.0.1:4321" not in output.out
+    assert "OpenCode server: http://127.0.0.1:4321" not in output.out
     backend_started = [
         event for event in observer.events if event.event_type == "backend_started"
     ]

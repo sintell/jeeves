@@ -21,12 +21,14 @@ from jeeves_core.execution.agent.opencode import (
     build_opencode_command,
     build_opencode_config_content,
     build_opencode_environment,
+    build_opencode_server_command,
 )
 from jeeves_core.execution.agent.types import (
     AgentRequest,
     AgentResult,
     LiveBudgetContext,
 )
+from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 
 
@@ -119,6 +121,10 @@ def test_build_opencode_command_isolated_from_runner_execution(
     ]
 
 
+def test_build_opencode_server_command_uses_headless_serve() -> None:
+    assert build_opencode_server_command()[:2] == ["opencode", "serve"]
+
+
 def test_build_opencode_config_content_injects_selected_model_and_remote_mcp() -> None:
     payload = json.loads(
         build_opencode_config_content(
@@ -180,28 +186,40 @@ def test_build_opencode_environment_sets_inline_mcp_config() -> None:
     }
 
 
-def test_backend_restarts_web_server_when_mcp_config_changes(
+def test_backend_keeps_separate_server_slots_alive_until_close(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    started_mcp_configs: list[dict[str, object]] = []
+    started_mcp_configs: list[tuple[str, dict[str, object]]] = []
+    runner_calls: list[tuple[Path, str, str | None, str | None]] = []
     stopped: list[str] = []
 
     class FakeServer:
-        def __init__(self, _tmp_dir: Path) -> None:
-            pass
+        def __init__(self, _tmp_dir: Path, server_context: str) -> None:
+            self.server_context = server_context
 
         def start(self, *, env: dict[str, str] | None = None) -> str:
             assert env is not None
             payload = json.loads(env["OPENCODE_CONFIG_CONTENT"])
-            started_mcp_configs.append(payload["mcp"])
+            started_mcp_configs.append((self.server_context, payload["mcp"]))
             return f"http://127.0.0.1:432{len(started_mcp_configs)}"
 
         def stop(self) -> None:
-            stopped.append("stopped")
+            stopped.append(self.server_context)
 
     class FakeRunner:
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
+        def __init__(
+            self,
+            _runtime_config: RuntimeConfig,
+            _opencode_config: OpenCodeConfig,
+            _log: LogWriter,
+            output_file: Path,
+            server_url: str,
+            acceptance_mcp_url: str | None = None,
+            planning_mcp_url: str | None = None,
+        ) -> None:
+            runner_calls.append(
+                (output_file, server_url, acceptance_mcp_url, planning_mcp_url)
+            )
 
         def run(self, request: AgentRequest) -> AgentResult:
             return AgentResult(
@@ -222,15 +240,15 @@ def test_backend_restarts_web_server_when_mcp_config_changes(
             tmp_path,
         ) as backend:
             backend.set_acceptance_mcp_url("http://127.0.0.1:8765/mcp")
-            backend.set_planning_mcp_url("http://127.0.0.1:8766/mcp")
             backend.run(
                 AgentRequest(
-                    prompt="planning",
-                    report_prefixes=("Planned issue",),
-                    output_file=tmp_path / "planning.output",
+                    prompt="implementation",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "implementation.output",
+                    model="openai/o3",
                 )
             )
-            backend.set_planning_mcp_url(None)
+            backend.set_acceptance_mcp_url("http://127.0.0.1:8767/mcp")
             backend.run(
                 AgentRequest(
                     prompt="review",
@@ -238,29 +256,204 @@ def test_backend_restarts_web_server_when_mcp_config_changes(
                     output_file=tmp_path / "review.output",
                 )
             )
+            backend.set_planning_mcp_url("http://127.0.0.1:8766/mcp")
+            backend.run(
+                AgentRequest(
+                    prompt="planning",
+                    report_prefixes=("Planned issue",),
+                    output_file=tmp_path / "planning.output",
+                    server_context="planning",
+                    model="openai/gpt-5.5",
+                )
+            )
+            backend.set_planning_mcp_url("http://127.0.0.1:8768/mcp")
+            backend.run(
+                AgentRequest(
+                    prompt="planning again",
+                    report_prefixes=("Planned issue",),
+                    output_file=tmp_path / "planning-again.output",
+                    server_context="planning",
+                )
+            )
+            assert stopped == []
 
     assert started_mcp_configs == [
-        {
-            "acceptance": {
-                "enabled": True,
-                "type": "remote",
-                "url": "http://127.0.0.1:8765/mcp",
+        (
+            "default",
+            {
+                "acceptance": {
+                    "enabled": True,
+                    "type": "remote",
+                    "url": "http://127.0.0.1:8765/mcp",
+                }
             },
-            "planning": {
-                "enabled": True,
-                "type": "remote",
-                "url": "http://127.0.0.1:8766/mcp",
+        ),
+        (
+            "planning",
+            {
+                "planning": {
+                    "enabled": True,
+                    "type": "remote",
+                    "url": "http://127.0.0.1:8766/mcp",
+                }
             },
-        },
-        {
-            "acceptance": {
-                "enabled": True,
-                "type": "remote",
-                "url": "http://127.0.0.1:8765/mcp",
-            }
-        },
+        ),
     ]
-    assert stopped == ["stopped", "stopped"]
+    assert runner_calls == [
+        (
+            tmp_path / "implementation.output",
+            "http://127.0.0.1:4321",
+            "http://127.0.0.1:8765/mcp",
+            None,
+        ),
+        (
+            tmp_path / "review.output",
+            "http://127.0.0.1:4321",
+            "http://127.0.0.1:8767/mcp",
+            None,
+        ),
+        (
+            tmp_path / "planning.output",
+            "http://127.0.0.1:4322",
+            None,
+            "http://127.0.0.1:8766/mcp",
+        ),
+        (
+            tmp_path / "planning-again.output",
+            "http://127.0.0.1:4322",
+            None,
+            "http://127.0.0.1:8768/mcp",
+        ),
+    ]
+    assert stopped == ["default", "planning"]
+
+
+def test_backend_session_mcp_contexts_keep_urls_stable_across_issues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mcp_urls: list[str] = []
+    mcp_started: list[str] = []
+    mcp_stopped: list[str] = []
+    runner_calls: list[tuple[str, str | None, str | None]] = []
+
+    class FakeMcpRuntime:
+        def __init__(self, _server: object) -> None:
+            self.url = f"http://127.0.0.1:876{len(mcp_urls) + 1}/mcp"
+            mcp_urls.append(self.url)
+
+        def start(self) -> None:
+            mcp_started.append(self.url)
+
+        def stop(self) -> None:
+            mcp_stopped.append(self.url)
+
+    class FakeServer:
+        def __init__(self, _tmp_dir: Path, server_context: str) -> None:
+            self.server_context = server_context
+
+        def start(self, *, env: dict[str, str] | None = None) -> str:
+            assert env is not None
+            return f"http://127.0.0.1:432/{self.server_context}"
+
+        def stop(self) -> None:
+            return None
+
+    class FakeRunner:
+        def __init__(
+            self,
+            _runtime_config: RuntimeConfig,
+            _opencode_config: OpenCodeConfig,
+            _log: LogWriter,
+            _output_file: Path,
+            server_url: str,
+            acceptance_mcp_url: str | None = None,
+            planning_mcp_url: str | None = None,
+        ) -> None:
+            runner_calls.append((server_url, acceptance_mcp_url, planning_mcp_url))
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            return AgentResult(
+                returncode=0,
+                report=request.report_prefixes[0],
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    monkeypatch.setattr(opencode_module, "LocalHttpMcpRuntime", FakeMcpRuntime)
+    monkeypatch.setattr(opencode_module, "OpenCodeServer", FakeServer)
+    monkeypatch.setattr(opencode_module, "OpenCodeRunner", FakeRunner)
+    manifest = RunManifest(tmp_path, cwd=tmp_path, command_line_inputs=[])
+    manifest.selected_issues.extend([{"issue_title": "one"}, {"issue_title": "two"}])
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with OpenCodeBackend(
+            RuntimeConfig(iterations=2, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path,
+        ) as backend:
+            backend.set_acceptance_mcp_context(manifest, 0)
+            backend.run(
+                AgentRequest(
+                    prompt="implementation one",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "one.output",
+                )
+            )
+            backend.set_acceptance_mcp_context(manifest, 1)
+            backend.run(
+                AgentRequest(
+                    prompt="implementation two",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "two.output",
+                )
+            )
+            backend.set_planning_mcp_context(manifest, 1, "# Issue 2: two")
+            backend.run(
+                AgentRequest(
+                    prompt="planning two",
+                    report_prefixes=("Planned issue",),
+                    output_file=tmp_path / "planning-two.output",
+                    server_context="planning",
+                )
+            )
+            backend.set_planning_mcp_context(manifest, 0, "# Issue 1: one")
+            backend.run(
+                AgentRequest(
+                    prompt="planning one",
+                    report_prefixes=("Planned issue",),
+                    output_file=tmp_path / "planning-one.output",
+                    server_context="planning",
+                )
+            )
+
+    assert mcp_started == [
+        "http://127.0.0.1:8761/mcp",
+        "http://127.0.0.1:8762/mcp",
+    ]
+    assert runner_calls == [
+        (
+            "http://127.0.0.1:432/default",
+            "http://127.0.0.1:8761/mcp",
+            None,
+        ),
+        (
+            "http://127.0.0.1:432/default",
+            "http://127.0.0.1:8761/mcp",
+            None,
+        ),
+        (
+            "http://127.0.0.1:432/planning",
+            None,
+            "http://127.0.0.1:8762/mcp",
+        ),
+        (
+            "http://127.0.0.1:432/planning",
+            None,
+            "http://127.0.0.1:8762/mcp",
+        ),
+    ]
+    assert mcp_stopped == mcp_started
 
 
 def test_build_opencode_config_content_merges_existing_inline_mcp_servers() -> None:

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from jeeves_core.core.budgets import BudgetDecision, evaluate_budgets
@@ -31,6 +31,11 @@ from jeeves_core.core.terminal import (
     style,
     terminal_output_suppressed,
 )
+from jeeves_core.execution.acceptance_mcp import (
+    LocalHttpMcpRuntime,
+    RoutedAcceptanceStateService,
+    build_acceptance_mcp_server,
+)
 from jeeves_core.execution.agent.events import (
     describe_opencode_output_line,
     event_live_message,
@@ -50,12 +55,18 @@ from jeeves_core.execution.agent.streaming import stream_process_output
 from jeeves_core.execution.agent.types import (
     AgentRequest,
     AgentResult,
+    AgentServerContext,
     LiveBudgetContext,
 )
+from jeeves_core.execution.planning_mcp import (
+    RoutedPlanningStateService,
+    build_planning_mcp_server,
+)
+from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 
 OPENCODE_HOSTNAME = "192.168.50.166"
-OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
+OPENCODE_SERVER_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 JEEVES_ACCEPTANCE_MCP_NAME = "acceptance"
 
 
@@ -85,7 +96,7 @@ def build_opencode_environment(
 def build_opencode_server_command() -> list[str]:
     return [
         "opencode",
-        "web",
+        "serve",
         "--hostname",
         OPENCODE_HOSTNAME,
         "--port",
@@ -357,8 +368,8 @@ class OpenCodeResult(AgentResult):
 
 
 class OpenCodeServer:
-    def __init__(self, tmp_dir: Path) -> None:
-        self._output_file = tmp_dir / "opencode.server.output"
+    def __init__(self, tmp_dir: Path, server_context: AgentServerContext) -> None:
+        self._output_file = tmp_dir / f"opencode.{server_context}.server.output"
         self._ready = threading.Event()
         self._process: subprocess.Popen[str] | None = None
         self._reader_thread: threading.Thread | None = None
@@ -387,7 +398,7 @@ class OpenCodeServer:
 
         self.stop()
         die(
-            f"opencode web did not report a web URL; see {self._output_file}",
+            f"opencode serve did not report a server URL; see {self._output_file}",
             classification="backend_start_failed",
             artifact_paths=(self._output_file,),
         )
@@ -414,7 +425,7 @@ class OpenCodeServer:
                 output.flush()
 
                 if self.local_url is None:
-                    match = OPENCODE_WEB_URL_RE.search(strip_ansi(line))
+                    match = OPENCODE_SERVER_URL_RE.search(strip_ansi(line))
                     if match is not None:
                         self.local_url = match.group(0).rstrip("/")
                         self._ready.set()
@@ -760,6 +771,12 @@ class OpenCodeRunner:
             )
 
 
+@dataclass(frozen=True)
+class OpenCodeServerSlot:
+    server: OpenCodeServer
+    url: str
+
+
 class OpenCodeBackend:
     def __init__(
         self,
@@ -775,11 +792,13 @@ class OpenCodeBackend:
         self._tmp_dir = tmp_dir
         self._observer = observer
         self.observer = observer
-        self._server: OpenCodeServer | None = None
-        self._server_url: str | None = None
-        self._server_config_content: str | None = None
+        self._servers: dict[AgentServerContext, OpenCodeServerSlot] = {}
         self._acceptance_mcp_url: str | None = None
         self._planning_mcp_url: str | None = None
+        self._acceptance_mcp_service = RoutedAcceptanceStateService()
+        self._planning_mcp_service = RoutedPlanningStateService()
+        self._acceptance_mcp_runtime: LocalHttpMcpRuntime | None = None
+        self._planning_mcp_runtime: LocalHttpMcpRuntime | None = None
         self._active_runner: OpenCodeRunner | None = None
         self._cancel_requested = threading.Event()
 
@@ -792,22 +811,13 @@ class OpenCodeBackend:
     def run(self, request: AgentRequest) -> OpenCodeResult:
         if self._cancel_requested.is_set():
             raise KeyboardInterrupt
-        selected_model = request.model or self._opencode_config.model
-        server_url = self._ensure_server_url(model=selected_model)
+        server_url, server_started = self._ensure_server_url(request.server_context)
         if self._cancel_requested.is_set():
             raise KeyboardInterrupt
-        if not terminal_output_suppressed():
-            print(style(f"OpenCode web: {server_url}", MUTED), end="\n\n")
+        if server_started and not terminal_output_suppressed():
+            print(style(f"OpenCode server: {server_url}", MUTED), end="\n\n")
         if request.observer is None:
-            request = AgentRequest(
-                prompt=request.prompt,
-                report_prefixes=request.report_prefixes,
-                output_file=request.output_file,
-                model=request.model,
-                cwd=request.cwd,
-                timeline_event_recorder=request.timeline_event_recorder,
-                observer=self._observer,
-            )
+            request = replace(request, observer=self._observer)
         emit_observer_event(
             request.observer or NO_OP_HARNESS_OBSERVER,
             HarnessEvent(
@@ -819,16 +829,13 @@ class OpenCodeBackend:
                 artifact_paths=(request.output_file,),
             ),
         )
-        runner_kwargs = {"acceptance_mcp_url": self._acceptance_mcp_url}
-        if self._planning_mcp_url is not None:
-            runner_kwargs["planning_mcp_url"] = self._planning_mcp_url
         runner = OpenCodeRunner(
             self._runtime_config,
             self._opencode_config,
             self._log,
             request.output_file,
             server_url,
-            **runner_kwargs,
+            **self._runner_kwargs(request.server_context),
         )
         self._active_runner = runner
         try:
@@ -837,18 +844,15 @@ class OpenCodeBackend:
             self._active_runner = None
 
     def close(self) -> None:
-        if self._server is not None:
-            self._server.stop()
-            self._server = None
-            self._server_url = None
-            self._server_config_content = None
+        self._stop_servers()
+        self._stop_mcp_runtimes()
 
     def cancel(self) -> None:
         self._cancel_requested.set()
         if self._active_runner is not None:
             self._active_runner.cancel()
-        elif self._server is not None:
-            self._server.stop()
+        else:
+            self._stop_servers()
 
     def set_acceptance_mcp_url(self, acceptance_mcp_url: str | None) -> None:
         self._acceptance_mcp_url = acceptance_mcp_url
@@ -856,26 +860,87 @@ class OpenCodeBackend:
     def set_planning_mcp_url(self, planning_mcp_url: str | None) -> None:
         self._planning_mcp_url = planning_mcp_url
 
-    def _ensure_server_url(self, *, model: str) -> str:
-        env = build_opencode_environment(
-            model=model,
+    def set_acceptance_mcp_context(
+        self, manifest: RunManifest, issue_index: int
+    ) -> None:
+        self._acceptance_mcp_service.set_context(manifest, issue_index)
+        self._acceptance_mcp_url = self._ensure_acceptance_mcp_url()
+
+    def set_planning_mcp_context(
+        self, manifest: RunManifest, issue_index: int, issue_text: str
+    ) -> None:
+        self._planning_mcp_service.set_context(manifest, issue_index, issue_text)
+        self._planning_mcp_url = self._ensure_planning_mcp_url()
+
+    def _ensure_server_url(
+        self, server_context: AgentServerContext
+    ) -> tuple[str, bool]:
+        slot = self._servers.get(server_context)
+        if slot is not None:
+            return slot.url, False
+
+        server = OpenCodeServer(self._tmp_dir, server_context)
+        url = server.start(env=self._server_environment(server_context))
+        self._servers[server_context] = OpenCodeServerSlot(server=server, url=url)
+        self._log.line(f"OpenCode server ({server_context}): {url}")
+        return url, True
+
+    def _server_environment(self, server_context: AgentServerContext) -> dict[str, str]:
+        if server_context == "planning":
+            return build_opencode_environment(
+                model=self._opencode_config.model,
+                planning_mcp_url=self._planning_mcp_url,
+            )
+        return build_opencode_environment(
+            model=self._opencode_config.model,
             acceptance_mcp_url=self._acceptance_mcp_url,
-            planning_mcp_url=self._planning_mcp_url,
         )
-        config_content = env.get("OPENCODE_CONFIG_CONTENT")
-        if (
-            self._server_url is not None
-            and self._server_config_content == config_content
-        ):
-            return self._server_url
 
-        if self._server is not None:
-            self._server.stop()
-            self._server = None
-            self._server_url = None
+    def _runner_kwargs(
+        self, server_context: AgentServerContext
+    ) -> dict[str, str | None]:
+        if server_context == "planning":
+            return {"planning_mcp_url": self._planning_mcp_url}
+        return {"acceptance_mcp_url": self._acceptance_mcp_url}
 
-        self._server = OpenCodeServer(self._tmp_dir)
-        self._server_url = self._server.start(env=env)
-        self._server_config_content = config_content
-        self._log.line(f"OpenCode web: {self._server_url}")
-        return self._server_url
+    def _ensure_acceptance_mcp_url(self) -> str:
+        if self._acceptance_mcp_runtime is None:
+            runtime = LocalHttpMcpRuntime(
+                build_acceptance_mcp_server(self._acceptance_mcp_service)
+            )
+            runtime.start()
+            if runtime.url is None:
+                raise RuntimeError("acceptance MCP runtime did not report a URL")
+            self._acceptance_mcp_runtime = runtime
+            self._acceptance_mcp_url = runtime.url
+        if self._acceptance_mcp_url is None:
+            raise RuntimeError("acceptance MCP runtime did not report a URL")
+        return self._acceptance_mcp_url
+
+    def _ensure_planning_mcp_url(self) -> str:
+        if self._planning_mcp_runtime is None:
+            runtime = LocalHttpMcpRuntime(
+                build_planning_mcp_server(self._planning_mcp_service)
+            )
+            runtime.start()
+            if runtime.url is None:
+                raise RuntimeError("planning MCP runtime did not report a URL")
+            self._planning_mcp_runtime = runtime
+            self._planning_mcp_url = runtime.url
+        if self._planning_mcp_url is None:
+            raise RuntimeError("planning MCP runtime did not report a URL")
+        return self._planning_mcp_url
+
+    def _stop_servers(self) -> None:
+        slots = tuple(self._servers.values())
+        self._servers.clear()
+        for slot in slots:
+            slot.server.stop()
+
+    def _stop_mcp_runtimes(self) -> None:
+        runtimes = (self._acceptance_mcp_runtime, self._planning_mcp_runtime)
+        self._acceptance_mcp_runtime = None
+        self._planning_mcp_runtime = None
+        for runtime in runtimes:
+            if runtime is not None:
+                runtime.stop()

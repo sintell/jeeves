@@ -492,6 +492,11 @@ class ModelStageRunner:
                     issue_title=dispatch_context.issue_title,
                     stage_name=dispatch_context.stage_name,
                 ),
+                server_context=(
+                    "planning"
+                    if dispatch_context.stage_name == "planning"
+                    else "default"
+                ),
             )
         )
 
@@ -552,8 +557,11 @@ class PlanningStageRunner(ModelStageRunner):
                 encoding="utf-8"
             )
         )
+        set_planning_mcp_context = getattr(backend, "set_planning_mcp_context", None)
         set_planning_mcp_url = getattr(backend, "set_planning_mcp_url", None)
-        if not callable(set_planning_mcp_url):
+        if not callable(set_planning_mcp_context) and not callable(
+            set_planning_mcp_url
+        ):
             ManifestPlanningStateService(
                 dispatch_context.manifest,
                 dispatch_context.issue_index,
@@ -571,6 +579,18 @@ class PlanningStageRunner(ModelStageRunner):
                 usage=UsageTotals(),
                 elapsed_seconds=0.0,
             )
+        if callable(set_planning_mcp_context):
+            set_planning_mcp_context(
+                dispatch_context.manifest,
+                dispatch_context.issue_index,
+                issue_text,
+            )
+            return super().execute(
+                backend=backend,
+                prepared_run=prepared_run,
+                dispatch_context=dispatch_context,
+            )
+        assert callable(set_planning_mcp_url)
         with start_planning_mcp_runtime(
             dispatch_context.manifest,
             dispatch_context.issue_index,
