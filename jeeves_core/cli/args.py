@@ -142,6 +142,7 @@ def _stored_resume_parser(
     parser.add_argument("--max-run-cost", type=positive_float)
     parser.add_argument("--token-price-per-million", type=positive_float)
     parser.add_argument("--max-issue-cycles", type=positive_int, default=1)
+    parser.add_argument("--no-planning", action="store_true")
     parser.add_argument("--quality-gate", action="append", default=[])
     parser.add_argument("--quality-gates-file", type=Path)
     parser.add_argument("--redaction-pattern", action="append", default=[])
@@ -375,6 +376,7 @@ def _runtime_and_opencode_from_args(
     return (
         RuntimeConfig(
             max_issue_cycles=getattr(args, "max_issue_cycles", 1),
+            planning_enabled=not getattr(args, "no_planning", False),
             debug=args.debug,
             keep_temp=args.keep_temp,
             display_mode=args.display_mode,
@@ -558,6 +560,11 @@ def parse_args(argv: list[str] | None = None) -> Config:
             "maximum implementation/review cycles allowed for one selected issue; "
             "the first pass counts as cycle 1"
         ),
+    )
+    parser.add_argument(
+        "--no-planning",
+        action="store_true",
+        help="skip the planning stage and run implementation directly",
     )
     parser.add_argument(
         "--quality-gate",

@@ -766,6 +766,19 @@ def test_parse_args_reads_max_issue_cycles_separately_from_iterations() -> None:
 
     assert config.runtime.iterations is None
     assert config.runtime.max_issue_cycles == 4
+    assert config.runtime.planning_enabled is True
+
+
+def test_parse_args_supports_no_planning() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--no-planning",
+        ]
+    )
+
+    assert config.runtime.planning_enabled is False
 
 
 def test_public_config_supports_flat_constructor_without_iterations() -> None:

@@ -113,6 +113,7 @@ Common options:
 - `--model MODEL` to choose opencode model.
 - `--config PATH --provider NAME` to select one named provider definition.
 - `--max-issue-cycles N` to cap full implementation/review passes for one issue. First pass is cycle `1`.
+- `--no-planning` to skip the planning stage and start each issue at implementation.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
 - `--tui` or `--no-tui` to force interactive or plain output.

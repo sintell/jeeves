@@ -194,6 +194,7 @@ class JeevesJsonConfig:
 class RuntimeConfig:
     iterations: int | None = None
     max_issue_cycles: int = 1
+    planning_enabled: bool = True
     debug: bool = False
     keep_temp: bool = False
     display_mode: DisplayMode = "auto"
@@ -289,6 +290,7 @@ class Config:
         worktree_dir: Path | None = None,
         cleanup_worktree: bool = False,
         max_issue_cycles: int = 1,
+        planning_enabled: bool = True,
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -304,6 +306,7 @@ class Config:
                 or issues_dir is not None
                 or iterations is not None
                 or max_issue_cycles != 1
+                or planning_enabled is not True
                 or model is not None
                 or debug
                 or keep_temp
@@ -330,6 +333,7 @@ class Config:
             runtime = RuntimeConfig(
                 iterations=iterations,
                 max_issue_cycles=max_issue_cycles,
+                planning_enabled=planning_enabled,
                 debug=debug,
                 keep_temp=keep_temp,
                 display_mode=display_mode,

@@ -19,6 +19,7 @@ from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER, HarnessEvent
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.issue_work import local_issue_work_context
+from jeeves_core.execution.iteration import _stages_for_backend
 from jeeves_core.execution.loop import run_iteration
 from jeeves_core.execution.postconditions import PostconditionResult
 from jeeves_core.execution.quality_gates import InterruptedRunError
@@ -67,6 +68,32 @@ class CollectingObserver:
 
     def on_event(self, event: HarnessEvent) -> None:
         self.events.append(event)
+
+
+class PlanningCapableBackend:
+    def set_planning_mcp_url(self, _planning_mcp_url: str | None) -> None:
+        return None
+
+
+def test_runtime_no_planning_skips_planning_stage(tmp_path: Path) -> None:
+    issue_file = tmp_path / "126-issue.md"
+    issue_file.write_text("# Issue 126: No planning\n", encoding="utf-8")
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(iterations=1, planning_enabled=False),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    stage_names = [
+        stage.name for stage in _stages_for_backend(config, PlanningCapableBackend())
+    ]
+
+    assert stage_names == [
+        "implementation",
+        "quality_gates",
+        "review",
+        "commit",
+    ]
 
 
 def test_model_stage_runner_prepares_and_executes_request(tmp_path: Path) -> None:

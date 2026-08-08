@@ -699,7 +699,9 @@ def _stage_recovery_context(
     )
 
 
-def _stages_for_backend(backend: object) -> tuple[PipelineStage, ...]:
+def _stages_for_backend(config: Config, backend: object) -> tuple[PipelineStage, ...]:
+    if not config.runtime.planning_enabled:
+        return pipeline_stages()
     if callable(getattr(backend, "set_planning_mcp_url", None)):
         return pipeline_stages(include_planning=True)
     stages = pipeline_stages()
@@ -733,7 +735,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     issue = stage_context.issue.issue
     observer = stage_context.runtime.observer
     backend = stage_context.backend
-    stages = _stages_for_backend(backend)
+    stages = _stages_for_backend(config, backend)
     issue_text = context.issue_text
     issue_file = issue.issue_file
     issue_work_context = issue.issue_work_context
