@@ -474,10 +474,14 @@ class ModelStageRunner:
             isinstance(parsed_report, ImplementationReport)
             and parsed_report.commit is not None
         ):
-            try:
-                canonical_commit = context.resolve_commit(parsed_report.commit)
-            except Exception:
-                canonical_commit = None
+            reported_commit = parsed_report.commit.strip().strip("`")
+            if reported_commit == context.post_stage_commit:
+                canonical_commit = context.post_stage_commit
+            else:
+                try:
+                    canonical_commit = context.resolve_commit(parsed_report.commit)
+                except Exception:
+                    canonical_commit = None
         return StageRunResult(
             parsed_report=parsed_report,
             canonical_commit=canonical_commit,
@@ -725,12 +729,13 @@ def _implementation_postconditions(
 def _review_postconditions(
     context: StageRunContext, parsed_report: object
 ) -> list[PostconditionResult]:
+    review_report = cast(ReviewReport, parsed_report)
     issue_entry = context.manifest.selected_issues[context.issue_index]
     base_commit = issue_entry.get("base_commit")
-    if cast(ReviewReport, parsed_report).legacy_commit_field:
-        base_commit = issue_entry.get("implementation_commit")
+    if review_report.legacy_commit_field:
+        base_commit = context.pre_stage_commit
     return validate_review_postconditions(
-        cast(ReviewReport, parsed_report),
+        review_report,
         repository_root=context.manifest.execution_cwd,
         base_commit=base_commit if isinstance(base_commit, str) else None,
     )

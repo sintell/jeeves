@@ -109,6 +109,29 @@ def test_parse_implementation_report_returns_structured_fields() -> None:
     )
 
 
+def test_parse_implementation_report_treats_legacy_commit_as_work_summary() -> None:
+    report = "\n".join(
+        [
+            "Implemented issue: Example",
+            "Branch: feature/report-parser",
+            "Commit: not created (per instruction)",
+            "Quality gates: pytest",
+            "Assumptions: none",
+            "Follow-up: none",
+        ]
+    )
+
+    assert parse_implementation_report(report) == ImplementationReport(
+        issue_title="Example",
+        branch="feature/report-parser",
+        changed_files="not created (per instruction)",
+        quality_gates="pytest",
+        assumptions="none",
+        follow_up="none",
+        commit="not created (per instruction)",
+    )
+
+
 def test_parse_review_report_returns_structured_fields() -> None:
     report = "\n".join(
         [

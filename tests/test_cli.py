@@ -2660,6 +2660,7 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
+        canonical_commit="def456",
     )
     manifest.record_issue_state(issue_index, "implementation_done")
 
@@ -3533,6 +3534,7 @@ def test_validate_resume_plan_allows_owned_issue_file_dirty_for_review_follow_up
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
+        canonical_commit=head_commit,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
     review_prompt_path = artifact_dir / "iteration-001-review.prompt.md"
@@ -8279,6 +8281,7 @@ def test_run_loop_retries_pending_post_review_finalization_without_rerunning_rev
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
+        canonical_commit="abc123",
     )
     manifest.record_issue_state(issue_index, "implementation_done")
     review_prompt = tmp_path / "iteration-001-review.prompt.md"
@@ -16586,6 +16589,75 @@ def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
     assert issue_entry["selected_commit"] == "abc123abc123abc123abc123abc123abc123abcd"
     assert issue_entry["implementation_commit"] == implementation_commit
+
+
+def test_run_iteration_does_not_record_unresolved_implementation_commit_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    head_commit = "abc123abc123abc123abc123abc123abc123abcd"
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-46-commit-validation",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: head_commit
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.resolve_repository_commit",
+        lambda _root, commit: head_commit if commit == head_commit else None,
+    )
+    issue_file = tmp_path / "046-issue.md"
+    issue_text = (
+        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    backend = FakeBackend(
+        requests=[],
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Fix implementation commit report validation",
+                    "Branch: issue-46-commit-validation",
+                    "Commit: not created (per instruction)",
+                    "Quality gates: poetry run pytest",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Fix implementation commit report validation",
+                    f"Commit: {head_commit}",
+                    "Findings: none",
+                    "Review notes: none",
+                ]
+            ),
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        run_iteration(
+            config,
+            log,
+            tmp_path,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+        )
+
+    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    assert issue_entry["implementation_commit"] is None
+    assert issue_entry["implementation_work_summary"] == "not created (per instruction)"
 
 
 def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head(

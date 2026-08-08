@@ -1224,11 +1224,7 @@ class RunManifest:
         issue_entry["failure_message"] = failure_message
         if isinstance(parsed_report, ImplementationReport):
             issue_entry["implementation_branch"] = parsed_report.branch
-            issue_entry["implementation_commit"] = (
-                canonical_commit
-                if canonical_commit is not None
-                else parsed_report.commit
-            )
+            issue_entry["implementation_commit"] = canonical_commit
             issue_entry["implementation_work_summary"] = parsed_report.changed_files
         elif isinstance(parsed_report, ReviewReport):
             issue_entry["review_status"] = "completed"
