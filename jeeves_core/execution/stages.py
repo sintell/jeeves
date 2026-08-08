@@ -803,6 +803,9 @@ def _build_review_stage_prompt(
         dispatch_context.issue_work_context,
         issue_text,
         base_commit=base_commit or "",
+        recorded_quality_gates=_review_quality_gate_summary_lines(
+            dispatch_context.manifest, dispatch_context.issue_index
+        ),
         recovery_context=dispatch_context.recovery_context,
     )
 
@@ -988,6 +991,39 @@ def _manifest_recorded_path(manifest: RunManifest, value: object) -> Path | None
         return None
     path = Path(value)
     return path if path.is_absolute() else manifest.artifact_dir / path
+
+
+def _review_quality_gate_summary_lines(
+    manifest: RunManifest, issue_index: int
+) -> tuple[str, ...]:
+    cycle_number = manifest.issue_current_cycle(issue_index)
+    lines: list[str] = []
+    for result in manifest.quality_gate_results(issue_index):
+        if result.get("cycle_number", 1) != cycle_number:
+            continue
+        command = str(result.get("command") or "<unknown>")
+        status = str(result.get("status") or "unknown")
+        exit_code = result.get("exit_code")
+        exit_text = str(exit_code) if isinstance(exit_code, int | float) else "unknown"
+        elapsed_seconds = result.get("elapsed_time_seconds")
+        elapsed_text = (
+            f"{float(elapsed_seconds):.2f}s"
+            if isinstance(elapsed_seconds, int | float)
+            else "unknown"
+        )
+        artifact_bits: list[str] = []
+        stdout_path = result.get("stdout_path")
+        stderr_path = result.get("stderr_path")
+        if isinstance(stdout_path, str) and stdout_path:
+            artifact_bits.append(f"stdout={stdout_path}")
+        if isinstance(stderr_path, str) and stderr_path:
+            artifact_bits.append(f"stderr={stderr_path}")
+        artifacts_text = ", ".join(artifact_bits) if artifact_bits else "none"
+        lines.append(
+            f"`{command}` status={status} exit={exit_text} "
+            f"elapsed={elapsed_text} artifacts={artifacts_text}"
+        )
+    return tuple(lines)
 
 
 def _failed_quality_gate_result(

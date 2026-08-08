@@ -18,6 +18,7 @@ from jeeves_core.execution.agent.opencode import (
     OpenCodeRunner,
     PtyProcessSession,
     RunCollector,
+    _review_forbidden_bash_command,
     build_opencode_command,
     build_opencode_config_content,
     build_opencode_environment,
@@ -1495,6 +1496,117 @@ def test_runner_skips_live_budget_stop_when_no_limit_exceeded(
         "allowed",
         "allowed",
     ]
+
+
+def test_review_forbidden_bash_command_matches_configured_quality_gate() -> None:
+    event = opencode_module.parse_opencode_event(
+        "{"
+        '"type":"tool_use","part":{"type":"tool_use","tool":"bash",'
+        '"state":{"input":{"command":"poetry run pytest"}}}'
+        "}\n"
+    )
+
+    assert event is not None
+    assert _review_forbidden_bash_command(event, ("poetry run pytest",)) == (
+        "configured quality-gate command"
+    )
+
+
+def test_review_forbidden_bash_command_matches_common_full_gate_command() -> None:
+    event = opencode_module.parse_opencode_event(
+        "{"
+        '"type":"tool_use","part":{"type":"tool_use","tool":"bash",'
+        '"state":{"input":{"command":"pytest tests/test_prompts.py"}}}'
+        "}\n"
+    )
+
+    assert event is not None
+    assert _review_forbidden_bash_command(event, ()) == (
+        "common full quality-gate command"
+    )
+
+
+def test_review_forbidden_bash_command_allows_git_and_context_commands() -> None:
+    allowed_commands = (
+        "git diff --stat",
+        "git status --short --branch",
+        "git log --oneline -10",
+    )
+
+    for command in allowed_commands:
+        event = opencode_module.parse_opencode_event(
+            json.dumps(
+                {
+                    "type": "tool_use",
+                    "part": {
+                        "type": "tool_use",
+                        "tool": "bash",
+                        "state": {"input": {"command": command}},
+                    },
+                }
+            )
+            + "\n"
+        )
+        assert event is not None
+        assert _review_forbidden_bash_command(event, ("poetry run pytest",)) is None
+
+
+def test_runner_stops_review_when_model_invokes_forbidden_quality_gate_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observer = CollectingObserver()
+    session = FakeStreamingSession(
+        (
+            "{"
+            '"type":"tool_use","part":{"type":"tool_use","tool":"bash",'
+            '"state":{"input":{"command":"poetry run pytest"}}}'
+            "}\n",
+        )
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+                quality_gates=("poetry run pytest",),
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(JeevesExit) as excinfo:
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Reviewed issue",),
+                    output_file=tmp_path / "output.log",
+                    observer=observer,
+                    live_budget=LiveBudgetContext(
+                        budgets=BudgetConfig(),
+                        prior_run_usage=UsageTotals(),
+                        record_budget_check=lambda _decision: None,
+                        issue_title="Forbid review from rerunning quality gates",
+                        stage_name="review",
+                    ),
+                )
+            )
+
+    assert excinfo.value.details.classification == "validation_failed"
+    assert (
+        excinfo.value.details.message
+        == "review invoked forbidden configured quality-gate command: poetry run pytest"
+    )
+    assert session.stop_calls == 1
+    assert session.closed is True
+    assert observer.events[-1].event_type == "backend_completed"
+    assert observer.events[-1].status == "failed"
 
 
 def test_runner_routes_debug_header_through_observer_when_terminal_output_is_suppressed(

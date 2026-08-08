@@ -6,6 +6,9 @@ This is the newest allowed review base. Review exactly `git diff {{ base_commit 
 Do not use HEAD, merge-base, main, parent commits, previous feature commits, or any inferred commit as the review base.
 {{ update_instruction }}
 Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code.
+Do not run tests, lint, typecheck, builds, format checks, formatters, package installation commands, or configured quality-gate commands during review.
+Trust passed harness quality gates as authoritative. If required gates are missing or unconfigured, report that process gap instead of running them yourself.
+If you need repository context, use diff and inspection commands only, such as `git diff`, `git status`, `git log`, `grep`, and targeted reads.
 Read harness-owned acceptance state with `acceptance_list` or `acceptance_summary` before substantial review work starts.
 Use acceptance MCP tools as authoritative checklist: mirror every still-open criterion into `todowrite` before substantial review work starts, and mark each todo completed only when that exact criterion has actually been handled.
 Report high and medium priority issues by creating new review follow-up criteria through `acceptance_add`, not by relying on markdown-only unchecked bullets.
@@ -14,6 +17,12 @@ Each added criterion must be a directly actionable review note; if local markdow
 Do not add low priority issues, nits, style-only comments, or praise as acceptance criteria.
 Update only human-readable history in markdown, such as short gist in issue Results field.
 If there are no high or medium priority issues, add 'Review notes: none' to Results and add no acceptance criteria.
+{%- if recorded_quality_gates %}
+Recorded harness quality gates from current cycle:
+{% for gate_line in recorded_quality_gates %}
+- {{ gate_line }}
+{% endfor %}
+{%- endif %}
 {% include "_issue_work_context.md.j2" -%}
 {% if remote_provider_rules %}
 {% include "_remote_provider_rules.md.j2" -%}

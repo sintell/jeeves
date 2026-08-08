@@ -40,6 +40,27 @@ def event_tool_status(event: OpenCodeEvent) -> str:
     return str(state.get("status") or "")
 
 
+def event_bash_command(event: OpenCodeEvent) -> str:
+    if event.event_type != "tool_use" or event_tool(event) != "bash":
+        return ""
+
+    state = _mapping_value(event.part.get("state"))
+    candidate_mappings = (
+        event.part,
+        _mapping_value(event.part.get("input")),
+        _mapping_value(event.part.get("arguments")),
+        _mapping_value(event.part.get("payload")),
+        state,
+        _mapping_value(state.get("input")),
+        _mapping_value(state.get("metadata")),
+    )
+    for mapping in candidate_mappings:
+        command = mapping.get("command")
+        if isinstance(command, str) and command:
+            return command
+    return ""
+
+
 def _mapping_value(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 

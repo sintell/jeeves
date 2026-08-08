@@ -111,6 +111,21 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
             "diff and relevant surrounding code."
         ),
         (
+            "Do not run tests, lint, typecheck, builds, format checks, "
+            "formatters, package installation commands, or configured "
+            "quality-gate commands during review."
+        ),
+        (
+            "Trust passed harness quality gates as authoritative. If required "
+            "gates are missing or unconfigured, report that process gap "
+            "instead of running them yourself."
+        ),
+        (
+            "If you need repository context, use diff and inspection commands "
+            "only, such as `git diff`, `git status`, `git log`, `grep`, and "
+            "targeted reads."
+        ),
+        (
             "Read harness-owned acceptance state with `acceptance_list` or "
             "`acceptance_summary` before substantial review work starts."
         ),
@@ -170,6 +185,29 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
 
     assert prompt == "\n".join(expected_lines)
     assert REVIEW_REPORT_PREFIXES == ("Reviewed issue",)
+
+
+def test_build_review_prompt_includes_recorded_quality_gate_summary_when_available(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "issues.md"
+
+    prompt = build_review_prompt(
+        local_issue_work_context(issue_file),
+        "# Issue 7: Prompt split\n",
+        base_commit="abc123",
+        recorded_quality_gates=(
+            "`poetry run pytest` status=completed exit=0 elapsed=12.30s "
+            "artifacts=stdout=.jeeves/stdout.log, stderr=.jeeves/stderr.log",
+        ),
+    )
+
+    assert "Recorded harness quality gates from current cycle:" in prompt
+    assert (
+        "- `poetry run pytest` status=completed exit=0 elapsed=12.30s "
+        "artifacts=stdout=.jeeves/stdout.log, stderr=.jeeves/stderr.log"
+        in prompt
+    )
 
 
 def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> None:

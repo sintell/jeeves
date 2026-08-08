@@ -7,6 +7,7 @@ from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.agent.events import (
     OpenCodeEvent,
     describe_opencode_output_line,
+    event_bash_command,
     event_live_message,
     event_openai_phase,
     event_part_type,
@@ -98,6 +99,20 @@ def test_event_accessors_read_tool_title_and_openai_phase() -> None:
     assert event_tool(event) == "bash"
     assert event_title(event) == "Run tests"
     assert event_openai_phase(event) == "reasoning"
+
+
+def test_event_bash_command_reads_state_input_command() -> None:
+    event = OpenCodeEvent(
+        event_type="tool_use",
+        part={
+            "type": "tool_use",
+            "tool": "bash",
+            "state": {"input": {"command": "git diff --stat"}},
+        },
+        json_line="{}",
+    )
+
+    assert event_bash_command(event) == "git diff --stat"
 
 
 def test_event_todos_normalizes_todowrite_payload_from_structured_input() -> None:

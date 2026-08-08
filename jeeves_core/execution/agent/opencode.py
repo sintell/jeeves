@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -37,7 +38,9 @@ from jeeves_core.execution.acceptance_mcp import (
     build_acceptance_mcp_server,
 )
 from jeeves_core.execution.agent.events import (
+    OpenCodeEvent,
     describe_opencode_output_line,
+    event_bash_command,
     event_live_message,
     event_report,
     event_step_reason,
@@ -73,6 +76,85 @@ JEEVES_ACCEPTANCE_MCP_NAME = "acceptance"
 @dataclass(frozen=True)
 class LiveBudgetFailure:
     details: FailureDetails
+
+
+REVIEW_FORBIDDEN_COMMAND_SPLIT_RE = re.compile(r"(?:&&|\|\||;)")
+REVIEW_COMMON_QUALITY_GATE_PREFIXES = (
+    "pytest",
+    "poetry run pytest",
+    "ruff",
+    "poetry run ruff",
+    "mypy",
+    "poetry run mypy",
+    "npm test",
+    "npm run test",
+    "npm run build",
+    "pnpm test",
+    "pnpm run test",
+    "pnpm run build",
+    "yarn test",
+    "yarn build",
+    "poetry install",
+    "pip install",
+    "python -m pip install",
+    "uv pip install",
+    "npm install",
+    "pnpm install",
+    "yarn install",
+    "bun install",
+)
+
+
+def _normalize_command_text(command: str) -> str:
+    return " ".join(command.split())
+
+
+def _command_segments(command: str) -> tuple[str, ...]:
+    return tuple(
+        segment
+        for segment in (
+            _normalize_command_text(piece).lower()
+            for piece in REVIEW_FORBIDDEN_COMMAND_SPLIT_RE.split(command)
+        )
+        if segment
+    )
+
+
+def _matches_command_prefix(command: str, prefix: str) -> bool:
+    return command == prefix or command.startswith(f"{prefix} ")
+
+
+def _review_forbidden_bash_command(
+    event: object, configured_quality_gates: tuple[str, ...]
+) -> str | None:
+    if not isinstance(event, OpenCodeEvent):
+        return None
+    command = event_bash_command(event)
+    if not command:
+        return None
+
+    segments = _command_segments(command)
+    if not segments:
+        return None
+
+    configured_segments = {
+        _normalize_command_text(gate).lower()
+        for gate in configured_quality_gates
+        if gate.strip()
+    }
+    for segment in segments:
+        if segment in configured_segments:
+            return "configured quality-gate command"
+
+        try:
+            argv = shlex.split(segment)
+        except ValueError:
+            argv = []
+        normalized_segment = " ".join(argv).lower() if argv else segment
+        for prefix in REVIEW_COMMON_QUALITY_GATE_PREFIXES:
+            if _matches_command_prefix(normalized_segment, prefix):
+                return "common full quality-gate command"
+    return None
 
 
 def build_opencode_environment(
@@ -172,6 +254,7 @@ class RunCollector:
     timeline_event_recorder: Callable[[str, dict[str, object]], None] | None = None
     observer: HarnessObserver = NO_OP_HARNESS_OBSERVER
     event_callback: Callable[[HarnessEvent], None] | None = None
+    tool_use_guard: Callable[[OpenCodeEvent], FailureDetails | None] | None = None
     usage: UsageTotals = field(default_factory=UsageTotals)
     report: str | None = None
     live_messages: list[str] = field(default_factory=list)
@@ -200,6 +283,11 @@ class RunCollector:
         if self.timeline_event_recorder is not None:
             for event_type, payload in timeline_entries_for_event(event):
                 self.timeline_event_recorder(event_type, payload)
+
+        if event.event_type == "tool_use" and self.tool_use_guard is not None:
+            failure = self.tool_use_guard(event)
+            if failure is not None:
+                return
 
         report = event_report(event, self.report_prefixes)
         live_message = event_live_message(event)
@@ -477,6 +565,7 @@ class OpenCodeRunner:
         self._cancel_requested.clear()
         selected_model = request.model or self._opencode_config.model
         live_budget_failure: LiveBudgetFailure | None = None
+        review_command_failure: FailureDetails | None = None
 
         def handle_collector_event(event: HarnessEvent) -> None:
             nonlocal live_budget_failure
@@ -517,6 +606,33 @@ class OpenCodeRunner:
                     self._active_session.stop()
                 return
 
+        def review_tool_use_guard(event: OpenCodeEvent) -> FailureDetails | None:
+            nonlocal review_command_failure
+            stage_name = request.live_budget.stage_name if request.live_budget else None
+            if stage_name != "review" or review_command_failure is not None:
+                return None
+            reason = _review_forbidden_bash_command(
+                event,
+                self._runtime_config.quality_gates,
+            )
+            if reason is None:
+                return None
+            command = event_bash_command(event) or "<unknown>"
+            review_command_failure = FailureDetails(
+                classification="validation_failed",
+                message=f"review invoked forbidden {reason}: {command}",
+                issue_title=(
+                    request.live_budget.issue_title
+                    if request.live_budget
+                    else None
+                ),
+                stage=stage_name,
+                artifact_paths=(request.output_file,),
+            )
+            if self._active_session is not None:
+                self._active_session.stop()
+            return review_command_failure
+
         with LiveMessageRenderer() as live_renderer:
             collector = RunCollector(
                 log=self._log,
@@ -526,6 +642,7 @@ class OpenCodeRunner:
                 timeline_event_recorder=request.timeline_event_recorder,
                 observer=request.observer or NO_OP_HARNESS_OBSERVER,
                 event_callback=handle_collector_event,
+                tool_use_guard=review_tool_use_guard,
             )
             if self._runtime_config.debug:
                 self._print_debug_header(
@@ -542,6 +659,13 @@ class OpenCodeRunner:
                 self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
                 returncode = session.wait()
+                if review_command_failure is not None:
+                    raise self._failure_exit(
+                        details=review_command_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if live_budget_failure is not None:
                     raise self._live_budget_exit(
                         failure=live_budget_failure,
@@ -556,6 +680,13 @@ class OpenCodeRunner:
                     session.stop()
                 raise
             except Exception:
+                if review_command_failure is not None:
+                    raise self._failure_exit(
+                        details=review_command_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if live_budget_failure is not None:
                     raise self._live_budget_exit(
                         failure=live_budget_failure,
@@ -616,13 +747,28 @@ class OpenCodeRunner:
         returncode: int,
         elapsed_seconds: float,
     ) -> JeevesExit:
+        return self._failure_exit(
+            details=failure.details,
+            request=request,
+            returncode=returncode,
+            elapsed_seconds=elapsed_seconds,
+        )
+
+    def _failure_exit(
+        self,
+        *,
+        details: FailureDetails,
+        request: AgentRequest,
+        returncode: int,
+        elapsed_seconds: float,
+    ) -> JeevesExit:
         details = FailureDetails(
-            classification=failure.details.classification,
-            message=failure.details.message,
-            issue_title=failure.details.issue_title,
-            stage=failure.details.stage,
-            artifact_paths=failure.details.artifact_paths,
-            backend_usage=failure.details.backend_usage,
+            classification=details.classification,
+            message=details.message,
+            issue_title=details.issue_title,
+            stage=details.stage,
+            artifact_paths=details.artifact_paths,
+            backend_usage=details.backend_usage,
             backend_returncode=returncode,
             elapsed_seconds=elapsed_seconds,
         )
