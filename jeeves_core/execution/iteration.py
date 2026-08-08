@@ -854,11 +854,18 @@ def _quality_gate_feedback_recovery_context(
         for name in (
             "feedback",
             "checkpoints",
+            "gate_01_summary_md",
+            "gate_01_summary_json",
             "gate_01_stdout",
             "gate_01_stderr",
             "result",
         ):
             add_artifact(name, artifacts.get(name))
+    add_artifact(
+        "failed_gate_summary_markdown",
+        failed_result.get("summary_markdown_path"),
+    )
+    add_artifact("failed_gate_summary_json", failed_result.get("summary_json_path"))
     add_artifact("failed_gate_stdout", failed_result.get("stdout_path"))
     add_artifact("failed_gate_stderr", failed_result.get("stderr_path"))
 

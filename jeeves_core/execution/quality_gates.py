@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -16,6 +17,11 @@ from jeeves_core.core.errors import FailureDetails
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
+
+_SUMMARY_HEAD_BYTES = 32_768
+_SUMMARY_TAIL_BYTES = 32_768
+_SUMMARY_MAX_DIAGNOSTIC_LINES = 12
+_SUMMARY_MAX_DIAGNOSTIC_CHARS = 2_000
 
 
 @dataclass
@@ -85,6 +91,191 @@ def build_quality_gate_artifact_path(
     return (
         tmp_dir
         / artifact_name
+    )
+
+
+def _quality_gate_summary_name(gate_index: int, suffix: str) -> str:
+    return f"gate-{gate_index:02d}-summary.{suffix}"
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _read_output_sample(path: Path) -> tuple[str, bool]:
+    size = _file_size(path)
+    if size == 0:
+        return "", False
+    with path.open("rb") as handle:
+        if size <= (_SUMMARY_HEAD_BYTES + _SUMMARY_TAIL_BYTES):
+            return handle.read().decode("utf-8", errors="replace"), False
+        head = handle.read(_SUMMARY_HEAD_BYTES)
+        handle.seek(max(size - _SUMMARY_TAIL_BYTES, 0))
+        tail = handle.read(_SUMMARY_TAIL_BYTES)
+    text = head.decode("utf-8", errors="replace")
+    text += "\n... truncated ...\n"
+    text += tail.decode("utf-8", errors="replace")
+    return text, True
+
+
+def _interesting_diagnostic_lines(
+    text: str, *, prefer_generic_tail: bool
+) -> tuple[str, list[str]]:
+    lines = [line.rstrip() for line in text.splitlines()]
+    non_empty_lines = [line for line in lines if line.strip()]
+    if not non_empty_lines:
+        return "empty", []
+
+    patterns: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
+        (
+            "pytest",
+            (
+                re.compile(r"^FAILED .*::.* - "),
+                re.compile(r"^FAILED "),
+                re.compile(r"^ERROR "),
+                re.compile(r"^E\s+"),
+                re.compile(r"AssertionError"),
+                re.compile(r"^Traceback \(most recent call last\):$"),
+                re.compile(r"^=+ FAILURES =+$"),
+                re.compile(r"^=+ short test summary info =+$"),
+            ),
+        ),
+        (
+            "lint_or_typecheck",
+            (
+                re.compile(r"^[^\s].*:\d+(?::\d+)?:\s+(error|note|warning):", re.I),
+                re.compile(r"^[^\s].*:\d+(?::\d+)?:\s+[A-Z]\d+\s+"),
+                re.compile(r"^Found \d+ error"),
+                re.compile(r"^error\[.*\]:"),
+                re.compile(r"^\w\d{3} "),
+            ),
+        ),
+        (
+            "generic_failure",
+            (
+                re.compile(r"error", re.I),
+                re.compile(r"exception", re.I),
+                re.compile(r"failed", re.I),
+            ),
+        ),
+    )
+
+    for strategy, strategy_patterns in patterns:
+        matches: list[str] = []
+        for index, line in enumerate(non_empty_lines):
+            if any(pattern.search(line) for pattern in strategy_patterns):
+                if line not in matches:
+                    matches.append(line)
+                if (
+                    index + 1 < len(non_empty_lines)
+                    and non_empty_lines[index + 1] not in matches
+                ):
+                    matches.append(non_empty_lines[index + 1])
+            if len(matches) >= _SUMMARY_MAX_DIAGNOSTIC_LINES:
+                break
+        if matches:
+            return strategy, matches[:_SUMMARY_MAX_DIAGNOSTIC_LINES]
+
+    tail_lines = non_empty_lines[-_SUMMARY_MAX_DIAGNOSTIC_LINES :]
+    if prefer_generic_tail:
+        return "generic_tail", tail_lines
+    return "success_tail", tail_lines[:3]
+
+
+def build_quality_gate_summary(
+    *,
+    command: str,
+    status: str,
+    exit_code: int,
+    elapsed_seconds: float,
+    stdout_path: Path,
+    stderr_path: Path,
+) -> dict[str, object]:
+    stdout_text, stdout_truncated = _read_output_sample(stdout_path)
+    stderr_text, stderr_truncated = _read_output_sample(stderr_path)
+    prefer_generic_tail = status != "completed"
+    strategy, excerpt_lines = _interesting_diagnostic_lines(
+        "\n".join(part for part in (stderr_text, stdout_text) if part),
+        prefer_generic_tail=prefer_generic_tail,
+    )
+    diagnostic_text = "\n".join(excerpt_lines)
+    diagnostic_truncated = False
+    if len(diagnostic_text) > _SUMMARY_MAX_DIAGNOSTIC_CHARS:
+        truncated_text = diagnostic_text[: _SUMMARY_MAX_DIAGNOSTIC_CHARS].rstrip()
+        excerpt_lines = truncated_text.splitlines()
+        diagnostic_truncated = True
+    return {
+        "command": command,
+        "status": status,
+        "exit_code": exit_code,
+        "elapsed_seconds": round(elapsed_seconds, 4),
+        "stdout_path": str(stdout_path),
+        "stderr_path": str(stderr_path),
+        "stdout_size_bytes": _file_size(stdout_path),
+        "stderr_size_bytes": _file_size(stderr_path),
+        "diagnostic_excerpt_strategy": strategy,
+        "diagnostic_excerpt_lines": excerpt_lines,
+        "diagnostic_excerpt_truncated": (
+            diagnostic_truncated or stdout_truncated or stderr_truncated
+        ),
+        "stdout_sample_truncated": stdout_truncated,
+        "stderr_sample_truncated": stderr_truncated,
+    }
+
+
+def render_quality_gate_summary_markdown(summary: dict[str, object]) -> str:
+    excerpt_lines = summary.get("diagnostic_excerpt_lines")
+    excerpt = excerpt_lines if isinstance(excerpt_lines, list) else []
+    diagnostic_strategy = summary.get("diagnostic_excerpt_strategy")
+    elapsed_value = summary.get("elapsed_seconds")
+    elapsed_seconds = (
+        float(elapsed_value) if isinstance(elapsed_value, int | float) else 0.0
+    )
+    stdout_path = summary.get("stdout_path")
+    stderr_path = summary.get("stderr_path")
+    stdout_size = summary.get("stdout_size_bytes")
+    stderr_size = summary.get("stderr_size_bytes")
+    excerpt_block = "- Diagnostic excerpt: none"
+    if excerpt:
+        excerpt_text = "\n".join(
+            str(line) for line in excerpt if isinstance(line, str) and line.strip()
+        )
+        if excerpt_text:
+            excerpt_block = "\n".join(
+                [
+                    f"- Diagnostic strategy: {diagnostic_strategy}",
+                    "- Diagnostic excerpt:",
+                    "```text",
+                    excerpt_text,
+                    "```",
+                ]
+            )
+    notes: list[str] = []
+    if summary.get("stdout_sample_truncated"):
+        notes.append("stdout sampled with truncation")
+    if summary.get("stderr_sample_truncated"):
+        notes.append("stderr sampled with truncation")
+    if summary.get("diagnostic_excerpt_truncated") and not notes:
+        notes.append("diagnostic excerpt truncated")
+    notes_text = "; ".join(notes) if notes else "none"
+    return "\n".join(
+        [
+            "# Quality Gate Summary",
+            "",
+            f"- Command: `{summary.get('command')}`",
+            f"- Status: {summary.get('status')}",
+            f"- Exit code: {summary.get('exit_code')}",
+            f"- Elapsed seconds: {elapsed_seconds:.2f}",
+            f"- Stdout: {stdout_path} ({stdout_size} bytes)",
+            f"- Stderr: {stderr_path} ({stderr_size} bytes)",
+            f"- Notes: {notes_text}",
+            "",
+            excerpt_block,
+            "",
+        ]
     )
 
 
@@ -209,6 +400,8 @@ def _quality_gate_feedback_text(
     elapsed_seconds: float,
     stdout_path: Path,
     stderr_path: Path,
+    summary_json_path: Path,
+    summary_markdown_path: Path,
 ) -> str:
     return "\n".join(
         [
@@ -217,11 +410,13 @@ def _quality_gate_feedback_text(
             f"- Command: `{command}`",
             f"- Exit code: {returncode}",
             f"- Elapsed seconds: {elapsed_seconds:.2f}",
+            f"- Summary: {summary_markdown_path}",
+            f"- Summary JSON: {summary_json_path}",
             f"- Stdout: {stdout_path}",
             f"- Stderr: {stderr_path}",
             "",
-            "Inspect the stdout/stderr artifacts and fix the implementation before "
-            "rerunning quality gates.",
+            "Read summary first. Inspect stdout/stderr only with targeted reads when "
+            "summary is not enough. Fix implementation before rerunning quality gates.",
             "",
         ]
     )
@@ -354,12 +549,30 @@ def run_quality_gates(
             interruption_is_teardown_caused=interruption_is_teardown_caused,
         )
         status = "completed" if returncode == 0 else "failed"
+        summary = build_quality_gate_summary(
+            command=command,
+            status=status,
+            exit_code=returncode,
+            elapsed_seconds=elapsed_seconds,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+        )
+        summary_json_path = quality_gate_store.write_json(
+            _quality_gate_summary_name(gate_index, "json"), summary, atomic=True
+        )
+        summary_markdown_path = quality_gate_store.write_text(
+            _quality_gate_summary_name(gate_index, "md"),
+            render_quality_gate_summary_markdown(summary),
+            atomic=True,
+        )
         manifest.record_quality_gate_result(
             issue_index,
             cycle_number=cycle_number,
             command=command,
             stdout_path=stdout_path,
             stderr_path=stderr_path,
+            summary_json_path=summary_json_path,
+            summary_markdown_path=summary_markdown_path,
             exit_code=returncode,
             elapsed_seconds=elapsed_seconds,
             status=status,
@@ -380,6 +593,8 @@ def run_quality_gates(
                     elapsed_seconds=elapsed_seconds,
                     stdout_path=stdout_path,
                     stderr_path=stderr_path,
+                    summary_json_path=summary_json_path,
+                    summary_markdown_path=summary_markdown_path,
                 ),
                 atomic=True,
             )

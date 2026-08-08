@@ -1491,35 +1491,47 @@ class RunManifest:
         command: str,
         stdout_path: Path,
         stderr_path: Path,
+        summary_json_path: Path | None = None,
+        summary_markdown_path: Path | None = None,
         exit_code: int,
         elapsed_seconds: float,
         status: str,
     ) -> None:
-        self.quality_gate_results(issue_index).append(
-            {
-                "cycle_number": cycle_number,
-                "command": command,
-                "stdout_path": self._relative_path(stdout_path),
-                "stderr_path": self._relative_path(stderr_path),
-                "exit_code": exit_code,
-                "elapsed_time_seconds": elapsed_seconds,
-                "status": status,
-            }
-        )
+        result: dict[str, object] = {
+            "cycle_number": cycle_number,
+            "command": command,
+            "stdout_path": self._relative_path(stdout_path),
+            "stderr_path": self._relative_path(stderr_path),
+            "exit_code": exit_code,
+            "elapsed_time_seconds": elapsed_seconds,
+            "status": status,
+        }
+        if summary_json_path is not None:
+            result["summary_json_path"] = self._relative_path(summary_json_path)
+        if summary_markdown_path is not None:
+            result["summary_markdown_path"] = self._relative_path(summary_markdown_path)
+        self.quality_gate_results(issue_index).append(result)
         issue_entry = self._issue_entry(issue_index)
         self._sync_issue_entry_from_task(issue_entry)
+        payload = {
+            "validator": "quality_gate",
+            "cycle_number": cycle_number,
+            "command": command,
+            "stdout_path": self._relative_path(stdout_path),
+            "stderr_path": self._relative_path(stderr_path),
+            "exit_code": exit_code,
+            "elapsed_time_seconds": elapsed_seconds,
+            "status": status,
+        }
+        if summary_json_path is not None:
+            payload["summary_json_path"] = self._relative_path(summary_json_path)
+        if summary_markdown_path is not None:
+            payload["summary_markdown_path"] = self._relative_path(
+                summary_markdown_path
+            )
         self.emit_timeline_event(
             event_type="validation",
-            payload={
-                "validator": "quality_gate",
-                "cycle_number": cycle_number,
-                "command": command,
-                "stdout_path": self._relative_path(stdout_path),
-                "stderr_path": self._relative_path(stderr_path),
-                "exit_code": exit_code,
-                "elapsed_time_seconds": elapsed_seconds,
-                "status": status,
-            },
+            payload=payload,
             issue_index=issue_index,
             stage_name="quality_gates",
         )
@@ -1535,6 +1547,20 @@ class RunManifest:
             artifact_type="quality_gate_stderr",
             path=stderr_path,
         )
+        if summary_json_path is not None:
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name="quality_gates",
+                artifact_type="quality_gate_summary_json",
+                path=summary_json_path,
+            )
+        if summary_markdown_path is not None:
+            self._emit_artifact_event(
+                issue_index=issue_index,
+                stage_name="quality_gates",
+                artifact_type="quality_gate_summary_markdown",
+                path=summary_markdown_path,
+            )
         try:
             stage_entry = self._stage_entry(issue_index, "quality_gates")
         except KeyError:
@@ -1555,6 +1581,16 @@ class RunManifest:
                                 "status": status,
                                 "stderr_path": self._relative_path(stderr_path),
                                 "stdout_path": self._relative_path(stdout_path),
+                                "summary_json_path": (
+                                    self._relative_path(summary_json_path)
+                                    if summary_json_path is not None
+                                    else None
+                                ),
+                                "summary_markdown_path": (
+                                    self._relative_path(summary_markdown_path)
+                                    if summary_markdown_path is not None
+                                    else None
+                                ),
                             },
                             sort_keys=True,
                         )
@@ -1570,6 +1606,18 @@ class RunManifest:
                     artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_stderr",
                     artifact_path=stderr_path,
                 )
+                if summary_json_path is not None:
+                    self._record_stage_artifact(
+                        stage_entry=stage_entry,
+                        artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_summary_json",
+                        artifact_path=summary_json_path,
+                    )
+                if summary_markdown_path is not None:
+                    self._record_stage_artifact(
+                        stage_entry=stage_entry,
+                        artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_summary_md",
+                        artifact_path=summary_markdown_path,
+                    )
         self._write()
 
     def record_stage_start(

@@ -1012,8 +1012,11 @@ def _review_quality_gate_summary_lines(
             else "unknown"
         )
         artifact_bits: list[str] = []
+        summary_path = result.get("summary_markdown_path")
         stdout_path = result.get("stdout_path")
         stderr_path = result.get("stderr_path")
+        if isinstance(summary_path, str) and summary_path:
+            artifact_bits.append(f"summary={summary_path}")
         if isinstance(stdout_path, str) and stdout_path:
             artifact_bits.append(f"stdout={stdout_path}")
         if isinstance(stderr_path, str) and stderr_path:
@@ -1063,6 +1066,10 @@ def _quality_gate_failure_artifacts(
             feedback_path = _manifest_recorded_path(manifest, artifacts.get("feedback"))
             if feedback_path is not None:
                 paths.append(feedback_path)
+    for field_name in ("summary_markdown_path", "summary_json_path"):
+        path = _manifest_recorded_path(manifest, result.get(field_name))
+        if path is not None:
+            paths.append(path)
     for field_name in ("stdout_path", "stderr_path"):
         path = _manifest_recorded_path(manifest, result.get(field_name))
         if path is not None:

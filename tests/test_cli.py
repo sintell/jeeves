@@ -6964,7 +6964,12 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     assert "Recovery context for rerun" in second_prompt
     assert "- Stage: quality_gates" in second_prompt
     assert "feedback.md" in second_prompt
+    assert "failed_gate_summary_markdown" in second_prompt
     assert "failed_gate_stdout" in second_prompt
+    assert (
+        "Inspect prior summary artifacts first before raw logs or raw model output."
+        in second_prompt
+    )
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
@@ -7053,6 +7058,7 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
         )
 
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
+    quality_gate_results = issue_entry["quality_gates"]
     quality_gate_stages = [
         stage
         for stage in issue_entry["stages"]
@@ -7061,6 +7067,12 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
 
     assert gate_events == ["poetry run pytest", "poetry run pytest"]
     assert len(quality_gate_stages) == 2
+    assert [result["summary_markdown_path"] for result in quality_gate_results] == [
+        relative_stage_attempt_artifact(1, "quality-gates", "gate-01-summary.md"),
+        relative_stage_attempt_artifact(
+            1, "quality-gates", "gate-01-summary.md", attempt_number=2
+        ),
+    ]
     assert [stage["cycle_number"] for stage in quality_gate_stages] == [1, 2]
     assert [stage["attempt_number"] for stage in quality_gate_stages] == [1, 2]
     assert quality_gate_stages[0]["attempt_dir"] == "iteration-001-quality-gates"
@@ -7082,6 +7094,12 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
         "recovery": relative_stage_attempt_artifact(1, "quality-gates", "recovery.md"),
         "gate_01_stdout": "iteration-001-quality-gate-01.stdout",
         "gate_01_stderr": "iteration-001-quality-gate-01.stderr",
+        "gate_01_summary_json": relative_stage_attempt_artifact(
+            1, "quality-gates", "gate-01-summary.json"
+        ),
+        "gate_01_summary_md": relative_stage_attempt_artifact(
+            1, "quality-gates", "gate-01-summary.md"
+        ),
         "result": relative_stage_attempt_artifact(1, "quality-gates", "result.json"),
     }
     assert quality_gate_stages[1]["artifacts"] == {
@@ -7096,6 +7114,12 @@ def test_quality_gates_create_fresh_stage_attempt_for_new_issue_cycle(
         ),
         "gate_02_stdout": "iteration-001-quality-gate-attempt-02-01.stdout",
         "gate_02_stderr": "iteration-001-quality-gate-attempt-02-01.stderr",
+        "gate_02_summary_json": relative_stage_attempt_artifact(
+            1, "quality-gates", "gate-01-summary.json", attempt_number=2
+        ),
+        "gate_02_summary_md": relative_stage_attempt_artifact(
+            1, "quality-gates", "gate-01-summary.md", attempt_number=2
+        ),
         "result": relative_stage_attempt_artifact(
             1, "quality-gates", "result.json", attempt_number=2
         ),
