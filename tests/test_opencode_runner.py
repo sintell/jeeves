@@ -171,7 +171,7 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
         [
             "Implemented issue: Clean up runner process lifecycle",
             "Branch: test",
-            "Commit: abc123",
+            "Changed files: abc123",
             "Quality gates: pytest",
             "Assumptions: none",
             "Follow-up: none",
@@ -230,7 +230,7 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
     assert collector.report == (
         "Implemented issue: Clean up runner process lifecycle\n"
         "Branch: test\n"
-        "Commit: abc123\n"
+        "Changed files: abc123\n"
         "Quality gates: pytest\n"
         "Assumptions: none\n"
         "Follow-up: none"
@@ -271,7 +271,7 @@ def test_run_collector_tracks_report_live_messages_usage_and_logs(
         "[text]\n"
         "Implemented issue: Clean up runner process lifecycle\n"
         "Branch: test\n"
-        "Commit: abc123\n"
+        "Changed files: abc123\n"
         "Quality gates: pytest\n"
         "Assumptions: none\n"
         "Follow-up: none\n"
@@ -885,7 +885,7 @@ def test_runner_emits_backend_completion_event(
             on_line(
                 '{"type":"text","part":{"type":"text",'
                 '"text":"Implemented issue: Done\\nBranch: test\\n'
-                "Commit: abc123\\nQuality gates: pytest\\n"
+                "Changed files: abc123\\nQuality gates: pytest\\n"
                 'Assumptions: none\\nFollow-up: none"}}\n'
             )
             on_line(

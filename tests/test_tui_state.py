@@ -883,7 +883,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
                                         "harness runtime"
                                     ),
                                     "Branch: issue-45-tui-runtime",
-                                    "Commit: abc123",
+                                    "Changed files: abc123",
                                     "Quality gates: none",
                                     "Assumptions: none",
                                     "Follow-up: none",
@@ -2508,7 +2508,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
                 [
                     "Implemented issue: Add TUI session state store",
                     "Branch: issue-40-tui-state-store",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: pytest, ruff, mypy",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -2571,7 +2571,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
             message="\n".join(
                 [
                     "Reviewed issue: Add TUI session state store",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -2623,7 +2623,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
         [
             "Implemented issue: Add TUI session state store",
             "Branch: issue-40-tui-state-store",
-            "Commit: abc123",
+            "Changed files: abc123",
             "Quality gates: pytest, ruff, mypy",
             "Assumptions: none",
             "Follow-up: none",
@@ -2632,7 +2632,7 @@ def test_store_reduces_completed_task_reports_usage_and_bounded_logs() -> None:
     assert task.review_report_text == "\n".join(
         [
             "Reviewed issue: Add TUI session state store",
-            "Commit: abc123",
+            "Base commit: abc123",
             "Findings: none",
             "Review notes: none",
         ]
@@ -3409,7 +3409,7 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
                 [
                     "Implemented issue: Add TUI session state store",
                     "Branch: issue-40-tui-state-store",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: pytest, ruff, mypy",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -3436,7 +3436,7 @@ def test_store_preserves_persisted_backend_result_on_interrupted_stage_resume() 
         [
             "Implemented issue: Add TUI session state store",
             "Branch: issue-40-tui-state-store",
-            "Commit: abc123",
+            "Changed files: abc123",
             "Quality gates: pytest, ruff, mypy",
             "Assumptions: none",
             "Follow-up: none",
@@ -3503,7 +3503,7 @@ def test_store_restores_review_report_from_persisted_backend_result_on_resume() 
             final_report_text="\n".join(
                 [
                     "Reviewed issue: Add TUI session state store",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -3515,7 +3515,7 @@ def test_store_restores_review_report_from_persisted_backend_result_on_resume() 
     assert store.state.tasks[0].review_report_text == "\n".join(
         [
             "Reviewed issue: Add TUI session state store",
-            "Commit: abc123",
+            "Base commit: abc123",
             "Findings: none",
             "Review notes: none",
         ]

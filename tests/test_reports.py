@@ -109,7 +109,7 @@ def test_parse_implementation_report_returns_structured_fields() -> None:
     )
 
 
-def test_parse_implementation_report_treats_legacy_commit_as_work_summary() -> None:
+def test_parse_implementation_report_rejects_legacy_commit_field() -> None:
     report = "\n".join(
         [
             "Implemented issue: Example",
@@ -121,15 +121,11 @@ def test_parse_implementation_report_treats_legacy_commit_as_work_summary() -> N
         ]
     )
 
-    assert parse_implementation_report(report) == ImplementationReport(
-        issue_title="Example",
-        branch="feature/report-parser",
-        changed_files="not created (per instruction)",
-        quality_gates="pytest",
-        assumptions="none",
-        follow_up="none",
-        commit="not created (per instruction)",
-    )
+    with pytest.raises(
+        ReportParseError,
+        match="implementation final report missing required field: Changed files",
+    ):
+        parse_implementation_report(report)
 
 
 def test_parse_review_report_returns_structured_fields() -> None:
@@ -171,11 +167,10 @@ def test_parse_review_report_returns_structured_fields() -> None:
             "\n".join(
                 [
                     "Reviewed issue: Example",
-                    "Base commit: def456",
                     "Review notes: none",
                 ]
             ),
-            "review final report missing required field: Findings",
+            "review final report missing required field: Base commit",
         ),
     ],
 )

@@ -23,9 +23,13 @@ from jeeves_core.core.reports import (
     validate_review_report,
 )
 from jeeves_core.execution.agent.types import AgentBackend, AgentRequest, AgentResult
+from jeeves_core.execution.commit_stage import (
+    build_commit_prompt,
+    commit_stage_input_payload,
+    run_commit_stage,
+)
 from jeeves_core.execution.finalization import (
     finalize_issue_after_review,
-    finalize_issue_after_skipped_review,
     issue_cycle_exhaustion_message,
     issue_open_acceptance_count,
 )
@@ -56,6 +60,8 @@ StageState = Literal[
     "review_skipped",
     "review_running",
     "review_done",
+    "commit_running",
+    "commit_done",
     "failed",
     "interrupted",
 ]
@@ -87,15 +93,17 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
             "interrupted",
         }
     ),
-    "quality_gates_running": frozenset(
-        {"quality_gates_done", "failed", "interrupted"}
-    ),
+    "quality_gates_running": frozenset({"quality_gates_done", "failed", "interrupted"}),
     "quality_gates_done": frozenset(
         {"review_skipped", "review_running", "failed", "interrupted"}
     ),
     "review_skipped": frozenset({"failed", "interrupted"}),
     "review_running": frozenset({"review_done", "failed", "interrupted"}),
-    "review_done": frozenset({"implementation_running", "failed", "interrupted"}),
+    "review_done": frozenset(
+        {"implementation_running", "commit_running", "failed", "interrupted"}
+    ),
+    "commit_running": frozenset({"commit_done", "failed", "interrupted"}),
+    "commit_done": frozenset({"failed", "interrupted"}),
     "failed": frozenset(),
     "interrupted": frozenset(),
 }
@@ -187,6 +195,10 @@ class StageOutcome:
     @classmethod
     def completed(cls) -> StageOutcome:
         return cls(kind="completed")
+
+    @classmethod
+    def terminal_completed(cls) -> StageOutcome:
+        return cls(kind="completed", stop_pipeline=True)
 
     @classmethod
     def failed(
@@ -456,6 +468,10 @@ class ModelStageRunner:
             if self.validation_git_state == "pre_stage"
             else (context.post_stage_branch, context.post_stage_commit)
         )
+        if isinstance(parsed_report, ReviewReport):
+            issue_base_commit = context.manifest.issue_base_commit(context.issue_index)
+            if isinstance(issue_base_commit, str) and issue_base_commit:
+                validation_commit = issue_base_commit
         self.report_validator(
             parsed_report,
             context.issue_title,
@@ -470,18 +486,6 @@ class ModelStageRunner:
                 if self.canonical_commit_git_state == "pre_stage"
                 else context.post_stage_commit
             )
-        elif (
-            isinstance(parsed_report, ImplementationReport)
-            and parsed_report.commit is not None
-        ):
-            reported_commit = parsed_report.commit.strip().strip("`")
-            if reported_commit == context.post_stage_commit:
-                canonical_commit = context.post_stage_commit
-            else:
-                try:
-                    canonical_commit = context.resolve_commit(parsed_report.commit)
-                except Exception:
-                    canonical_commit = None
         return StageRunResult(
             parsed_report=parsed_report,
             canonical_commit=canonical_commit,
@@ -492,16 +496,27 @@ class ModelStageRunner:
 class ProceduralStageRunner:
     input_payload_builder: Callable[[StageDispatchContext], dict[str, object]]
     execute_fn: Callable[[StageDispatchContext], str]
+    prompt_builder: Callable[[StageDispatchContext, str], str] | None = None
+    selected_model_stage_name: str | None = None
     kind: Literal["procedural"] = "procedural"
 
     def prepare_run(
         self, dispatch_context: StageDispatchContext, issue_text: str
     ) -> StagePreparedRun:
-        del issue_text
         return StagePreparedRun(
-            prompt="Procedural stage run.",
+            prompt=(
+                "Procedural stage run."
+                if self.prompt_builder is None
+                else self.prompt_builder(dispatch_context, issue_text)
+            ),
             expected_report_prefixes=("Procedural stage completed",),
-            selected_model=None,
+            selected_model=(
+                None
+                if self.selected_model_stage_name is None
+                else dispatch_context.config.opencode.model_for_stage(
+                    self.selected_model_stage_name
+                )
+            ),
             input_payload=self.input_payload_builder(dispatch_context),
         )
 
@@ -661,8 +676,6 @@ def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
     implementation_report = cast(ImplementationReport, report)
     log.line(f"Implementation issue title: {implementation_report.issue_title}")
     log.line(f"Implementation branch: {implementation_report.branch}")
-    if implementation_report.commit is not None:
-        log.line(f"Implementation commit: {implementation_report.commit}")
     log.line(f"Implementation changed files: {implementation_report.changed_files}")
     log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
     log.line(f"Implementation assumptions: {implementation_report.assumptions}")
@@ -672,8 +685,6 @@ def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
 def _log_review_stage_report(log: LogWriter, report: object) -> None:
     review_report = cast(ReviewReport, report)
     log.line(f"Review issue title: {review_report.issue_title}")
-    if review_report.legacy_commit_field:
-        log.line(f"Review commit: {review_report.base_commit}")
     log.line(f"Review base commit: {review_report.base_commit}")
     log.line(f"Review findings: {review_report.findings}")
     log.line(f"Review notes: {review_report.review_notes}")
@@ -732,8 +743,6 @@ def _review_postconditions(
     review_report = cast(ReviewReport, parsed_report)
     issue_entry = context.manifest.selected_issues[context.issue_index]
     base_commit = issue_entry.get("base_commit")
-    if review_report.legacy_commit_field:
-        base_commit = context.pre_stage_commit
     return validate_review_postconditions(
         review_report,
         repository_root=context.manifest.execution_cwd,
@@ -761,59 +770,13 @@ def _run_quality_gates_stage(dispatch_context: StageDispatchContext) -> str:
     commands = dispatch_context.config.runtime.quality_gates
     if not commands:
         return (
-            "Procedural stage completed: quality_gates skipped "
-            "(no commands configured)"
+            "Procedural stage completed: quality_gates skipped (no commands configured)"
         )
-    return (
-        "Procedural stage completed: quality_gates ran "
-        f"{len(commands)} command(s)"
-    )
+    return f"Procedural stage completed: quality_gates ran {len(commands)} command(s)"
 
 
 def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcome:
-    manifest = context.manifest
-    issue_index = context.issue_index
-    implementation_commit = manifest.selected_issues[issue_index].get(
-        "implementation_commit"
-    )
-    has_acceptance_state = bool(manifest.issue_acceptance_records(issue_index))
-    open_count = issue_open_acceptance_count(manifest, issue_index)
-    if (
-        isinstance(implementation_commit, str)
-        and implementation_commit
-        and has_acceptance_state
-        and open_count == 0
-    ):
-        skip_reason = (
-            "review skipped after implementation commit because quality gates "
-            "passed and acceptance state is complete"
-        )
-        manifest.record_review_skipped(
-            issue_index,
-            reason=skip_reason,
-            implementation_commit=implementation_commit,
-            stage_name="quality_gates",
-        )
-        context.log.line(
-            "Skipping review after implementation commit: "
-            f"commit={implementation_commit} reason={skip_reason}"
-        )
-        finalize_issue_after_skipped_review(
-            config=context.config,
-            log=context.log,
-            manifest=manifest,
-            issue_index=issue_index,
-            issue_title=context.issue_title,
-            issue_file=context.issue_file,
-            stage_issue_text=context.stage_issue_text,
-            lifecycle=context.lifecycle,
-            provider_request_error_message=context.provider_request_error_message,
-        )
-        return StageOutcome.skip(
-            state="review_skipped",
-            transition_stage_name="review",
-            stop_pipeline=True,
-        )
+    del context
     return StageOutcome.completed()
 
 
@@ -824,17 +787,19 @@ def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     current_cycle = manifest.issue_current_cycle(issue_index)
     max_issue_cycles = manifest.issue_max_cycles(issue_index)
     if open_count == 0:
-        finalize_issue_after_review(
-            config=context.config,
-            log=context.log,
-            manifest=manifest,
-            issue_index=issue_index,
-            issue_title=context.issue_title,
-            issue_file=context.issue_file,
-            stage_issue_text=context.stage_issue_text,
-            lifecycle=context.lifecycle,
-            provider_request_error_message=context.provider_request_error_message,
-        )
+        if not manifest.issue_implementation_changed_files(issue_index):
+            finalize_issue_after_review(
+                config=context.config,
+                log=context.log,
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_title=context.issue_title,
+                issue_file=context.issue_file,
+                stage_issue_text=context.stage_issue_text,
+                lifecycle=context.lifecycle,
+                provider_request_error_message=context.provider_request_error_message,
+            )
+            return StageOutcome.terminal_completed()
         return StageOutcome.completed()
     if current_cycle >= max_issue_cycles:
         die(
@@ -862,6 +827,21 @@ def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
         next_stage_name="implementation",
         reload_issue_for_stage="implementation",
     )
+
+
+def _commit_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    finalize_issue_after_review(
+        config=context.config,
+        log=context.log,
+        manifest=context.manifest,
+        issue_index=context.issue_index,
+        issue_title=context.issue_title,
+        issue_file=context.issue_file,
+        stage_issue_text=context.stage_issue_text,
+        lifecycle=context.lifecycle,
+        provider_request_error_message=context.provider_request_error_message,
+    )
+    return StageOutcome.completed()
 
 
 def _implementation_stage_before_run(context: StageLoopContext) -> None:
@@ -930,6 +910,19 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
             completed_state="review_done",
             requires_issue_reload=True,
             on_completed=_review_stage_outcome,
+        ),
+        PipelineStage(
+            name="commit",
+            artifact_slug="commit",
+            runner=ProceduralStageRunner(
+                input_payload_builder=commit_stage_input_payload,
+                execute_fn=run_commit_stage,
+                prompt_builder=build_commit_prompt,
+                selected_model_stage_name="commit_message",
+            ),
+            running_state="commit_running",
+            completed_state="commit_done",
+            on_completed=_commit_stage_outcome,
         ),
     )
 

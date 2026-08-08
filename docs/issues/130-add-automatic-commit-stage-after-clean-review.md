@@ -1,25 +1,27 @@
 # Issue 130: Add automatic commit stage after clean review
 
 - **Type**: Harness feature
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 122, Issue 127, Issue 128, Issue 129
 - **Problem**: Jeeves currently relies on the implementation model to commit work before review. The desired flow is safer: implement and review uncommitted task-owned changes first, then let Jeeves automatically create the commit only after review reports no new/open notices.
 - **What to build**: Add a procedural `commit` pipeline stage that runs automatically after a clean review, validates task-owned changes, optionally asks a model to generate the commit message, stages intended files, creates the commit, records the canonical commit hash, and leaves the worktree clean.
 - **Decomposition check**: This issue adds commit for a single already-selected task. Planning/task groups and parent issue completion across multiple atomic tasks are separate issues.
 - **Nuances**: Commit must not run while review notices remain open. Commit must fail rather than stage unrelated changes. Commit-message prompt content should live in an editable template. The stage should write a commit intent before side effects and include machine-readable trailers in the final commit message so resume can detect a commit created before manifest update.
 - **Configuration**: Use the per-stage `commit_message` model override from Issue 122 when configured, otherwise use the default model or a deterministic fallback according to the implementation choice.
+- **Action plan**: Add a procedural `commit` stage after review, with review-open gating, owned-change validation, editable commit-message template, durable intent artifact, resume detection for already-created HEAD commits, manifest commit metadata, and tests for clean commit, blocked notices, dirty refusal, and commit-before-manifest resume. Run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added the procedural `commit` stage after clean review for task-owned changed files. The stage validates owned changes, blocks open review/acceptance notices, renders an editable commit message template with required context and trailers, writes durable commit intent/message artifacts before git side effects, stages only owned files, commits, records manifest commit metadata, verifies a clean worktree, and resumes by detecting an already-created matching HEAD commit. Added tests for pipeline ordering, clean-review commit, blocked review notices, unrelated dirty changes, commit-before-manifest resume, and full implementation-dirty-to-review-to-commit flow. Removed legacy implementation/review `Commit:` report compatibility so implementation reports require `Changed files` and review reports require `Base commit`; commit metadata is now recorded only by the procedural commit stage. Quality gates passed: `poetry run pytest`, `poetry run ruff check .`, `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] The pipeline includes a `commit` stage after review.
-  - [ ] The commit stage is skipped or not reached when review leaves open acceptance/review notices.
-  - [ ] The commit stage validates that the changed files match the current task's recorded owned-change set before staging.
-  - [ ] Commit-message generation uses an editable template and includes issue title, changed files, implementation summary, review summary, and recovery context when applicable.
-  - [ ] Commit messages include trailers such as `Jeeves-Task: <task-id>` and `Jeeves-Run: <run-id>`.
-  - [ ] Before staging/committing, the stage writes a durable commit intent with task id, base commit, changed files, message, and tree/status fingerprint.
-  - [ ] If Jeeves terminates after `git commit` but before manifest completion, resume detects the matching HEAD commit and marks the commit stage complete instead of creating a duplicate commit.
-  - [ ] After commit succeeds, Jeeves verifies the worktree is clean.
-  - [ ] Manifest records commit hash, branch, changed files, commit message, and commit artifact paths.
-  - [ ] Tests cover clean-review commit, blocked commit with review notices, unrelated dirty change refusal, and resume after commit-before-manifest interruption.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] The pipeline includes a `commit` stage after review.
+  - [x] The commit stage is skipped or not reached when review leaves open acceptance/review notices.
+  - [x] The commit stage validates that the changed files match the current task's recorded owned-change set before staging.
+  - [x] Commit-message generation uses an editable template and includes issue title, changed files, implementation summary, review summary, and recovery context when applicable.
+  - [x] Commit messages include trailers such as `Jeeves-Task: <task-id>` and `Jeeves-Run: <run-id>`.
+  - [x] Before staging/committing, the stage writes a durable commit intent with task id, base commit, changed files, message, and tree/status fingerprint.
+  - [x] If Jeeves terminates after `git commit` but before manifest completion, resume detects the matching HEAD commit and marks the commit stage complete instead of creating a duplicate commit.
+  - [x] After commit succeeds, Jeeves verifies the worktree is clean.
+  - [x] Manifest records commit hash, branch, changed files, commit message, and commit artifact paths.
+  - [x] Tests cover clean-review commit, blocked commit with review notices, unrelated dirty change refusal, and resume after commit-before-manifest interruption.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not create pull requests. Do not split provider issues into atomic task groups in this issue.

@@ -123,7 +123,7 @@ def implementation_report(title: str, *, wrong_title: bool = False) -> str:
         [
             f"Implemented issue: {'Wrong title' if wrong_title else title}",
             "Branch: main",
-            "Commit: abc123",
+            "Changed files: docs/issues/example.md",
             "Quality gates: none",
             "Assumptions: none",
             "Follow-up: none",
@@ -135,11 +135,14 @@ def review_report(title: str) -> str:
     return "\n".join(
         [
             f"Reviewed issue: {title}",
-            "Commit: abc123",
+            "Base commit: abc123",
             "Findings: none",
             "Review notes: none",
         ]
     )
+
+
+NO_COMMIT_PUBLICATION_KEY = "abc123:docs/issues/example.md"
 
 
 @dataclass
@@ -724,7 +727,7 @@ def test_local_provider_matrix_publishes_results_block_when_enabled(
 
     updated = issue_file.read_text(encoding="utf-8")
     assert "Human note." in updated
-    assert "Implementation commit: `abc123`" in updated
+    assert "Implementation commit: not recorded before commit stage" in updated
     assert updated.count("<!-- jeeves:completion-report:start -->") == 1
 
 
@@ -781,7 +784,7 @@ def test_remote_provider_matrix_success_path_claims_before_backend_and_completes
     assert case.transport.comments == []
     assert "done" in case.transport.labels
     assert "claimed" not in case.transport.labels
-    assert len(requests) == 1
+    assert len(requests) == 2
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
@@ -825,16 +828,19 @@ def test_remote_provider_matrix_publishes_one_completion_comment_when_enabled(
             workfile_path=case.selection.workfile_path,
             issue_work_context=case.selection.work_context,
             issue_lifecycle=case.selection.lifecycle,
-        )
+    )
 
     assert len(case.transport.comments) == 1
-    assert completion_publication_marker("abc123") in case.transport.comments[0]
-    assert "Implementation commit: `abc123`" in case.transport.comments[0]
-    assert "Quality gates: none" in case.transport.comments[0]
     assert (
-        "Review findings: not run (review skipped after implementation commit"
+        completion_publication_marker(NO_COMMIT_PUBLICATION_KEY)
         in case.transport.comments[0]
     )
+    assert (
+        "Implementation commit: not recorded before commit stage"
+        in case.transport.comments[0]
+    )
+    assert "Quality gates: none" in case.transport.comments[0]
+    assert "Review findings: none" in case.transport.comments[0]
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
@@ -849,7 +855,7 @@ def test_remote_provider_matrix_skips_duplicate_completion_comment(
         monkeypatch,
         publish_result=True,
     )
-    case.transport.comments.append(completion_publication_marker("abc123"))
+    case.transport.comments.append(completion_publication_marker(NO_COMMIT_PUBLICATION_KEY))
     backend = FakeBackend(
         [],
         reports=[
@@ -881,7 +887,9 @@ def test_remote_provider_matrix_skips_duplicate_completion_comment(
             issue_lifecycle=case.selection.lifecycle,
         )
 
-    assert case.transport.comments == [completion_publication_marker("abc123")]
+    assert case.transport.comments == [
+        completion_publication_marker(NO_COMMIT_PUBLICATION_KEY)
+    ]
 
 
 @pytest.mark.parametrize("provider_name", ["github", "forgejo", "jira"])
@@ -941,7 +949,7 @@ def test_remote_provider_matrix_repeats_issue_cycles_until_review_notes_close(
             issue_lifecycle=case.selection.lifecycle,
         )
 
-    assert len(requests) == 3
+    assert len(requests) == 4
     assert len(case.transport.comments) == 1
     if provider_name == "jira":
         assert case.transport.mutations == ["add:claimed", "remove:claimed", "add:done"]
@@ -1193,7 +1201,7 @@ def test_remote_provider_matrix_resume_states(
         assert "add:claimed" not in resumed_case.transport.mutations
         assert "done" in resumed_case.transport.labels
         assert "claimed" not in resumed_case.transport.labels
-        assert len(requests) == 1
+        assert len(requests) == 2
     else:
         assert "add:claimed" not in resumed_case.transport.mutations
         if provider_name == "jira":

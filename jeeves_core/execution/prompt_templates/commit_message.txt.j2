@@ -1,0 +1,15 @@
+feat: {{ issue_title[0:64] }}
+
+Issue: {{ issue_title }}
+
+Changed files:
+{% for path in changed_files %}- {{ path }}
+{% endfor %}
+Implementation summary: {{ implementation_summary }}
+
+Review summary: {{ review_summary }}
+
+Recovery context: {{ recovery_context }}
+
+Jeeves-Task: {{ task_id }}
+Jeeves-Run: {{ run_id }}

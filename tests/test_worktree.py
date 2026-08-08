@@ -70,6 +70,119 @@ def init_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def test_run_iteration_commits_dirty_owned_implementation_changes(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "docs" / "issues" / "130-commit-stage.md"
+    issue_file.parent.mkdir(parents=True)
+    issue_text = (
+        "# Issue 130: Add automatic commit stage after clean review\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Task complete\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    base_commit = git(repo, "rev-parse", "HEAD")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+        runtime=RuntimeConfig(iterations=1, debug=False, keep_temp=True),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+
+    class DirtyImplementationBackend:
+        def __init__(self) -> None:
+            self.requests: list[AgentRequest] = []
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                (request.cwd / "README.md").write_text(
+                    "# repo\n\ncommitted by stage\n", encoding="utf-8"
+                )
+                report = "\n".join(
+                    [
+                        (
+                            "Implemented issue: Add automatic commit stage after "
+                            "clean review"
+                        ),
+                        "Branch: main",
+                        "Changed files: README.md",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Add automatic commit stage after clean review",
+                        f"Base commit: {base_commit}",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=5),
+                elapsed_seconds=0.1,
+            )
+
+    backend = DirtyImplementationBackend()
+    previous_cwd = Path.cwd()
+    try:
+        import os
+
+        os.chdir(repo)
+        with LogWriter(tmp_path / "jeeves.log") as log:
+            assert run_iteration(
+                config,
+                log,
+                artifact_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+                issue_lifecycle=IssueLifecycle(),
+            )
+    finally:
+        import os
+
+        os.chdir(previous_cwd)
+
+    issue_entry = json.loads(manifest.path.read_text(encoding="utf-8"))[
+        "selected_issues"
+    ][0]
+    assert [request.report_prefixes for request in backend.requests] == [
+        ("Implemented issue",),
+        ("Reviewed issue",),
+    ]
+    assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
+        "implementation",
+        "quality_gates",
+        "review",
+        "commit",
+    ]
+    assert issue_entry["implementation_changed_files"] == ["README.md"]
+    assert issue_entry["commit_hash"] == git(repo, "rev-parse", "HEAD")
+    assert issue_entry["commit_changed_files"] == ["README.md"]
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(repo, "rev-list", "--count", f"{base_commit}..HEAD") == "1"
+
+
 def test_prepare_worktree_execution_creates_reuses_and_cleans_deterministic_path(
     tmp_path: Path,
 ) -> None:
@@ -193,26 +306,22 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
                     ),
                     encoding="utf-8",
                 )
-                git(request.cwd, "add", str(worktree_issue_file))
-                git(request.cwd, "commit", "-m", "worktree update")
                 branch = git(request.cwd, "branch", "--show-current")
-                commit = git(request.cwd, "rev-parse", "HEAD")
                 report = "\n".join(
                     [
                         "Implemented issue: Add isolated git worktree execution",
                         f"Branch: {branch}",
-                        f"Commit: {commit}",
+                        f"Changed files: docs/issues/{issue_file.name}",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
                     ]
                 )
             else:
-                commit = git(request.cwd, "rev-parse", "HEAD")
                 report = "\n".join(
                     [
                         "Reviewed issue: Add isolated git worktree execution",
-                        f"Commit: {commit}",
+                        f"Base commit: {base_ref}",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -519,7 +628,7 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
                     report=(
                         "Implemented issue: Follow up cycle\n"
                         "Branch: main\n"
-                        f"Commit: {head_commit}\n"
+                        f"Changed files: {head_commit}\n"
                         "Quality gates: not run\n"
                         "Assumptions: none\n"
                         "Follow-up: none"

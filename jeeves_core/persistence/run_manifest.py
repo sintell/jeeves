@@ -54,6 +54,8 @@ def issue_machine_status(state: str) -> str:
         "review_skipped": "completed",
         "review_running": "in_progress",
         "review_done": "reviewed",
+        "commit_running": "in_progress",
+        "commit_done": "completed",
         "failed": "failed",
         "interrupted": "interrupted",
     }.get(state, state)
@@ -526,6 +528,11 @@ class RunManifest:
             "review_status": None,
             "review_skip_reason": None,
             "review_commit": None,
+            "commit_hash": None,
+            "commit_branch": None,
+            "commit_changed_files": [],
+            "commit_message": None,
+            "commit_artifact_paths": {},
             "postconditions": [],
             "failure_category": None,
             "failure_message": None,
@@ -799,7 +806,13 @@ class RunManifest:
                 "recorded_at": _utc_now(),
             }
         )
-        if state in {"review_skipped", "review_done", "failed", "interrupted"}:
+        if state in {
+            "review_skipped",
+            "review_done",
+            "commit_done",
+            "failed",
+            "interrupted",
+        }:
             issue_entry["final_state"] = state
         else:
             issue_entry["final_state"] = None
@@ -1268,6 +1281,41 @@ class RunManifest:
                 attempt_number=attempt_number,
                 cycle_number=cycle_number,
             )
+        self._write()
+
+    def record_commit_result(
+        self,
+        issue_index: int,
+        *,
+        commit_hash: str,
+        branch: str,
+        changed_files: tuple[str, ...],
+        commit_message: str,
+        artifact_paths: dict[str, Path],
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        issue_entry["commit_hash"] = commit_hash
+        issue_entry["commit_branch"] = branch
+        issue_entry["commit_changed_files"] = list(changed_files)
+        issue_entry["commit_message"] = commit_message
+        issue_entry["commit_artifact_paths"] = {
+            name: self._relative_path(path) for name, path in artifact_paths.items()
+        }
+        issue_entry["implementation_commit"] = commit_hash
+        self.emit_timeline_event(
+            event_type="commit_created",
+            payload={
+                "commit_hash": commit_hash,
+                "branch": branch,
+                "changed_files": list(changed_files),
+                "artifact_paths": {
+                    name: self._relative_path(path)
+                    for name, path in artifact_paths.items()
+                },
+            },
+            issue_index=issue_index,
+            stage_name="commit",
+        )
         self._write()
 
     def record_review_skipped(

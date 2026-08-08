@@ -2651,7 +2651,7 @@ def test_main_resume_dry_run_plans_recorded_issue_and_resume_stage(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -3526,11 +3526,11 @@ def test_validate_resume_plan_allows_owned_issue_file_dirty_for_review_follow_up
         returncode=0,
         final_report_text=None,
         parsed_report=loop_module.parse_implementation_report(
-            implementation_report_text(
-                "Resume follow up cycle",
-                branch="main",
-                commit=head_commit,
-            )
+                implementation_report_text(
+                    "Resume follow up cycle",
+                    branch="main",
+                    changed_files=issue_file.name,
+                )
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
@@ -3554,7 +3554,7 @@ def test_validate_resume_plan_allows_owned_issue_file_dirty_for_review_follow_up
         returncode=0,
         final_report_text=None,
         parsed_report=loop_module.parse_review_report(
-            review_report_text("Resume follow up cycle", commit=head_commit)
+            review_report_text("Resume follow up cycle", base_commit=head_commit)
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
@@ -3670,11 +3670,11 @@ def test_validate_resume_plan_refuses_manual_issue_file_dirty_for_review_follow_
         returncode=0,
         final_report_text=None,
         parsed_report=loop_module.parse_implementation_report(
-            implementation_report_text(
-                "Resume follow up cycle manual edit",
-                branch="main",
-                commit=head_commit,
-            )
+                implementation_report_text(
+                    "Resume follow up cycle manual edit",
+                    branch="main",
+                    changed_files=issue_file.name,
+                )
         ),
         usage=UsageTotals(total_tokens=1),
         elapsed_seconds=0.1,
@@ -3699,7 +3699,7 @@ def test_validate_resume_plan_refuses_manual_issue_file_dirty_for_review_follow_
         parsed_report=loop_module.parse_review_report(
             review_report_text(
                 "Resume follow up cycle manual edit",
-                commit=head_commit,
+                base_commit=head_commit,
             )
         ),
         usage=UsageTotals(total_tokens=1),
@@ -3821,7 +3821,7 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
                         [
                             "Implemented issue: Release recovery lock",
                             "Branch: main",
-                            "Commit: abc123",
+                            "Changed files: abc123",
                             "Quality gates: none",
                             "Assumptions: none",
                             "Follow-up: none",
@@ -3830,7 +3830,7 @@ def test_auto_resume_startup_releases_lock_after_completed_recovery(
                     "\n".join(
                         [
                             "Reviewed issue: Release recovery lock",
-                            "Commit: abc123",
+                            "Base commit: abc123",
                             "Findings: none",
                             "Review notes: none",
                         ]
@@ -4657,13 +4657,16 @@ class FakeBackend:
 
 
 def implementation_report_text(
-    title: str, *, branch: str = "issue-109-cycles", commit: str = "abc123"
+    title: str,
+    *,
+    branch: str = "issue-109-cycles",
+    changed_files: str = "docs/issues/example.md",
 ) -> str:
     return "\n".join(
         [
             f"Implemented issue: {title}",
             f"Branch: {branch}",
-            f"Commit: {commit}",
+            f"Changed files: {changed_files}",
             "Quality gates: none",
             "Assumptions: none",
             "Follow-up: none",
@@ -4671,11 +4674,11 @@ def implementation_report_text(
     )
 
 
-def review_report_text(title: str, *, commit: str = "abc123") -> str:
+def review_report_text(title: str, *, base_commit: str = "abc123") -> str:
     return "\n".join(
         [
             f"Reviewed issue: {title}",
-            f"Commit: {commit}",
+            f"Base commit: {base_commit}",
             "Findings: none",
             "Review notes: none",
         ]
@@ -5686,7 +5689,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             [
                 "Implemented issue: Isolate OpenCode backend",
                 "Branch: issue-14-report-parsing",
-                "Commit: abc123",
+                "Changed files: abc123",
                 (
                     "Quality gates: poetry run pytest; poetry run ruff check .; "
                     "poetry run mypy"
@@ -5698,7 +5701,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "\n".join(
             [
                 "Reviewed issue: Isolate OpenCode backend",
-                "Commit: abc123",
+                "Base commit: abc123",
                 "Findings: none",
                 "Review notes: none",
             ]
@@ -5748,8 +5751,8 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert f"Review prompt: {review_prompt}" in log_text
     assert f"Review output: {review_output}" in log_text
     assert "Implementation branch: issue-14-report-parsing" in log_text
-    assert "Implementation commit: abc123" in log_text
-    assert "Review commit: abc123" in log_text
+    assert "Implementation changed files: abc123" in log_text
+    assert "Review base commit: abc123" in log_text
     assert "Review findings: none" in log_text
     assert "from=<start> to=selected" in log_text
     assert "from=selected to=implementation_running" in log_text
@@ -5804,7 +5807,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "in_progress",
         "reviewed",
     ]
-    assert issue_entry["implementation_commit"] == "abc123"
+    assert issue_entry["implementation_commit"] is None
     assert issue_entry["review_commit"] == "abc123"
     assert issue_entry["failure_category"] is None
     assert issue_entry["failure_message"] is None
@@ -5843,7 +5846,6 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "issue_title": "Isolate OpenCode backend",
         "branch": "issue-14-report-parsing",
         "changed_files": "abc123",
-        "commit": "abc123",
         "quality_gates": "poetry run pytest; poetry run ruff check .; poetry run mypy",
         "assumptions": "none",
         "follow_up": "none",
@@ -5891,7 +5893,6 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
         "issue_title": "Isolate OpenCode backend",
         "base_commit": "abc123",
         "findings": "none",
-        "legacy_commit_field": True,
         "review_notes": "none",
     }
     assert review_stage["status"] == "completed"
@@ -6100,7 +6101,7 @@ def test_run_iteration_reloads_issue_section_before_review(
                     [
                         "Implemented issue: Model stage contracts",
                         "Branch: issue-18-stage-contracts",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: poetry run pytest",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -6110,7 +6111,7 @@ def test_run_iteration_reloads_issue_section_before_review(
                 report = "\n".join(
                     [
                         "Reviewed issue: Model stage contracts",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -6185,7 +6186,7 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
                     [
                         "Implemented issue: Fresh title",
                         "Branch: main",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -6194,7 +6195,7 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
                 "\n".join(
                     [
                         "Reviewed issue: Fresh title",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -6272,7 +6273,7 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
                 [
                     "Implemented issue: Add token and cost budgets",
                     "Branch: issue-26-budgets",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -6281,7 +6282,7 @@ def test_run_iteration_without_budgets_keeps_budget_checks_empty(
             "\n".join(
                 [
                     "Reviewed issue: Add token and cost budgets",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -6336,10 +6337,18 @@ def test_run_iteration_skips_review_without_quality_gate_commands(
                 [
                     "Implemented issue: Add harness-owned quality gates",
                     "Branch: issue-27-quality-gates",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
+                ]
+            ),
+            "\n".join(
+                [
+                    "Reviewed issue: Add harness-owned quality gates",
+                    "Base commit: abc123",
+                    "Findings: none",
+                    "Review notes: none",
                 ]
             ),
         ],
@@ -6351,23 +6360,18 @@ def test_run_iteration_skips_review_without_quality_gate_commands(
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
     assert issue_entry["quality_gates"] == []
-    assert issue_entry["current_state"] == "review_skipped"
-    assert issue_entry["final_state"] == "review_skipped"
-    assert issue_entry["review_status"] == "skipped"
-    assert issue_entry["review_skip_reason"] is not None
+    assert issue_entry["current_state"] == "review_done"
+    assert issue_entry["final_state"] == "review_done"
+    assert issue_entry["review_status"] == "completed"
+    assert issue_entry["review_skip_reason"] is None
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
         "implementation",
         "quality_gates",
+        "review",
     ]
     issue_text_after = issue_file.read_text(encoding="utf-8")
-    assert (
-        "Review findings: not run (review skipped after implementation commit"
-        in issue_text_after
-    )
-    assert (
-        "Review notes: not run (review skipped after implementation commit"
-        in issue_text_after
-    )
+    assert "Review findings: none" in issue_text_after
+    assert "Review notes: none" in issue_text_after
 
 
 def test_run_iteration_runs_multiple_quality_gates_before_review(
@@ -6422,7 +6426,7 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
                     [
                         "Implemented issue: Add harness-owned quality gates",
                         "Branch: issue-27-quality-gates",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: poetry run pytest",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -6431,7 +6435,7 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
                 "\n".join(
                     [
                         "Reviewed issue: Add harness-owned quality gates",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -6536,7 +6540,7 @@ def test_run_iteration_stops_when_quality_gate_fails_before_review(
                     [
                         "Implemented issue: Add harness-owned quality gates",
                         "Branch: issue-27-quality-gates",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: poetry run pytest",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -6865,7 +6869,7 @@ def test_run_iteration_interrupts_during_first_quality_gate_before_review(
                 [
                     "Implemented issue: Make quality gates cancellable during TUI quit",
                     "Branch: issue-80-cancellable-quality-gates",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -7102,7 +7106,7 @@ def test_run_iteration_stops_when_stage_token_budget_is_exceeded(
                     [
                         "Implemented issue: Add token and cost budgets",
                         "Branch: issue-26-budgets",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: poetry run pytest",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -7165,7 +7169,7 @@ def test_run_iteration_stops_when_run_token_budget_is_exceeded(
                     [
                         "Implemented issue: Add token and cost budgets",
                         "Branch: issue-26-budgets",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: poetry run pytest",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -7219,7 +7223,7 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
                 [
                     "Implemented issue: Add token and cost budgets",
                     "Branch: issue-26-budgets",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -7228,7 +7232,7 @@ def test_run_iteration_records_cost_budget_checks_when_pricing_configured(
             "\n".join(
                 [
                     "Reviewed issue: Add token and cost budgets",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -7304,12 +7308,19 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
-    assert len(requests) == 3
+    assert len(requests) == 4
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["max_issue_cycles"] == 2
     assert issue_entry["remaining_issue_cycles"] == 0
-    assert issue_entry["current_state"] == "review_skipped"
-    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [1, 1, 1, 2, 2]
+    assert issue_entry["current_state"] == "review_done"
+    assert [stage["cycle_number"] for stage in issue_entry["stages"]] == [
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+    ]
 
 
 def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
@@ -7961,12 +7972,13 @@ def test_run_loop_resumes_pending_post_review_cycle_advance_once(
     resumed_manifest = read_manifest(tmp_path)
     issue_entry = resumed_manifest["selected_issues"][0]
     assert [request.output_file.name for request in requests] == [
-        "iteration-001-implement-attempt-02.output"
+        "iteration-001-implement-attempt-02.output",
+        "iteration-001-review-attempt-02.output",
     ]
     assert issue_entry["current_issue_cycle"] == 2
     assert issue_entry["remaining_issue_cycles"] == 1
     assert issue_entry["post_review_action"] is None
-    assert issue_entry["final_state"] == "review_skipped"
+    assert issue_entry["final_state"] == "review_done"
 
 
 def test_validate_resume_plan_allows_pending_post_review_finalization(
@@ -8457,7 +8469,7 @@ def test_run_iteration_keeps_implementation_interrupt_context_after_backend_retu
                 [
                     "Implemented issue: Add graceful interrupt cleanup",
                     "Branch: issue-16-graceful-interrupt-cleanup",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8535,7 +8547,7 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
                 [
                     "Implemented issue: Add token and cost budgets",
                     "Branch: issue-26-budgets",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8588,7 +8600,7 @@ def test_run_loop_checks_resumed_budget_after_interrupt_preserved_backend_usage(
             "\n".join(
                 [
                     "Reviewed issue: Add token and cost budgets",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -8647,7 +8659,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
                 [
                     "Implemented issue: Add token and cost budgets",
                     "Branch: issue-26-budgets",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8701,7 +8713,7 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
             "\n".join(
                 [
                     "Reviewed issue: Add token and cost budgets",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -8725,15 +8737,18 @@ def test_run_loop_resumes_with_persisted_implementation_result_without_rerun(
         )
 
     assert resumed_manifest.completed_iterations == 1
-    assert requests == []
+    assert [request.output_file.name for request in requests] == [
+        "iteration-001-review.output"
+    ]
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
         "implementation",
         "quality_gates",
+        "review",
     ]
     assert issue_entry["stages"][0]["status"] == "completed"
     assert issue_entry["stages"][0]["attempt_number"] == 1
-    assert issue_entry["final_state"] == "review_skipped"
+    assert issue_entry["final_state"] == "review_done"
 
 
 def test_run_loop_resume_reuses_provider_backed_lock_identity(
@@ -8853,7 +8868,7 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
                 [
                     "Implemented issue: Add graceful interrupt cleanup",
                     "Branch: issue-16-graceful-interrupt-cleanup",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8862,7 +8877,7 @@ def test_run_iteration_keeps_review_interrupt_context_after_backend_returns(
             "\n".join(
                 [
                     "Reviewed issue: Add graceful interrupt cleanup",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -8921,7 +8936,7 @@ def test_run_iteration_marks_interrupted_when_review_issue_reload_is_interrupted
                 [
                     "Implemented issue: Add run manifest",
                     "Branch: issue-23-run-manifest-review-fix",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8988,7 +9003,7 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
                 [
                     "Implemented issue: Add failure classification",
                     "Branch: issue-25-failure-classification",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9157,7 +9172,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                         [
                             f"Implemented issue: {issue_title}",
                             "Branch: issue-12-loop-entrypoint",
-                            "Commit: abc123",
+                            "Changed files: abc123",
                             "Quality gates: pytest",
                             "Assumptions: none",
                             "Follow-up: none",
@@ -9167,7 +9182,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                     else "\n".join(
                         [
                             f"Reviewed issue: {issue_title}",
-                            "Commit: abc123",
+                            "Base commit: abc123",
                             "Findings: none",
                             "Review notes: none",
                         ]
@@ -9420,7 +9435,7 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
                 [
                     "Implemented issue: Wait for issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9429,7 +9444,7 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
             "\n".join(
                 [
                     "Reviewed issue: Wait for issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -9520,7 +9535,7 @@ def test_run_loop_waits_for_issue_added_to_issues_dir(
                 [
                     "Implemented issue: Directory issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9529,7 +9544,7 @@ def test_run_loop_waits_for_issue_added_to_issues_dir(
             "\n".join(
                 [
                     "Reviewed issue: Directory issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -9635,7 +9650,7 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
                 [
                     "Implemented issue: First issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9644,7 +9659,7 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
             "\n".join(
                 [
                     "Reviewed issue: First issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -9653,7 +9668,7 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
                 [
                     "Implemented issue: Second issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9662,7 +9677,7 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
             "\n".join(
                 [
                     "Reviewed issue: Second issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -9762,7 +9777,7 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
                 [
                     "Implemented issue: Locked issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -9771,7 +9786,7 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
             "\n".join(
                 [
                     "Reviewed issue: Locked issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -11527,7 +11542,7 @@ def test_run_iteration_emits_failure_event_when_quality_gate_fails(
                 [
                     "Implemented issue: Add harness UI observer events",
                     "Branch: issue-38-observer-events",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -11905,7 +11920,7 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
                 [
                     "Implemented issue: Add issue locking",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -11914,7 +11929,7 @@ def test_run_loop_releases_issue_lock_after_completed_issue(
             "\n".join(
                 [
                     "Reviewed issue: Add issue locking",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -11991,7 +12006,7 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
                 [
                     "Implemented issue: Remote provider identity",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -12000,7 +12015,7 @@ def test_run_loop_records_provider_metadata_from_selected_issue(
             "\n".join(
                 [
                     "Reviewed issue: Remote provider identity",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -12126,7 +12141,7 @@ def test_run_loop_resumes_when_implementation_never_started(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -12135,7 +12150,7 @@ def test_run_loop_resumes_when_implementation_never_started(
             "\n".join(
                 [
                     "Reviewed issue: Add resumable runs",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -12157,7 +12172,8 @@ def test_run_loop_resumes_when_implementation_never_started(
 
     assert manifest.completed_iterations == 1
     assert [request.output_file.name for request in requests] == [
-        "iteration-001-implement.output"
+        "iteration-001-implement.output",
+        "iteration-001-review.output",
     ]
 
 
@@ -12226,7 +12242,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -12244,7 +12260,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
             "\n".join(
                 [
                     "Reviewed issue: Add resumable runs",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -12340,7 +12356,7 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
                 [
                     "Implemented issue: Add remote label claim lifecycle",
                     "Branch: issue-89-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -12358,7 +12374,7 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
             "\n".join(
                 [
                     "Reviewed issue: Add remote label claim lifecycle",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -12946,7 +12962,7 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
                 [
                     "Implemented issue: Resume remote issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -12955,7 +12971,7 @@ def test_run_loop_resumes_remote_selected_state_when_claim_label_is_still_presen
             "\n".join(
                 [
                     "Reviewed issue: Resume remote issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -13082,7 +13098,7 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
                 [
                     "Implemented issue: Review remote issue",
                     "Branch: issue-95-remote-review",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -13119,7 +13135,7 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
             "\n".join(
                 [
                     "Reviewed issue: Review remote issue",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -13434,7 +13450,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                     [
                         "Implemented issue: Add resumable runs",
                         "Branch: main",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -13443,7 +13459,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
                 "\n".join(
                     [
                         "Reviewed issue: Add resumable runs",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -13565,7 +13581,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                     [
                         "Implemented issue: Add resumable runs",
                         "Branch: main",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -13574,7 +13590,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
                 "\n".join(
                     [
                         "Reviewed issue: Add resumable runs",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -13697,7 +13713,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                     [
                         "Implemented issue: Add resumable runs",
                         "Branch: main",
-                        "Commit: abc123",
+                        "Changed files: abc123",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -13706,7 +13722,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
                 "\n".join(
                     [
                         "Reviewed issue: Add resumable runs",
-                        "Commit: abc123",
+                        "Base commit: abc123",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -13838,7 +13854,7 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -13867,7 +13883,7 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
             "\n".join(
                 [
                     "Reviewed issue: Add renamed resumable runs",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -13991,7 +14007,7 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14113,7 +14129,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
                 [
                     "Implemented issue: Add harness-owned quality gates",
                     "Branch: issue-27-quality-gates",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest; poetry run mypy",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14140,7 +14156,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
             "\n".join(
                 [
                     "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14259,7 +14275,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
                 [
                     "Implemented issue: Add harness-owned quality gates",
                     "Branch: issue-27-quality-gates",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14278,7 +14294,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
             "\n".join(
                 [
                     "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14402,7 +14418,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
                 [
                     "Implemented issue: Add harness-owned quality gates",
                     "Branch: issue-27-quality-gates",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14421,7 +14437,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
             "\n".join(
                 [
                     "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14555,7 +14571,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
                 [
                     "Implemented issue: Add harness-owned quality gates",
                     "Branch: issue-27-quality-gates",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest; poetry run mypy",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14573,7 +14589,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
             "\n".join(
                 [
                     "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14630,7 +14646,7 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
             "\n".join(
                 [
                     "Reviewed issue: Add harness-owned quality gates",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14732,7 +14748,7 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
                 [
                     "Implemented issue: Add token and cost budgets",
                     "Branch: issue-26-budgets",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14750,7 +14766,7 @@ def test_run_loop_checks_run_budget_before_starting_resumed_review(
             "\n".join(
                 [
                     "Reviewed issue: Add token and cost budgets",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14845,7 +14861,7 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -14883,7 +14899,7 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
             "\n".join(
                 [
                     "Reviewed issue: Add resumable runs",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -14989,7 +15005,9 @@ def test_run_loop_completes_interrupted_review_from_persisted_final_report(
         final_report_text=None,
         parsed_report=loop_module.parse_implementation_report(
             implementation_report_text(
-                "Add resumable runs", branch="issue-24-resume", commit="def456"
+        "Add resumable runs",
+        branch="issue-24-resume",
+        changed_files="docs/issues/example.md",
             )
         ),
         usage=UsageTotals(total_tokens=1),
@@ -14999,7 +15017,7 @@ def test_run_loop_completes_interrupted_review_from_persisted_final_report(
     review_output = tmp_path / "iteration-001-review.output"
     review_prompt.write_text("prompt", encoding="utf-8")
     review_output.write_text("partial", encoding="utf-8")
-    review_report = review_report_text("Add resumable runs", commit="def456")
+    review_report = review_report_text("Add resumable runs", base_commit="def456")
     manifest.record_stage_start(
         issue_index,
         stage_name="review",
@@ -15100,7 +15118,7 @@ def test_validate_resume_plan_allows_detached_head_review_resume(
                 [
                     "Implemented issue: Add resumable runs",
                     "Branch: issue-24-resume",
-                    "Commit: def456",
+                    "Changed files: def456",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -15600,7 +15618,7 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
         [
             "Implemented issue: Add stage state machine",
             "Branch: issue-22-stage-state-machine",
-            "Commit: abc123",
+            "Changed files: abc123",
             "Quality gates: poetry run pytest",
             "Assumptions: none",
             "Follow-up: none",
@@ -15681,7 +15699,7 @@ def test_run_iteration_marks_failed_when_review_issue_reload_fails(
                 [
                     "Implemented issue: Add stage state machine",
                     "Branch: issue-22-stage-state-machine",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -15738,7 +15756,7 @@ def test_run_iteration_raises_clear_error_on_invalid_stage_transition(
                 [
                     "Implemented issue: Add stage state machine",
                     "Branch: issue-22-stage-state-machine",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -16232,7 +16250,7 @@ def test_run_iteration_fails_with_missing_required_report_field(
                 [
                     "Implemented issue: Wrong title",
                     "Branch: issue-14-report-parsing",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -16320,7 +16338,7 @@ def test_run_iteration_accepts_backtick_wrapped_implementation_branch(
                 [
                     "Implemented issue: Add structured final report parsing",
                     "Branch: `issue-14-report-parsing`",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -16329,7 +16347,7 @@ def test_run_iteration_accepts_backtick_wrapped_implementation_branch(
             "\n".join(
                 [
                     "Reviewed issue: Add structured final report parsing",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -16396,7 +16414,7 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
                     [
                         "Implemented issue: Remote task",
                         "Branch: main",
-                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Changed files: abc123abc123abc123abc123abc123abc123abcd",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -16406,7 +16424,7 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
                 else "\n".join(
                     [
                         "Reviewed issue: Remote task",
-                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Base commit: abc123abc123abc123abc123abc123abc123abcd",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -16480,7 +16498,7 @@ def test_run_iteration_passes_stage_model_override_to_backend(
                     [
                         "Implemented issue: Model overrides",
                         "Branch: main",
-                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Changed files: abc123abc123abc123abc123abc123abc123abcd",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -16490,7 +16508,7 @@ def test_run_iteration_passes_stage_model_override_to_backend(
                 else "\n".join(
                     [
                         "Reviewed issue: Model overrides",
-                        "Commit: abc123abc123abc123abc123abc123abc123abcd",
+                        "Base commit: abc123abc123abc123abc123abc123abc123abcd",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -16513,230 +16531,6 @@ def test_run_iteration_passes_stage_model_override_to_backend(
         None,
         "openai/gpt-5.5",
     ]
-
-
-def test_run_iteration_accepts_post_backend_implementation_commit_and_records_it(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    state = {
-        "branch": "issue-46-commit-validation",
-        "commit": "abc123abc123abc123abc123abc123abc123abcd",
-    }
-    implementation_commit = "def456def456def456def456def456def456def4"
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.resolve_repository_commit",
-        lambda _root, commit: {
-            state["commit"]: state["commit"],
-            implementation_commit: implementation_commit,
-        }.get(commit),
-    )
-    issue_file = tmp_path / "046-issue.md"
-    issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
-    )
-    issue_file.write_text(issue_text, encoding="utf-8")
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Fix implementation commit report validation",
-                    "Branch: issue-46-commit-validation",
-                    f"Commit: {implementation_commit}",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Fix implementation commit report validation",
-                    f"Commit: {implementation_commit}",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: state.__setitem__("commit", implementation_commit),
-    )
-
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        run_iteration(
-            config,
-            log,
-            tmp_path,
-            backend,
-            1,
-            issue_file,
-            issue_text,
-        )
-
-    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
-    assert issue_entry["selected_commit"] == "abc123abc123abc123abc123abc123abc123abcd"
-    assert issue_entry["implementation_commit"] == implementation_commit
-
-
-def test_run_iteration_does_not_record_unresolved_implementation_commit_text(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    head_commit = "abc123abc123abc123abc123abc123abc123abcd"
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_branch",
-        lambda: "issue-46-commit-validation",
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: head_commit
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.resolve_repository_commit",
-        lambda _root, commit: head_commit if commit == head_commit else None,
-    )
-    issue_file = tmp_path / "046-issue.md"
-    issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
-    )
-    issue_file.write_text(issue_text, encoding="utf-8")
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Fix implementation commit report validation",
-                    "Branch: issue-46-commit-validation",
-                    "Commit: not created (per instruction)",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Fix implementation commit report validation",
-                    f"Commit: {head_commit}",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-    )
-
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        run_iteration(
-            config,
-            log,
-            tmp_path,
-            backend,
-            1,
-            issue_file,
-            issue_text,
-        )
-
-    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
-    assert issue_entry["implementation_commit"] is None
-    assert issue_entry["implementation_work_summary"] == "not created (per instruction)"
-
-
-def test_run_iteration_accepts_short_implementation_commit_for_post_backend_head(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    implementation_commit = "def456def456def456def456def456def456def4"
-    short_commit = implementation_commit[:10]
-    state = {
-        "branch": "issue-46-commit-validation",
-        "commit": "abc123abc123abc123abc123abc123abc123abcd",
-    }
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.current_git_commit", lambda: state["commit"]
-    )
-    monkeypatch.setattr(
-        "jeeves_core.execution.loop.resolve_repository_commit",
-        lambda _root, commit: {
-            "abc123abc123abc123abc123abc123abc123abcd": (
-                "abc123abc123abc123abc123abc123abc123abcd"
-            ),
-            implementation_commit: implementation_commit,
-            short_commit: implementation_commit,
-        }.get(commit),
-    )
-    issue_file = tmp_path / "046-issue.md"
-    issue_text = (
-        "# Issue 46: Fix implementation commit report validation\n- **Status**: Open\n"
-    )
-    issue_file.write_text(issue_text, encoding="utf-8")
-    config = make_config(
-        issues_file=issue_file,
-        issues_dir=None,
-        iterations=1,
-        model="openai/gpt-5.4",
-        debug=False,
-        keep_temp=False,
-    )
-    backend = FakeBackend(
-        requests=[],
-        reports=[
-            "\n".join(
-                [
-                    "Implemented issue: Fix implementation commit report validation",
-                    "Branch: issue-46-commit-validation",
-                    f"Commit: {short_commit}",
-                    "Quality gates: poetry run pytest",
-                    "Assumptions: none",
-                    "Follow-up: none",
-                ]
-            ),
-            "\n".join(
-                [
-                    "Reviewed issue: Fix implementation commit report validation",
-                    f"Commit: {implementation_commit}",
-                    "Findings: none",
-                    "Review notes: none",
-                ]
-            ),
-        ],
-        on_run=lambda: state.__setitem__("commit", implementation_commit),
-    )
-
-    with LogWriter(tmp_path / "jeeves.log") as log:
-        run_iteration(
-            config,
-            log,
-            tmp_path,
-            backend,
-            1,
-            issue_file,
-            issue_text,
-        )
-
-    issue_entry = read_manifest(tmp_path)["selected_issues"][0]
-    assert issue_entry["implementation_commit"] == implementation_commit
 
 
 def test_run_iteration_allows_detached_head_implementation_branch_validation(
@@ -16787,7 +16581,7 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
                 [
                     "Implemented issue: Fix implementation commit report validation",
                     "Branch: issue-46-commit-validation",
-                    f"Commit: {implementation_commit}",
+                    "Changed files: docs/issues/example.md",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -16796,7 +16590,7 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
             "\n".join(
                 [
                     "Reviewed issue: Fix implementation commit report validation",
-                    f"Commit: {implementation_commit}",
+        "Base commit: abc123abc123abc123abc123abc123abc123abcd",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -16817,10 +16611,10 @@ def test_run_iteration_allows_detached_head_implementation_branch_validation(
         )
 
     issue_entry = read_manifest(tmp_path)["selected_issues"][0]
-    assert issue_entry["implementation_commit"] == implementation_commit
+    assert issue_entry["implementation_commit"] is None
 
 
-def test_run_iteration_fails_when_review_backend_changes_head_before_report(
+def test_run_iteration_fails_when_review_report_uses_wrong_base_commit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -16872,7 +16666,7 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
                 [
                     "Implemented issue: Fix implementation commit report validation",
                     "Branch: issue-46-commit-validation",
-                    f"Commit: {implementation_commit}",
+                    "Changed files: docs/issues/example.md",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -16881,7 +16675,7 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
             "\n".join(
                 [
                     "Reviewed issue: Fix implementation commit report validation",
-                    f"Commit: {review_commit}",
+                    f"Base commit: {review_commit}",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -16905,7 +16699,8 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
     assert excinfo.value.code == 1
     assert (
         "jeeves: validation_failed: review final report Commit mismatch: "
-        f"expected '{implementation_commit}', got '{review_commit}'"
+        "expected 'abc123abc123abc123abc123abc123abc123abcd', "
+        f"got '{review_commit}'"
         in capsys.readouterr().err
     )
 
@@ -16917,7 +16712,7 @@ def test_run_iteration_fails_when_review_backend_changes_head_before_report(
             "\n".join(
                 [
                     "Reviewed issue: Wrong title",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -16963,7 +16758,7 @@ def test_run_iteration_fails_when_review_report_mismatches_loop_context(
                 [
                     "Implemented issue: Add structured final report parsing",
                     "Branch: issue-14-report-parsing",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: poetry run pytest",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -17035,7 +16830,7 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
                 [
                     "Implemented issue: Available issue",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -17044,7 +16839,7 @@ def test_run_loop_skips_issue_when_provider_claim_turns_unavailable(
             "\n".join(
                 [
                     "Reviewed issue: Available issue",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -17132,7 +16927,7 @@ def test_run_iteration_calls_provider_completion_after_successful_review(
                 [
                     "Implemented issue: Completion success",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -17141,7 +16936,7 @@ def test_run_iteration_calls_provider_completion_after_successful_review(
             "\n".join(
                 [
                     "Reviewed issue: Completion success",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]
@@ -17193,7 +16988,7 @@ def test_run_iteration_leaves_claim_in_place_when_stage_fails(
                 [
                     "Implemented issue: Wrong title",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -17290,7 +17085,7 @@ def test_run_iteration_surfaces_provider_completion_failure(
                 [
                     "Implemented issue: Completion failure",
                     "Branch: main",
-                    "Commit: abc123",
+                    "Changed files: abc123",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -17299,7 +17094,7 @@ def test_run_iteration_surfaces_provider_completion_failure(
             "\n".join(
                 [
                     "Reviewed issue: Completion failure",
-                    "Commit: abc123",
+                    "Base commit: abc123",
                     "Findings: none",
                     "Review notes: none",
                 ]

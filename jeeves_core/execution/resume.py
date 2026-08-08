@@ -111,17 +111,26 @@ def infer_resume_target(
     issue_entry: dict[str, object],
 ) -> tuple[StageState, int, PostReviewAction | None, int | None]:
     current_state = issue_entry.get("current_state")
+    if current_state == "commit_done":
+        return "commit_done", stage_index_by_name("commit"), None, None
+    post_review_action = issue_entry.get("post_review_action")
+    post_review_target_cycle = issue_entry.get("post_review_target_cycle")
+    if isinstance(post_review_target_cycle, bool):
+        post_review_target_cycle = int(post_review_target_cycle)
+    elif isinstance(post_review_target_cycle, (int, float, str)):
+        post_review_target_cycle = int(post_review_target_cycle)
+    else:
+        post_review_target_cycle = None
+    if current_state == "review_done" and post_review_action == "advance_cycle":
+        return (
+            "review_done",
+            stage_index_by_name("implementation"),
+            "advance_cycle",
+            post_review_target_cycle,
+        )
     if current_state == "review_skipped":
-        post_review_action = issue_entry.get("post_review_action")
         if not isinstance(post_review_action, str) or not post_review_action:
             post_review_action = None
-        post_review_target_cycle = issue_entry.get("post_review_target_cycle")
-        if isinstance(post_review_target_cycle, bool):
-            post_review_target_cycle = int(post_review_target_cycle)
-        elif isinstance(post_review_target_cycle, (int, float, str)):
-            post_review_target_cycle = int(post_review_target_cycle)
-        else:
-            post_review_target_cycle = None
         return (
             "review_skipped",
             stage_index_by_name("review"),
@@ -762,14 +771,28 @@ def validate_resume_plan(
             "manifest already reached completed skipped-review state",
         )
     if (
+        current_state == "commit_done"
+        or (
+            current_state == "review_done"
+            and open_acceptance_count == 0
+            and post_review_action not in FINALIZATION_POST_REVIEW_ACTIONS
+            and issue_entry.get("commit_hash")
+        )
+    ):
+        raise ResumeValidationError(
+            "resume_not_needed",
+            "manifest already reached completed commit state",
+        )
+    if (
         current_state == "review_done"
         and open_acceptance_count == 0
         and post_review_action not in FINALIZATION_POST_REVIEW_ACTIONS
     ):
-        raise ResumeValidationError(
-            "resume_not_needed",
-            "manifest already reached completed review state",
-        )
+        if not manifest.issue_implementation_changed_files(issue_index):
+            raise ResumeValidationError(
+                "resume_not_needed",
+                "manifest already reached completed review state",
+            )
 
     issue_file_value = issue_entry.get("execution_issue_file") or issue_entry.get(
         "issue_file"

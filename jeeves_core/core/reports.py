@@ -83,7 +83,6 @@ class ImplementationReport:
     quality_gates: str
     assumptions: str
     follow_up: str
-    commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,7 +91,6 @@ class ReviewReport:
     base_commit: str
     findings: str
     review_notes: str
-    legacy_commit_field: bool = False
 
 
 class ReportParseError(ValueError):
@@ -170,7 +168,7 @@ def parse_implementation_report(report: str) -> ImplementationReport:
             "Follow-up",
         ),
     )
-    changed_files = values.get("Changed files") or values.get("Commit")
+    changed_files = values.get("Changed files")
     if changed_files is None or not changed_files.strip():
         raise ReportParseError(stage="implementation", field="Changed files")
     return ImplementationReport(
@@ -180,7 +178,6 @@ def parse_implementation_report(report: str) -> ImplementationReport:
         quality_gates=values["Quality gates"],
         assumptions=values["Assumptions"],
         follow_up=values["Follow-up"],
-        commit=values.get("Commit"),
     )
 
 
@@ -190,19 +187,16 @@ def parse_review_report(report: str) -> ReviewReport:
         stage="review",
         required_fields=(
             "Reviewed issue",
+            "Base commit",
             "Findings",
             "Review notes",
         ),
     )
-    base_commit = values.get("Base commit") or values.get("Commit")
-    if base_commit is None or not base_commit.strip():
-        raise ReportParseError(stage="review", field="Base commit")
     return ReviewReport(
         issue_title=values["Reviewed issue"],
-        base_commit=base_commit,
+        base_commit=values["Base commit"],
         findings=values["Findings"],
         review_notes=values["Review notes"],
-        legacy_commit_field="Base commit" not in values and "Commit" in values,
     )
 
 
