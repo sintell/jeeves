@@ -1,0 +1,21 @@
+# Issue 149: Add compact quality-gate repair summaries
+
+- **Type**: Harness efficiency
+- **Status**: Open
+- **Priority**: Next
+- **Blocked by**: Issue 126
+- **Problem**: Full quality-gate stdout and stderr can be large, and when a model reads those artifacts during repair or recovery the output becomes part of the model context. The inspected expensive implementation run included repeated `pytest`, `ruff`, and `mypy` outputs in the model transcript. Once those outputs were in context, every later model step paid for them again as cache-read. Jeeves needs compact failure summaries that guide repair without requiring the model to ingest full gate logs by default.
+- **What to build**: For every quality-gate command, create a compact summary artifact that captures command, status, exit code, elapsed time, stdout/stderr paths, output sizes, and a bounded diagnostic excerpt. Use the summary as the default model-facing artifact for repair and recovery. Keep full stdout/stderr preserved for human inspection and targeted reads.
+- **Observed evidence**: `run_quality_gates()` already writes stdout and stderr artifacts and records paths in the manifest. It does not currently write a bounded summary that a prompt can reference instead of raw logs. The largest single tool outputs in the inspected active run included test and lint command output.
+- **Action plan**: After each quality-gate command, write `gate-XX-summary.json` and `gate-XX-summary.md` near existing stdout/stderr artifacts. Extract concise diagnostics from output using bounded line and byte limits, preferring failing test names, assertion/error lines, traceback heads/tails, lint/typecheck error lines, and command metadata. Record summary artifacts in the manifest. Update recovery and implementation guidance to read summaries first and raw stdout/stderr only through targeted windows when needed.
+- **Acceptance criteria**:
+  - [ ] Each quality-gate result records compact summary artifacts in addition to stdout and stderr artifacts.
+  - [ ] Summary includes command, status, exit code, elapsed seconds, stdout/stderr paths, output sizes, and bounded diagnostic excerpts.
+  - [ ] Failure summaries are useful for pytest, ruff, mypy, and generic command failures without embedding entire logs.
+  - [ ] Successful gate summaries stay short and do not duplicate full stdout/stderr.
+  - [ ] Resume/recovery context points models to summaries before raw gate artifacts.
+  - [ ] Tests cover summary generation for passing command, failing pytest-like output, failing lint/typecheck-like output, and very large output truncation.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not stop preserving full stdout/stderr. Do not change quality-gate command execution semantics. Do not require language-specific parsers for every possible tool.

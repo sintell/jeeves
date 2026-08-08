@@ -1,0 +1,21 @@
+# Issue 153: Add acceptance completion preflight before review
+
+- **Type**: Harness efficiency
+- **Status**: Open
+- **Priority**: Next
+- **Problem**: Review cycles are expensive when implementation has actually satisfied the task but leaves harness-owned acceptance state open. In that case Jeeves can enter additional implementation/review cycles even though the remaining work is just acceptance-state bookkeeping or a concise completion correction. The inspected logs showed many review stages and review cycles, and earlier completed issues noted that stale acceptance state can make completed work appear open.
+- **What to build**: Add a harness preflight between implementation/quality-gates and review that checks whether acceptance state still has open implementation criteria. If the implementation final report claims completion while criteria remain open, Jeeves should produce a compact diagnostic and either request a short acceptance-fix model pass or fail with a specific validation message instead of entering a full review. Review notes should still go through the normal review cycle.
+- **Observed evidence**: Acceptance state is authoritative and exposed through MCP tools, but the model can still forget to mark completed criteria. Issue 139 fixed tool-name alignment, yet the loop still needs a cheaper guardrail for incomplete acceptance updates before a full review stage spends more model tokens.
+- **Action plan**: After implementation and configured quality gates, inspect active acceptance records. If open implementation criteria remain and the implementation report did not explicitly report a blocker, classify the issue as `acceptance_state_incomplete_before_review` and provide a short list of open criteria. Decide the least disruptive behavior during implementation: either fail fast with clear recovery instructions or run a narrow acceptance-reconciliation prompt that may only update acceptance state/results and may not edit code. Keep review-note criteria exempt because those are created by review.
+- **Acceptance criteria**:
+  - [ ] The loop detects open implementation acceptance criteria before starting review.
+  - [ ] The diagnostic lists open criteria compactly and points to acceptance MCP state as the source of truth.
+  - [ ] Review-note criteria created by review remain eligible for normal implementation retry cycles.
+  - [ ] A successful implementation with all acceptance completed proceeds to review normally.
+  - [ ] A blocked implementation can report the blocker without being treated as a bookkeeping failure.
+  - [ ] Tests cover all-complete path, open-criteria path, review-note path, and blocked-report path.
+  - [ ] Token-heavy full review is not started for the open-criteria bookkeeping failure path.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not auto-complete acceptance criteria from markdown checkboxes. Do not bypass review when acceptance is complete unless an existing skipped-review path applies. Do not change acceptance storage schema.

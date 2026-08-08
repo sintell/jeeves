@@ -1,0 +1,22 @@
+# Issue 152: Warn before large no-planning runs
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Priority**: Next
+- **Blocked by**: Issue 132, Issue 133
+- **Problem**: Running a large integration issue with `--no-planning` funnels all discovery, implementation, test failures, review fixes, and finalization into one long implementation conversation. The inspected expensive run used `--no-planning` on a 14-criterion integration issue, which helped create a huge per-stage conversation. Planning and atomic task materialization exist specifically to split this kind of work, but Jeeves currently allows the expensive path without warning.
+- **What to build**: Add a pre-run warning or refusal guard for large issues when planning is disabled. Jeeves should measure issue size and acceptance-count risk before starting implementation. For risky issues, plain mode should print a clear warning with suggested flags, and TUI should show the same risk before backend start. A force flag or explicit override should still allow advanced users to proceed.
+- **Observed evidence**: The expensive issue had many acceptance criteria and broad integration scope. Disabling planning made one implementation stage responsible for a full cross-module change and large test suite creation. Earlier planning work can create atomic task groups with separate implementation/review/commit cycles.
+- **Action plan**: Define large-issue heuristics using acceptance criterion count, issue text length, and possibly blocked-by/decomposition metadata. Add a runtime config flag such as `--allow-large-no-planning` if a hard refusal is chosen, or make the first iteration require explicit confirmation in TUI/plain interactive contexts. For non-interactive runs, fail fast with a helpful message unless override is provided. Document recommended command examples with planning and quality gates enabled.
+- **Acceptance criteria**:
+  - [ ] Jeeves detects risky `--no-planning` runs before the first model stage using acceptance count and issue text size.
+  - [ ] Plain mode reports why the run is risky and suggests enabling planning or using an explicit override.
+  - [ ] TUI startup shows the same risk before backend work begins.
+  - [ ] An explicit override allows `--no-planning` to proceed for users who intentionally accept the cost.
+  - [ ] Small issues can still run with `--no-planning` without warnings or failures.
+  - [ ] Tests cover large issue blocked, large issue overridden, small issue allowed, and resume behavior.
+  - [ ] README or CLI help documents the risk and recommended token-safe command shape.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not remove `--no-planning`. Do not force remote providers to split issues when planning tools are unavailable. Do not change planning MCP task materialization behavior.

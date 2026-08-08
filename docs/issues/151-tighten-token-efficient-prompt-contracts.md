@@ -1,0 +1,21 @@
+# Issue 151: Tighten token-efficient prompt contracts
+
+- **Type**: Prompt efficiency
+- **Status**: Open
+- **Priority**: Next
+- **Problem**: The implementation and review prompts tell the model what to accomplish, but they do not strongly constrain token-expensive behaviors. The inspected expensive stages were dominated by many small turns after broad reads, repeated gate commands, and large tool outputs. The default task instructions are also long enough that every model stage carries repetitive policy text, while still missing concrete token-economy rules.
+- **What to build**: Make the built-in prompts shorter and more explicit about token discipline. The prompts should require targeted reads, narrow search patterns, batched tool calls, compact issue updates, no raw transcript reads unless necessary, and no full gate reruns in review. The implementation prompt should prefer configured procedural quality gates for full checks and only run targeted checks while fixing a specific failure.
+- **Observed evidence**: The initial prompt size was not the main cost, but prompt wording affects model behavior. The active implementation had 42 `read` calls, 20 `grep` calls, 15 `bash` calls, and 32 `apply_patch` calls. Broad reads such as 900-line windows and repeated gate commands created large context that was then reread from cache on every later step.
+- **Action plan**: Refactor `DEFAULT_INSTRUCTIONS` and stage templates to remove repetition and add explicit token-economy rules. Keep required safety, acceptance-state, issue-update, and final-report contracts intact. Add tests that preserve required acceptance tool names, report formats, no-commit/commit-stage behavior, review base-diff rules, review no-gate-rerun rules, and concise prompt expectations.
+- **Acceptance criteria**:
+  - [ ] Implementation prompt tells the model to use narrow file reads, targeted greps, and batched tool calls instead of broad exploratory reads.
+  - [ ] Implementation prompt tells the model to run targeted checks only while diagnosing fixes and leave full configured checks to the procedural `quality_gates` stage.
+  - [ ] Review prompt keeps the base-to-working-tree diff contract and explicitly forbids quality-gate reruns.
+  - [ ] Recovery prompt tells the model to read compact summaries before raw logs or raw OpenCode output.
+  - [ ] Prompt tests still assert required acceptance MCP tool names and final report contracts.
+  - [ ] Snapshot or exact-line prompt tests are updated to reflect shorter prompt text.
+  - [ ] `poetry run pytest tests/test_prompts.py` passes.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not remove safety rules about unrelated changes, blocking conditions, acceptance state, or final report validation. Do not add model-specific hidden prompts outside the existing template system.

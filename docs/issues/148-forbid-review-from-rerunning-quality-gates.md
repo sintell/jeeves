@@ -1,0 +1,21 @@
+# Issue 148: Forbid review from rerunning quality gates
+
+- **Type**: Harness efficiency
+- **Status**: Open
+- **Priority**: Next
+- **Blocked by**: Issue 126
+- **Problem**: Review should inspect the base-to-working-tree diff and acceptance state, not spend model tokens rerunning checks that the harness already owns. The current review prompt says to inspect the diff and relevant code, but it does not explicitly forbid tests, lint, typecheck, build, format checks, package install, or configured quality-gate commands. In expensive runs, repeated `pytest`, `ruff`, and `mypy` output entered the model context and each later review step paid for that accumulated output again.
+- **What to build**: Make the review stage trust recorded harness quality gates and forbid the model from rerunning them. The review prompt should receive a compact recorded-checks summary and should instruct the model to treat passed harness gates as authoritative. The runtime should also detect and fail review if the model invokes configured quality-gate commands or common full-gate commands during review.
+- **Observed evidence**: Quality gates are already a procedural pipeline stage between implementation and review. Test coverage already expects that quality gates run before review when configured. Review postconditions validate the reviewed base commit, but there is no prompt or runtime guard preventing review from rerunning checks.
+- **Action plan**: Extend review prompt context with recorded quality-gate results from the manifest: command, status, exit code, elapsed seconds, and artifact paths only. Update `review.md.j2` to say review must not run tests, lint, typecheck, builds, package installs, formatters, or configured quality gates. Add an OpenCode event guard for review-stage `bash` tool calls that rejects commands matching configured quality gates or common full-gate patterns such as `pytest`, `ruff`, `mypy`, `npm test`, `npm run build`, and package install commands. Keep diff inspection commands allowed.
+- **Acceptance criteria**:
+  - [ ] Review prompt explicitly forbids running tests, lint, typecheck, build, format checks, package installation, and configured quality-gate commands.
+  - [ ] Review prompt includes compact recorded quality-gate status when gates ran before review.
+  - [ ] Review prompt tells the model to trust passed harness quality gates and to report missing/unconfigured gates as a process gap without running them.
+  - [ ] Runtime fails or cancels review with a clear classification when review invokes a configured quality-gate command.
+  - [ ] Runtime guard permits diff/context commands such as `git diff`, `git status`, `git log`, `grep`, and targeted reads.
+  - [ ] Tests cover prompt text, recorded gate summary rendering, forbidden configured gate command, forbidden common full-gate command, and allowed git/context commands.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not remove the review stage. Do not skip review when quality gates pass; Issue 137 covers a different skip path. Do not stop implementation from running targeted checks while actively fixing code.
