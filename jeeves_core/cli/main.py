@@ -46,7 +46,13 @@ from jeeves_core.cli.tui_runner import (
     run_with_tui as _run_with_tui_impl,
 )
 from jeeves_core.core.config import Config
-from jeeves_core.core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.core.errors import (
+    FailureDetails,
+    JeevesExit,
+    die,
+    format_exception_traceback,
+    internal_harness_error_message,
+)
 from jeeves_core.core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
@@ -641,7 +647,7 @@ def _run_configured_main(
                 raise InterruptedRunError(teardown_caused=True) from error
             details = FailureDetails(
                 classification="internal_error",
-                message=f"internal harness error: {error}",
+                message=internal_harness_error_message(error),
             )
             manifest.mark_finished(
                 status="failed",
@@ -650,6 +656,9 @@ def _run_configured_main(
                 failure_message=details.message,
             )
             log.line(details.log_message())
+            log.line("Internal exception traceback:")
+            for line in format_exception_traceback(error).splitlines():
+                log.line(line)
             emit_top_level_failure_event(
                 observer=observer,
                 manifest=manifest,
@@ -762,6 +771,6 @@ def main(
         die(error.message(), classification="interrupted")
     except Exception as error:
         die(
-            f"internal harness error: {error}",
+            internal_harness_error_message(error),
             classification="internal_error",
         )

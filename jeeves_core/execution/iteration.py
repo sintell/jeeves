@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from jeeves_core.core.errors import FailureDetails, JeevesExit, die
+from jeeves_core.core.errors import (
+    FailureDetails,
+    JeevesExit,
+    die,
+    format_exception_traceback,
+    internal_harness_error_message,
+)
 from jeeves_core.core.observer import (
     HarnessEvent,
     HarnessObserver,
@@ -1215,11 +1221,16 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         state_machine.transition("failed", stage_name=stage.name)
                         raise
                     except Exception as error:
+                        message = internal_harness_error_message(error)
+                        log.line(message)
+                        log.line("Internal exception traceback:")
+                        for line in format_exception_traceback(error).splitlines():
+                            log.line(line)
                         record_issue_failure(
                             manifest,
                             issue_index,
                             failure_category="internal_error",
-                            failure_message=f"internal harness error: {error}",
+                            failure_message=message,
                         )
                         state_machine.transition("failed", stage_name=stage.name)
                         cast(
@@ -1234,7 +1245,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             issue_title=selected_issue_title,
                             stage_name=stage.name,
                             classification="internal_error",
-                            message=f"internal harness error: {error}",
+                            message=message,
                         )
                         raise
                 if not cycle_advanced:

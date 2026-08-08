@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -40,6 +41,23 @@ class JeevesExit(SystemExit):
     def __init__(self, details: FailureDetails) -> None:
         super().__init__(1)
         self.details = details
+
+
+def format_exception_message(error: BaseException) -> str:
+    detail = str(error)
+    if detail:
+        return f"{type(error).__name__}: {detail}"
+    return type(error).__name__
+
+
+def internal_harness_error_message(error: BaseException) -> str:
+    return f"internal harness error: {format_exception_message(error)}"
+
+
+def format_exception_traceback(error: BaseException) -> str:
+    return "".join(
+        traceback.format_exception(type(error), error, error.__traceback__)
+    ).rstrip()
 
 
 def die(

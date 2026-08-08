@@ -41,7 +41,7 @@ from jeeves_core.core.config import (
     OpenCodeModelOverrides,
     RuntimeConfig,
 )
-from jeeves_core.core.errors import JeevesExit, die
+from jeeves_core.core.errors import JeevesExit, die, internal_harness_error_message
 from jeeves_core.core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
@@ -281,6 +281,12 @@ def interrupt_idle_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "jeeves_core.execution.loop.wait_for_issue_source_poll",
         lambda **_kwargs: (_ for _ in ()).throw(InterruptedRunError()),
+    )
+
+
+def test_internal_harness_error_message_includes_exception_type() -> None:
+    assert internal_harness_error_message(KeyError("planning")) == (
+        "internal harness error: KeyError: 'planning'"
     )
 
 
@@ -9145,7 +9151,12 @@ def test_run_iteration_records_selected_issue_failure_when_review_issue_reload_c
     assert issue_entry["current_state"] == "failed"
     assert issue_entry["final_state"] == "failed"
     assert issue_entry["failure_category"] == "internal_error"
-    assert issue_entry["failure_message"] == "internal harness error: boom"
+    assert issue_entry["failure_message"] == (
+        "internal harness error: RuntimeError: boom"
+    )
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Internal exception traceback:" in log_text
+    assert "RuntimeError: boom" in log_text
     assert [stage["stage_name"] for stage in issue_entry["stages"]] == [
         "implementation",
         "quality_gates",
@@ -11845,7 +11856,7 @@ def test_main_emits_top_level_failure_event_for_backend_startup_error(
     assert failure_event.stage_name is None
     assert failure_event.failure_category == "internal_error"
     assert failure_event.failure_message == (
-        "internal harness error: backend startup failed"
+        "internal harness error: RuntimeError: backend startup failed"
     )
     assert observer.events[-1].status == "failed"
 
@@ -11923,7 +11934,8 @@ def test_main_classifies_observer_callback_errors_as_internal_error(
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: internal_error: internal harness error: observer callback failed "
+        "jeeves: internal_error: internal harness error: ObserverDispatchError: "
+        "observer callback failed "
         "for event session_started" in capsys.readouterr().err
     )
 
@@ -11986,7 +11998,8 @@ def test_main_classifies_startup_lock_audit_observer_callback_errors_as_internal
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: internal_error: internal harness error: observer callback failed "
+        "jeeves: internal_error: internal harness error: ObserverDispatchError: "
+        "observer callback failed "
         "for event failure" in capsys.readouterr().err
     )
 
@@ -16287,16 +16300,17 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
 
     assert excinfo.value.code == 1
     assert (
-        "jeeves: internal_error: internal harness error: boom"
+        "jeeves: internal_error: internal harness error: RuntimeError: boom"
         in capsys.readouterr().err
     )
     assert seen_tmp_dir is not None
     manifest = read_manifest(seen_tmp_dir)
     assert manifest["failure_category"] == "internal_error"
-    assert manifest["failure_message"] == "internal harness error: boom"
-    assert "category=internal_error" in (tmp_path / "jeeves.log").read_text(
-        encoding="utf-8"
-    )
+    assert manifest["failure_message"] == "internal harness error: RuntimeError: boom"
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "category=internal_error" in log_text
+    assert "Internal exception traceback:" in log_text
+    assert "RuntimeError: boom" in log_text
 
 
 def test_run_iteration_fails_with_missing_required_report_field(
