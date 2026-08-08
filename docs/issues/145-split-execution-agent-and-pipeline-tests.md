@@ -1,0 +1,22 @@
+# Issue 145: Split execution agent and pipeline tests
+
+- **Type**: Test architecture refactor
+- **Status**: Open
+- **Blocked by**: Issue 141
+- **Related issues**: Builds on execution loop split from Issue 115, prompt renderer work from Issues 120 and 121, pipeline stages from Issues 125 through 127, automatic commit stage from Issue 130, and planning MCP from Issue 132.
+- **Problem**: Execution-related tests are partly split already but still mix module ownership. `tests/test_opencode_runner.py` is about 1,145 lines and combines OpenCode config generation, environment injection, backend server lifecycle, run collection, PTY process management, subprocess environment wiring, observer completion events, and debug diagnostics. Pipeline, prompt, planning, postcondition, commit-stage, and worktree tests are flat root files even though the app now has `jeeves_core/execution/` and `jeeves_core/execution/agent/` subpackages.
+- **What to build**: Move and split execution tests so they mirror `jeeves_core/execution/` and `jeeves_core/execution/agent/`. Agent tests should live under `tests/execution/agent/`; pipeline, planning, prompt, stage, quality-gate, postcondition, commit-stage, resume, iteration, and worktree coverage should live under `tests/execution/` with file names matching the module or cohesive behavior under test.
+- **Nuances**: Keep fake process, fake live renderer, and collecting observer helpers scoped to agent tests unless reused elsewhere. Do not move loop-level CLI-derived tests from Issue 142 into agent files unless they are really testing the agent seam. Preserve focused small files where they are already cohesive; moving a file into a mirrored directory is enough when the file is already readable.
+- **Action plan**: Split `test_opencode_runner.py` into `tests/execution/agent/test_opencode_config.py`, `test_opencode_environment.py`, `test_opencode_collector.py`, `test_opencode_process_session.py`, `test_opencode_runner.py`, and `test_opencode_backend.py` or an equivalent cohesive set. Move `test_opencode_events.py` and `test_streaming.py` under `tests/execution/agent/`. Move existing root execution tests such as `test_pipeline_stages.py`, `test_planning_mcp.py`, `test_postconditions.py`, `test_prompt_renderer.py`, `test_prompts.py`, `test_commit_stage.py`, and `test_worktree.py` under `tests/execution/`, splitting further only when a file mixes multiple execution modules.
+- **Acceptance criteria**:
+  - [ ] Agent tests live under `tests/execution/agent/` and are grouped by config/environment, event parsing, collection, process session, runner behavior, streaming, and backend lifecycle.
+  - [ ] `tests/test_opencode_runner.py` no longer exists as a single 1k+ line mixed-responsibility file.
+  - [ ] Prompt, prompt-renderer, planning MCP, pipeline stages, quality gates, postconditions, commit stage, resume, iteration, and worktree tests live under `tests/execution/`.
+  - [ ] Files that are already small and cohesive are moved without unnecessary internal rewrites.
+  - [ ] Fake process and observer helpers are local or package-local, not global fixtures.
+  - [ ] Split files stay near a practical readability target, with any file above about 800 lines justified by one cohesive execution behavior area.
+  - [ ] `poetry run pytest tests/execution` passes.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change OpenCode config payloads, MCP injection behavior, stream parsing, stage contracts, quality-gate behavior, worktree ownership checks, prompt text, or pipeline semantics. Do not introduce a new generic execution-test fixture that masks module boundaries.

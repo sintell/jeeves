@@ -1,0 +1,24 @@
+# Issue 142: Split CLI tests by runtime concern
+
+- **Type**: Test architecture refactor
+- **Status**: Open
+- **Blocked by**: Issue 141
+- **Problem**: `tests/test_cli.py` is about 17,290 lines and no longer tests only CLI behavior. It contains import/help smoke tests, argument parsing, config validation, run-manifest persistence, dry-run planning, startup stale-lock recovery, TUI startup recovery and worker orchestration, acceptance MCP cleanup, planned-task refresher behavior, execution loop and stage orchestration, quality gates, budget checks, resume validation and replay, observer and failure events, provider lifecycle completion, and OpenCode lifecycle handling. This makes edits risky and hides the true owner of each regression.
+- **What to build**: Split `test_cli.py` into focused files that mirror the app's current modules and runtime concerns. CLI parsing and entry routing should live under `tests/cli/`; run-manifest atomic write coverage should live under `tests/persistence/`; execution loop, resume, quality-gate, budget, post-review-cycle, and provider-completion regressions should live under `tests/execution/`; TUI runner orchestration should live under `tests/cli/` or `tests/ui/` based on ownership; OpenCode backend lifecycle tests should move to `tests/execution/agent/` where appropriate.
+- **Nuances**: Preserve the `bypass_postconditions` and `isolate_cli_workspace` autouse fixture behavior only for tests that currently depend on it. Do not promote those fixtures into global root `conftest.py`. Prefer local helper modules such as `tests/support/cli.py`, `tests/support/execution.py`, and `tests/support/manifests.py` only when helpers are shared across multiple split files. Keep existing monkeypatch patch points stable while moving tests; do not change production module exports just to make the split easier. The file currently imports `jeeves.py` by constructing a spec from `REPO_ROOT`, so nested paths must compute the repository root through shared support or a robust parent search.
+- **Action plan**: First extract shared factories such as `make_config`, remote resume config builders, fake backend helpers, report-text helpers, stale-lock helpers, and manifest builders into scoped support modules. Then split the top-level tests by responsibility: `tests/cli/test_args.py`, `tests/cli/test_config_validation.py`, `tests/cli/test_main_routing.py`, `tests/cli/test_dry_run.py`, `tests/cli/test_startup_recovery.py`, `tests/cli/test_tui_runner.py`, `tests/persistence/test_run_manifest.py`, `tests/execution/test_loop_orchestration.py`, `tests/execution/test_resume.py`, `tests/execution/test_quality_gates.py`, `tests/execution/test_budgets.py`, `tests/execution/test_observer_events.py`, and provider lifecycle files under `tests/providers/` or `tests/execution/` depending on the seam under test. Run focused subsets after each move, then remove the original file.
+- **Acceptance criteria**:
+  - [ ] `tests/test_cli.py` no longer exists as a monolithic file.
+  - [ ] CLI argument parsing, help/module import smoke tests, display-mode routing, and config validation live under `tests/cli/`.
+  - [ ] Run-manifest atomic replacement, parent-directory fsync, and task-group serialization coverage lives under `tests/persistence/`.
+  - [ ] Dry-run, startup recovery, stale-lock recovery, explicit resume, and TUI startup recovery coverage are split into files with scoped fixtures.
+  - [ ] Execution loop coverage for stage sequencing, quality gates, budgets, interruptions, failure classification, provider completion, and multi-cycle resume no longer lives in CLI-named files unless it is directly testing the CLI boundary.
+  - [ ] TUI runner tests for worker cancellation, app exit precedence, `Ctrl+Q`, teardown, and final failure reporting are grouped around `jeeves_core.cli.tui_runner` behavior.
+  - [ ] OpenCode lifecycle assertions from the old CLI file are moved to `tests/execution/agent/` unless they explicitly assert top-level CLI handling.
+  - [ ] Autouse monkeypatch fixtures keep their old effective scope and do not affect unrelated test packages.
+  - [ ] Split files stay near a practical readability target, with any file above about 800 lines justified by a single cohesive behavior area.
+  - [ ] `poetry run pytest tests/cli tests/execution tests/persistence tests/providers` passes for the moved CLI-derived coverage.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change CLI flags, resume semantics, startup recovery behavior, observer event payloads, quality-gate behavior, provider lifecycle behavior, or OpenCode runtime behavior. Do not collapse distinct runtime concerns into a new large helper module.

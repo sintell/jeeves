@@ -1,0 +1,24 @@
+# Issue 143: Split issue and provider tests by domain
+
+- **Type**: Test architecture refactor
+- **Status**: Open
+- **Blocked by**: Issue 141
+- **Related issues**: Builds on issue-domain module split from Issue 113, provider package move from Issue 114, provider matrix coverage from Issue 98, and provider-result publishing from Issue 104.
+- **Problem**: `tests/test_issues.py` is about 2,984 lines and mixes issue markdown parsing, acceptance-state reconciliation, local Markdown provider selection, remote workfile materialization, acceptance MCP runtime smoke coverage, local result publishing, label filtering, GitHub provider tests, Forgejo provider tests, and JIRA provider tests. `tests/test_provider_matrix.py` adds another 1,235 lines of lifecycle matrix coverage with fake transports and file-scoped fixtures. The current grouping obscures whether a regression belongs to `jeeves_core.issues`, `jeeves_core.providers`, or `jeeves_core.execution.acceptance_mcp`.
+- **What to build**: Split issue-domain and provider coverage to mirror `jeeves_core/issues/`, `jeeves_core/providers/`, and `jeeves_core/execution/acceptance_mcp.py`. Keep provider-neutral issue tests under `tests/issues/`, provider implementation tests under `tests/providers/`, the provider matrix under `tests/providers/`, and acceptance MCP runtime tests under `tests/execution/`.
+- **Nuances**: Preserve fake HTTP transports and provider matrix fixtures without over-generalizing them. Provider-neutral issue-domain tests should not import concrete GitHub, Forgejo, or JIRA providers. Provider tests should assert API endpoint shape, pagination, label mutation, materialization, authentication, and error wrapping near the provider modules they cover. Keep compatibility coverage for `jeeves_core.issues.tracker` exports only where it protects an external import surface or old manifest behavior.
+- **Action plan**: Extract shared issue text writers and fake provider transports into local support modules only after the first split shows real duplication. Move parsing and identity tests to `tests/issues/test_parsing.py` and `tests/issues/test_identity.py`, acceptance reconciliation to `tests/issues/test_acceptance.py`, local Markdown provider selection and planning to `tests/issues/test_local_provider.py`, local results publishing to `tests/issues/test_results.py`, remote label-matching and selection dispatch to `tests/providers/test_selection.py`, GitHub coverage to `tests/providers/test_github.py`, Forgejo coverage to `tests/providers/test_forgejo.py`, JIRA coverage to `tests/providers/test_jira.py`, acceptance MCP runtime and manifest service coverage to `tests/execution/test_acceptance_mcp.py`, and matrix lifecycle coverage to `tests/providers/test_provider_matrix.py`.
+- **Acceptance criteria**:
+  - [ ] `tests/test_issues.py` no longer exists as a monolithic mixed-domain file.
+  - [ ] Issue parsing, heading/native identity, local issue refs, acceptance bootstrap/reconcile/fallback, local provider snapshots, local work-context behavior, and local results blocks live under `tests/issues/`.
+  - [ ] Acceptance MCP runtime and manifest acceptance-state service tests live under `tests/execution/`.
+  - [ ] GitHub, Forgejo, and JIRA provider tests live under separate `tests/providers/test_*.py` files with provider-specific fake transports.
+  - [ ] Provider matrix lifecycle coverage stays parametrized and lives under `tests/providers/` with its autouse fixtures scoped to that package or file only.
+  - [ ] Provider fake transports are reusable where useful but not moved into a giant catch-all helper module.
+  - [ ] Provider-neutral issue tests do not import concrete remote provider implementations.
+  - [ ] Split files stay near a practical readability target, with any file above about 800 lines justified by one cohesive provider or matrix scenario set.
+  - [ ] `poetry run pytest tests/issues tests/providers tests/execution/test_acceptance_mcp.py` passes.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not change provider API behavior, remote mutation policy, acceptance-state semantics, local Markdown parsing, or matrix scenario coverage. Do not remove compatibility tests only because the app code now has narrower modules.

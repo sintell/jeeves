@@ -1,0 +1,23 @@
+# Issue 141: Reorganize tests into package mirrored tree
+
+- **Type**: Test architecture refactor
+- **Status**: Open
+- **Related issues**: Follows the nested package work from Issue 112, issue-domain split from Issue 113, provider move from Issue 114, execution split from Issue 115, CLI split from Issue 116, UI split from Issue 117, persistence/config split from Issue 118, readability pass from Issue 119, and test isolation work from Issue 100.
+- **Problem**: The application is organized under `jeeves_core/{cli,core,execution,issues,persistence,providers,ui}`, but tests still live as a mostly flat `tests/test_*.py` set. This makes ownership hard to infer and leaves new tests likely to land in the wrong file. Current outliers are `tests/test_cli.py` at about 17k lines, `tests/test_tui_state.py` at about 3.7k lines, `tests/test_tui.py` at about 3.5k lines, and `tests/test_issues.py` at about 3k lines. Even smaller tests no longer advertise the same module boundaries as the app.
+- **What to build**: Introduce a package-mirrored test tree under `tests/` with domain directories for `cli`, `core`, `execution`, `execution/agent`, `issues`, `persistence`, `providers`, `ui`, and shared helpers under `tests/support`. Move the small one-topic tests first without changing behavior, then leave the monolithic file splits to follow-up issues.
+- **Nuances**: `pyproject.toml` already has `testpaths = ["tests"]`, so pytest can collect nested test modules without config changes. Keep the root `tests/conftest.py` minimal for repository path setup. Do not move file-scoped autouse monkeypatch fixtures from `test_cli.py` or `test_provider_matrix.py` into root `conftest.py`, because doing so would weaken unrelated tests. Watch for `Path(__file__).resolve().parents[...]` assumptions after nesting. Historical `docs/issues/*` command logs reference old flat paths; do not rewrite historical issue history unless a later issue explicitly updates active documentation.
+- **Action plan**: Create the mirrored directory skeleton, move focused small files to their corresponding package directories, and introduce `tests/support/` only for helpers shared by more than one new file. Keep package-local `conftest.py` files scoped to their package when broad fixtures are necessary. Start with low-risk files such as `test_reports.py`, `test_redaction.py`, `test_tempfiles.py`, `test_terminal.py`, `test_provider_http.py`, `test_prompts.py`, `test_prompt_renderer.py`, `test_postconditions.py`, `test_planning_mcp.py`, `test_commit_stage.py`, `test_timeline.py`, `test_tui_commit_report.py`, and `test_worktree.py`. Verify collection before and after each group of moves.
+- **Acceptance criteria**:
+  - [ ] `tests/` contains package-mirrored directories for `cli`, `core`, `execution`, `execution/agent`, `issues`, `persistence`, `providers`, and `ui`.
+  - [ ] Shared helpers live under `tests/support/` only when they are reused across files; one-off helpers stay in the local test file.
+  - [ ] Root `tests/conftest.py` remains limited to global test setup and does not inherit CLI-specific or provider-matrix-specific monkeypatch behavior.
+  - [ ] Small one-topic test files are moved to directories matching the `jeeves_core` module they primarily cover.
+  - [ ] Imports and path calculations are updated for nested test file locations.
+  - [ ] Old flat test files are removed once their contents are moved; no duplicate collection remains.
+  - [ ] Historical `docs/issues/*` records are left intact unless they are active acceptance criteria for the refactor.
+  - [ ] `poetry run pytest --collect-only` passes.
+  - [ ] Targeted pytest commands for every moved small-test group pass.
+  - [ ] `poetry run pytest` passes after the foundational moves.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not rewrite production code to fit the test move. Do not split the 17k-line CLI test file, the 3k-line UI test files, or the provider matrix in this foundational issue beyond whatever tiny prerequisite moves are unavoidable; those are covered by follow-up issues. Do not create a test README index in `docs/issues/`.

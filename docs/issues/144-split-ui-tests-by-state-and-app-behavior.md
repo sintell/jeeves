@@ -1,0 +1,24 @@
+# Issue 144: Split UI tests by state and app behavior
+
+- **Type**: Test architecture refactor
+- **Status**: Open
+- **Blocked by**: Issue 141
+- **Related issues**: Builds on Textual UI split from Issue 117, TUI state store from Issue 40, TUI layout work from Issues 41 through 81, provider identity UI updates from Issue 94, and agent todo rendering from Issue 101.
+- **Problem**: `tests/test_tui_state.py` is about 3,728 lines and `tests/test_tui.py` is about 3,461 lines. They cover many unrelated UI and state behaviors in only two files: planned-task snapshots, waiting state, selection and auto-follow, manifest hydration, provider identity, acceptance refresh, progress/event reduction, bounded logs, agent todos, Textual layout, footer metrics, task cards, detail rendering, compact mode, navigation, keybinding help, commit report view, live progress panels, scroll behavior, terminal-state visibility, and `Ctrl+Q`. Large files make UI regressions difficult to place and review.
+- **What to build**: Split UI tests under `tests/ui/` by state-store behavior and Textual app behavior. Keep state reducer and hydration tests separate from live Textual app rendering tests. Keep shared TUI factories and render helpers small and local to `tests/support/ui.py` only when multiple files need them.
+- **Nuances**: Preserve async Textual `Pilot` tests and avoid increasing flakiness by over-splitting fixtures that must share app setup conventions. Keep pure state tests fast and independent from Textual imports where possible. Preserve existing helper behavior such as `make_task`, acceptance-record builders, `render_text`, git commit helpers used by commit-report tests, and provider identity fixtures, but scope them to the files that need them.
+- **Action plan**: Split `test_tui_state.py` into files such as `tests/ui/test_state_planned_tasks.py`, `test_state_selection.py`, `test_state_hydration.py`, `test_state_acceptance_refresh.py`, `test_state_progress_events.py`, `test_state_provider_identity.py`, and `test_state_agent_todos.py`. Split `test_tui.py` into files such as `tests/ui/test_app_layout.py`, `test_app_task_list.py`, `test_app_detail_view.py`, `test_app_footer.py`, `test_app_navigation.py`, `test_app_keybindings.py`, `test_app_commit_report.py`, `test_app_live_progress.py`, and `test_app_terminal_states.py`. Move existing `test_tui_commit_report.py` under the same UI directory if not already moved by Issue 141.
+- **Acceptance criteria**:
+  - [ ] `tests/test_tui_state.py` and `tests/test_tui.py` no longer exist as monolithic root files.
+  - [ ] Pure `TuiSessionStateStore` tests live in state-focused files under `tests/ui/` and do not require constructing a Textual app.
+  - [ ] Textual app rendering and `Pilot` interaction tests live in app-focused files under `tests/ui/`.
+  - [ ] Planned-task snapshot, waiting-state, selection, hydration, acceptance refresh, progress-event reduction, provider identity, and agent-todo behaviors are grouped in separate state files.
+  - [ ] Layout, task-list scrolling, detail view, footer metrics, keyboard navigation, keybinding help, commit report, live progress panels, compact layout, terminal states, and `Ctrl+Q` behaviors are grouped in separate app files.
+  - [ ] Shared UI helpers are small, typed, and do not become a new several-thousand-line test utility module.
+  - [ ] Async Textual tests remain deterministic and do not introduce shared mutable app state between files.
+  - [ ] Split files stay near a practical readability target, with any file above about 800 lines justified by one cohesive UI behavior area.
+  - [ ] `poetry run pytest tests/ui` passes.
+  - [ ] `poetry run pytest` passes.
+  - [ ] `poetry run ruff check .` passes.
+  - [ ] `poetry run mypy` passes.
+- **Non-goals**: Do not redesign the TUI, change Textual bindings, change task-state semantics, or alter provider identity rendering. Do not weaken UI assertions just to make files smaller.
