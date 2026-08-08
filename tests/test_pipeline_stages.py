@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -220,6 +221,66 @@ class StubRunner:
         return []
 
 
+@dataclass(frozen=True)
+class ModelStubRunner:
+    output_lines: tuple[str, ...]
+    kind: str = "model"
+
+    def prepare_run(
+        self, dispatch_context: StageDispatchContext, issue_text: str
+    ) -> StagePreparedRun:
+        del issue_text
+        return StagePreparedRun(
+            prompt="stub prompt",
+            expected_report_prefixes=("stub",),
+            selected_model=dispatch_context.config.opencode.model,
+            input_payload={
+                "stage_kind": self.kind,
+                "stage_name": dispatch_context.stage_name,
+            },
+        )
+
+    def execute(
+        self,
+        *,
+        backend: object,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult:
+        del backend, prepared_run
+        dispatch_context.output_file.write_text(
+            "".join(self.output_lines), encoding="utf-8"
+        )
+        return AgentResult(
+            returncode=0,
+            report="stub",
+            usage=UsageTotals(
+                input_tokens=11,
+                output_tokens=7,
+                reasoning_tokens=5,
+                total_tokens=23,
+                cache_write_tokens=3,
+                cache_read_tokens=2,
+            ),
+            elapsed_seconds=0.1,
+        )
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult:
+        del report_text, context
+        return StageRunResult(parsed_report={})
+
+    def report_logger(self, log: LogWriter, report: object) -> None:
+        del log, report
+
+    def postcondition_validator(
+        self, context: StageRunContext, parsed_report: object
+    ) -> list[PostconditionResult]:
+        del context, parsed_report
+        return []
+
+
 def test_run_iteration_supports_failed_stage_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,6 +346,84 @@ def test_run_iteration_supports_failed_stage_outcome(
     )
     assert finished_event.status == "failed"
     assert finished_event.failure_message == "stage failed cleanly"
+
+
+def test_run_iteration_logs_model_stage_usage_diagnostics_and_records_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "146-issue.md"
+    issue_text = "# Issue 146: Usage diagnostics\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest_dir = tmp_path / "artifacts"
+    manifest_dir.mkdir()
+    manifest = RunManifest(manifest_dir, cwd=tmp_path, command_line_inputs=[])
+    config = make_config(issue_file)
+    backend = CapturingBackend(
+        AgentResult(
+            returncode=0,
+            report="unused",
+            usage=UsageTotals(total_tokens=1),
+            elapsed_seconds=0.1,
+        )
+    )
+    stage = PipelineStage(
+        name="implementation",
+        artifact_slug="implement",
+        runner=ModelStubRunner(
+            output_lines=(
+                (
+                    '{"type":"tool_use","part":{"type":"tool","tool":"bash",'
+                    '"title":"git status","state":{"status":"completed",'
+                    '"output":"ok"}}}\n'
+                ),
+                (
+                    '{"type":"tool_use","part":{"type":"tool","tool":"read",'
+                    '"state":{"status":"completed","output":"1234567890"}}}\n'
+                ),
+                (
+                    '{"type":"step_finish","part":{"reason":"done","tokens":'
+                    '{"input":11,"output":7,"reasoning":5,"total":23,'
+                    '"cache":{"write":3,"read":2}}}}\n'
+                ),
+            )
+        ),
+        running_state="implementation_running",
+        completed_state="implementation_done",
+        on_completed=lambda _context: StageOutcome.terminal_completed(),
+    )
+    monkeypatch.setattr(loop_module, "pipeline_stages", lambda: (stage,))
+    monkeypatch.setattr(loop_module, "current_git_branch", lambda cwd=None: "issue-146")
+    monkeypatch.setattr(loop_module, "current_git_commit", lambda cwd=None: "abc123")
+
+    log_path = tmp_path / "jeeves.log"
+    with LogWriter(log_path) as log:
+        run_iteration(
+            config,
+            log,
+            manifest_dir,
+            backend,
+            1,
+            issue_file,
+            issue_text,
+            manifest=manifest,
+            issue_work_context=local_issue_work_context(issue_file),
+            observer=NO_OP_HARNESS_OBSERVER,
+        )
+
+    stage_entry = cast(
+        list[dict[str, object]], manifest.selected_issues[0]["stages"]
+    )[0]
+    artifacts = cast(dict[str, str], stage_entry["artifacts"])
+    assert "usage_summary_json" in artifacts
+    assert "usage_summary_md" in artifacts
+    summary_path = manifest_dir / artifacts["usage_summary_json"]
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["total_steps"] == 1
+    assert summary["total_tokens"] == 23
+    assert summary["tool_counts"] == {"bash": 1, "read": 1}
+    assert summary["largest_tool_output_source"] == "read"
+    assert "Implementation usage diagnostics:" in log_path.read_text(encoding="utf-8")
+    assert "largest_tool_output=read" in log_path.read_text(encoding="utf-8")
 
 
 def test_run_iteration_supports_interrupted_stage_outcome(

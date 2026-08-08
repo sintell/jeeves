@@ -81,7 +81,12 @@ from jeeves_core.execution.stages import (
 from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.issues.parsing import extract_issue_by_title
 from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
+from jeeves_core.persistence.stage_usage_summary import (
+    format_stage_usage_summary_log_line,
+    read_stage_usage_summary,
+)
 
 
 @dataclass(frozen=True)
@@ -214,6 +219,18 @@ def _emit_stage_finished_event(
             failure_message=failure_message,
         ),
     )
+
+
+def _log_stage_usage_summary(
+    log: LogWriter, manifest: RunManifest, issue_index: int, stage_name: str
+) -> None:
+    summary_path = manifest.stage_artifact_path(
+        issue_index, stage_name, "usage_summary_json"
+    )
+    summary = read_stage_usage_summary(summary_path)
+    if summary is None:
+        return
+    log.line(format_stage_usage_summary_log_line(summary))
 
 
 def run_stage(
@@ -416,6 +433,7 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            _log_stage_usage_summary(log, manifest, issue_index, stage.name)
             emit_observer_event(
                 observer,
                 HarnessEvent(
@@ -466,6 +484,7 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            _log_stage_usage_summary(log, manifest, issue_index, stage.name)
             emit_observer_event(
                 observer,
                 HarnessEvent(
@@ -513,6 +532,7 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            _log_stage_usage_summary(log, manifest, issue_index, stage.name)
             emit_observer_event(
                 observer,
                 HarnessEvent(
@@ -596,6 +616,7 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            _log_stage_usage_summary(log, manifest, issue_index, stage.name)
             emit_observer_event(
                 observer,
                 HarnessEvent(
@@ -651,6 +672,7 @@ def run_stage(
                 failure_category=details.classification,
                 failure_message=details.message,
             )
+            _log_stage_usage_summary(log, manifest, issue_index, stage.name)
             emit_observer_event(
                 observer,
                 HarnessEvent(
@@ -702,6 +724,7 @@ def run_stage(
             elapsed_seconds=result.elapsed_seconds,
             canonical_commit=stage_result.canonical_commit,
         )
+        _log_stage_usage_summary(log, manifest, issue_index, stage.name)
         if stage.name == "implementation" and manifest.issue_git_safety_enforced(
             issue_index
         ):
@@ -1251,6 +1274,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 or "stage_failed",
                                 failure_message=message,
                             )
+                            _log_stage_usage_summary(
+                                log, manifest, issue_index, stage.name
+                            )
                             _emit_stage_finished_event(
                                 manifest=manifest,
                                 stage=stage,
@@ -1313,6 +1339,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 canonical_commit=stage_run.canonical_commit,
                                 failure_category="interrupted",
                                 failure_message=message,
+                            )
+                            _log_stage_usage_summary(
+                                log, manifest, issue_index, stage.name
                             )
                             _emit_stage_finished_event(
                                 manifest=manifest,
@@ -1416,6 +1445,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         record_interrupted_stage_if_started(
                             manifest, issue_index, stage.name
                         )
+                        _log_stage_usage_summary(log, manifest, issue_index, stage.name)
                         record_issue_failure(
                             manifest,
                             issue_index,
@@ -1447,6 +1477,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                         record_interrupted_stage_if_started(
                             manifest, issue_index, stage.name
                         )
+                        _log_stage_usage_summary(log, manifest, issue_index, stage.name)
                         record_issue_failure(
                             manifest,
                             issue_index,

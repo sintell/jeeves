@@ -38,6 +38,7 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_opencode_config,
 )
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
+from jeeves_core.persistence.stage_usage_summary import write_stage_usage_summary
 from jeeves_core.persistence.timeline import TimelineWriter
 
 if TYPE_CHECKING:
@@ -795,6 +796,52 @@ class RunManifest:
     ) -> None:
         self._stage_artifacts(stage_entry)[artifact_name] = self._relative_path(
             artifact_path
+        )
+
+    def _write_model_stage_usage_summary(
+        self,
+        *,
+        issue_index: int,
+        stage_name: str,
+        stage_entry: dict[str, object],
+    ) -> None:
+        if stage_entry.get("stage_kind") != "model":
+            return
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        if attempt_dir is None:
+            return
+        artifacts = stage_entry.get("artifacts")
+        if not isinstance(artifacts, dict):
+            return
+        prompt_path = self._resolve_recorded_path(artifacts.get("prompt"))
+        output_path = self._resolve_recorded_path(artifacts.get("output"))
+        _, json_path, markdown_path = write_stage_usage_summary(
+            store=StageArtifactStore(attempt_dir),
+            stage_name=stage_name,
+            prompt_path=prompt_path,
+            output_path=output_path,
+        )
+        self._record_stage_artifact(
+            stage_entry=stage_entry,
+            artifact_name="usage_summary_json",
+            artifact_path=json_path,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type="usage_summary_json",
+            path=json_path,
+        )
+        self._record_stage_artifact(
+            stage_entry=stage_entry,
+            artifact_name="usage_summary_md",
+            artifact_path=markdown_path,
+        )
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type="usage_summary_md",
+            path=markdown_path,
         )
 
     def stage_artifact_path(
@@ -1705,6 +1752,11 @@ class RunManifest:
                 artifact_type="result",
                 path=result_path,
             )
+            self._write_model_stage_usage_summary(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                stage_entry=stage_entry,
+            )
 
         issue_entry = self._issue_entry(issue_index)
         task_entry = self._task_entry_from_issue_entry(issue_entry)
@@ -2004,6 +2056,11 @@ class RunManifest:
                 stage_name=stage_name,
                 artifact_type="result",
                 path=result_path,
+            )
+            self._write_model_stage_usage_summary(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                stage_entry=stage_entry,
             )
         attempt_number = stage_entry.get("attempt_number")
         cycle_number = stage_entry.get("cycle_number")

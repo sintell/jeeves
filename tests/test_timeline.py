@@ -124,6 +124,8 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "validation",
         "artifact",
         "artifact",
+        "artifact",
+        "artifact",
         "stage_finish",
         "failure",
     ]
@@ -219,6 +221,14 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "path": "result.json",
     }
     assert timeline[11]["payload"] == {
+        "artifact_type": "usage_summary_json",
+        "path": "usage-summary.json",
+    }
+    assert timeline[12]["payload"] == {
+        "artifact_type": "usage_summary_md",
+        "path": "usage-summary.md",
+    }
+    assert timeline[13]["payload"] == {
         "status": "completed",
         "returncode": 0,
         "elapsed_time_seconds": 2.5,
@@ -233,7 +243,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "cache_read_tokens": 0,
         },
     }
-    assert timeline[12]["payload"] == {
+    assert timeline[14]["payload"] == {
         "scope": "issue",
         "failure_category": "validation_failed",
         "failure_message": "Authorization: Bearer [REDACTED]",

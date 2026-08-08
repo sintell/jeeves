@@ -6091,6 +6091,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             1, "implement", "issue_workfile.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+        "usage_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.json"
+        ),
+        "usage_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.md"
+        ),
     }
     assert implementation_stage["selected_model"] == "openai/gpt-5.4"
     assert implementation_stage["final_report_text"] == expected_reports[0]
@@ -6138,6 +6144,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             1, "review", "issue_workfile.md"
         ),
         "result": relative_stage_attempt_artifact(1, "review", "result.json"),
+        "usage_summary_json": relative_stage_attempt_artifact(
+            1, "review", "usage-summary.json"
+        ),
+        "usage_summary_md": relative_stage_attempt_artifact(
+            1, "review", "usage-summary.md"
+        ),
     }
     assert review_stage["selected_model"] == "openai/gpt-5.4"
     assert review_stage["final_report_text"] == expected_reports[1]
@@ -8811,6 +8823,12 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
             1, "implement", "recovery.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+        "usage_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.json"
+        ),
+        "usage_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.md"
+        ),
     }
     assert implementation_stage["selected_model"] == "openai/gpt-5.4"
     assert implementation_stage["final_report_text"] is None
@@ -9493,6 +9511,12 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
             1, "implement", "recovery.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+        "usage_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.json"
+        ),
+        "usage_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.md"
+        ),
     }
     assert implementation_stage["selected_model"] == "openai/gpt-5.4"
     assert implementation_stage["final_report_text"] is None
@@ -15842,6 +15866,12 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
             1, "implement", "recovery.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+        "usage_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.json"
+        ),
+        "usage_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "usage-summary.md"
+        ),
     }
     assert implementation_stage["selected_model"] == "openai/gpt-5.4"
     assert implementation_stage["final_report_text"] is None
