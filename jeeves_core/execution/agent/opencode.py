@@ -54,6 +54,24 @@ OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/
 JEEVES_ACCEPTANCE_MCP_NAME = "acceptance"
 
 
+def build_opencode_environment(
+    *,
+    model: str,
+    acceptance_mcp_url: str | None = None,
+    planning_mcp_url: str | None = None,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    env = os.environ.copy() if base_env is None else base_env.copy()
+    if acceptance_mcp_url is not None or planning_mcp_url is not None:
+        env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
+            model=model,
+            acceptance_mcp_url=acceptance_mcp_url,
+            planning_mcp_url=planning_mcp_url,
+            existing_config_content=env.get("OPENCODE_CONFIG_CONTENT"),
+        )
+    return env
+
+
 def build_opencode_server_command() -> list[str]:
     return [
         "opencode",
@@ -336,7 +354,7 @@ class OpenCodeServer:
         self._reader_thread: threading.Thread | None = None
         self.local_url: str | None = None
 
-    def start(self) -> str:
+    def start(self, *, env: dict[str, str] | None = None) -> str:
         self._process = subprocess.Popen(
             build_opencode_server_command(),
             stdin=subprocess.DEVNULL,
@@ -345,6 +363,7 @@ class OpenCodeServer:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
         )
         self._reader_thread = threading.Thread(target=self._read_output, daemon=True)
         self._reader_thread.start()
@@ -567,15 +586,11 @@ class OpenCodeRunner:
         )
 
     def _environment(self, *, model: str) -> dict[str, str]:
-        env = os.environ.copy()
-        if self._acceptance_mcp_url is not None or self._planning_mcp_url is not None:
-            env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
-                model=model,
-                acceptance_mcp_url=self._acceptance_mcp_url,
-                planning_mcp_url=self._planning_mcp_url,
-                existing_config_content=env.get("OPENCODE_CONFIG_CONTENT"),
-            )
-        return env
+        return build_opencode_environment(
+            model=model,
+            acceptance_mcp_url=self._acceptance_mcp_url,
+            planning_mcp_url=self._planning_mcp_url,
+        )
 
     def _print_debug_header(
         self,
@@ -623,6 +638,7 @@ class OpenCodeBackend:
         self.observer = observer
         self._server: OpenCodeServer | None = None
         self._server_url: str | None = None
+        self._server_config_content: str | None = None
         self._acceptance_mcp_url: str | None = None
         self._planning_mcp_url: str | None = None
         self._active_runner: OpenCodeRunner | None = None
@@ -637,7 +653,8 @@ class OpenCodeBackend:
     def run(self, request: AgentRequest) -> OpenCodeResult:
         if self._cancel_requested.is_set():
             raise KeyboardInterrupt
-        server_url = self._ensure_server_url()
+        selected_model = request.model or self._opencode_config.model
+        server_url = self._ensure_server_url(model=selected_model)
         if self._cancel_requested.is_set():
             raise KeyboardInterrupt
         if not terminal_output_suppressed():
@@ -684,6 +701,8 @@ class OpenCodeBackend:
         if self._server is not None:
             self._server.stop()
             self._server = None
+            self._server_url = None
+            self._server_config_content = None
 
     def cancel(self) -> None:
         self._cancel_requested.set()
@@ -698,11 +717,26 @@ class OpenCodeBackend:
     def set_planning_mcp_url(self, planning_mcp_url: str | None) -> None:
         self._planning_mcp_url = planning_mcp_url
 
-    def _ensure_server_url(self) -> str:
-        if self._server_url is not None:
+    def _ensure_server_url(self, *, model: str) -> str:
+        env = build_opencode_environment(
+            model=model,
+            acceptance_mcp_url=self._acceptance_mcp_url,
+            planning_mcp_url=self._planning_mcp_url,
+        )
+        config_content = env.get("OPENCODE_CONFIG_CONTENT")
+        if (
+            self._server_url is not None
+            and self._server_config_content == config_content
+        ):
             return self._server_url
 
+        if self._server is not None:
+            self._server.stop()
+            self._server = None
+            self._server_url = None
+
         self._server = OpenCodeServer(self._tmp_dir)
-        self._server_url = self._server.start()
+        self._server_url = self._server.start(env=env)
+        self._server_config_content = config_content
         self._log.line(f"OpenCode web: {self._server_url}")
         return self._server_url

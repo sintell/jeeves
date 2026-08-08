@@ -6,17 +6,21 @@ from pathlib import Path
 
 import pytest
 
+import jeeves_core.execution.agent.opencode as opencode_module
 from jeeves_core.core.config import OpenCodeConfig, RuntimeConfig
 from jeeves_core.core.observer import AgentTodoItem, HarnessEvent
+from jeeves_core.core.reports import UsageTotals
 from jeeves_core.core.terminal import suppress_terminal_output
 from jeeves_core.execution.agent.opencode import (
+    OpenCodeBackend,
     OpenCodeRunner,
     PtyProcessSession,
     RunCollector,
     build_opencode_command,
     build_opencode_config_content,
+    build_opencode_environment,
 )
-from jeeves_core.execution.agent.types import AgentRequest
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.persistence.runlog import LogWriter
 
 
@@ -100,6 +104,129 @@ def test_build_opencode_config_content_injects_selected_model_and_remote_mcp() -
             }
         },
     }
+
+
+def test_build_opencode_config_content_injects_planning_mcp() -> None:
+    payload = json.loads(
+        build_opencode_config_content(
+            model="openai/gpt-5.4",
+            acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+            planning_mcp_url="http://127.0.0.1:8766/mcp",
+        )
+    )
+
+    assert payload["mcp"] == {
+        "acceptance": {
+            "enabled": True,
+            "type": "remote",
+            "url": "http://127.0.0.1:8765/mcp",
+        },
+        "planning": {
+            "enabled": True,
+            "type": "remote",
+            "url": "http://127.0.0.1:8766/mcp",
+        },
+    }
+
+
+def test_build_opencode_environment_sets_inline_mcp_config() -> None:
+    env = build_opencode_environment(
+        model="openai/gpt-5.4",
+        acceptance_mcp_url="http://127.0.0.1:8765/mcp",
+        base_env={"KEEP": "1"},
+    )
+
+    assert env["KEEP"] == "1"
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"])["mcp"] == {
+        "acceptance": {
+            "enabled": True,
+            "type": "remote",
+            "url": "http://127.0.0.1:8765/mcp",
+        }
+    }
+
+
+def test_backend_restarts_web_server_when_mcp_config_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started_mcp_configs: list[dict[str, object]] = []
+    stopped: list[str] = []
+
+    class FakeServer:
+        def __init__(self, _tmp_dir: Path) -> None:
+            pass
+
+        def start(self, *, env: dict[str, str] | None = None) -> str:
+            assert env is not None
+            payload = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            started_mcp_configs.append(payload["mcp"])
+            return f"http://127.0.0.1:432{len(started_mcp_configs)}"
+
+        def stop(self) -> None:
+            stopped.append("stopped")
+
+    class FakeRunner:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            return AgentResult(
+                returncode=0,
+                report=request.report_prefixes[0],
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    monkeypatch.setattr(opencode_module, "OpenCodeServer", FakeServer)
+    monkeypatch.setattr(opencode_module, "OpenCodeRunner", FakeRunner)
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with OpenCodeBackend(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path,
+        ) as backend:
+            backend.set_acceptance_mcp_url("http://127.0.0.1:8765/mcp")
+            backend.set_planning_mcp_url("http://127.0.0.1:8766/mcp")
+            backend.run(
+                AgentRequest(
+                    prompt="planning",
+                    report_prefixes=("Planned issue",),
+                    output_file=tmp_path / "planning.output",
+                )
+            )
+            backend.set_planning_mcp_url(None)
+            backend.run(
+                AgentRequest(
+                    prompt="review",
+                    report_prefixes=("Reviewed issue",),
+                    output_file=tmp_path / "review.output",
+                )
+            )
+
+    assert started_mcp_configs == [
+        {
+            "acceptance": {
+                "enabled": True,
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            },
+            "planning": {
+                "enabled": True,
+                "type": "remote",
+                "url": "http://127.0.0.1:8766/mcp",
+            },
+        },
+        {
+            "acceptance": {
+                "enabled": True,
+                "type": "remote",
+                "url": "http://127.0.0.1:8765/mcp",
+            }
+        },
+    ]
+    assert stopped == ["stopped", "stopped"]
 
 
 def test_build_opencode_config_content_merges_existing_inline_mcp_servers() -> None:

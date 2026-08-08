@@ -15914,7 +15914,8 @@ def test_opencode_backend_owns_server_lifecycle_and_status_reporting(
         def __init__(self, tmp_dir: Path) -> None:
             started.append(tmp_dir)
 
-        def start(self) -> str:
+        def start(self, *, env: dict[str, str] | None = None) -> str:
+            del env
             return "http://127.0.0.1:4321"
 
         def stop(self) -> None:
@@ -16017,7 +16018,8 @@ def test_opencode_backend_suppresses_direct_web_url_output_while_tui_is_active(
         def __init__(self, _tmp_dir: Path) -> None:
             pass
 
-        def start(self) -> str:
+        def start(self, *, env: dict[str, str] | None = None) -> str:
+            del env
             return "http://127.0.0.1:4321"
 
         def stop(self) -> None:
