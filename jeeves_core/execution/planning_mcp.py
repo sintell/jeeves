@@ -33,10 +33,14 @@ def _task_id(group_id: str, order: int, title: str) -> str:
 
 
 def _task_payload(task_entry: dict[str, object]) -> dict[str, object]:
+    body = task_entry.get("body")
+    if not isinstance(body, str):
+        body = None
     return {
         "id": task_entry.get("atomic_task_id"),
         "order": task_entry.get("order"),
         "title": task_entry.get("issue_title"),
+        "body": body,
         "workfile": task_entry.get("body_workfile_path"),
         "rationale": task_entry.get("planning_rationale"),
         "acceptance": task_entry.get("acceptance_criteria_items", []),
@@ -319,6 +323,7 @@ class ManifestPlanningStateService:
                 "issue_file": stored_path,
                 "execution_issue_file": stored_path,
                 "issue_title": title,
+                "body": body,
                 "body_workfile_path": stored_path,
                 "workfile_path": stored_path,
                 "acceptance_state": serialize_acceptance_records(records),
