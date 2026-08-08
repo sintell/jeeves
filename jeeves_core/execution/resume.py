@@ -137,6 +137,16 @@ def _stage_index_in(
     )
 
 
+def _has_failed_quality_gate_result(
+    manifest: RunManifest, issue_index: int, cycle_number: int
+) -> bool:
+    return any(
+        result.get("cycle_number", 1) == cycle_number
+        and result.get("status") == "failed"
+        for result in manifest.quality_gate_results(issue_index)
+    )
+
+
 def infer_resume_target(
     manifest: RunManifest,
     issue_index: int,
@@ -192,6 +202,20 @@ def infer_resume_target(
         if cursor.stage_name == "selection"
         else _stage_index_in(pipeline, cursor.stage_name)
     )
+    if (
+        current_state == "quality_gates_done"
+        and cursor.stage_name == "quality_gates"
+        and manifest.issue_current_cycle(issue_index) > cursor.cycle_number
+        and _has_failed_quality_gate_result(
+            manifest, issue_index, cursor.cycle_number
+        )
+    ):
+        return (
+            "quality_gates_done",
+            _stage_index_in(pipeline, "implementation"),
+            None,
+            None,
+        )
 
     last_completed_state: StageState = "selected"
     for index, stage in enumerate(pipeline):

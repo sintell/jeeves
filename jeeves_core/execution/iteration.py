@@ -746,8 +746,15 @@ def _stage_recovery_context(
     attempt_number: int,
     git: object,
 ) -> StageRecoveryContext | None:
-    if stage.runner.kind != "model" or not isinstance(prior_stage_entry, dict):
+    if stage.runner.kind != "model":
         return None
+    if not isinstance(prior_stage_entry, dict):
+        return _quality_gate_feedback_recovery_context(
+            manifest=manifest,
+            issue_index=issue_index,
+            stage=stage,
+            git=git,
+        )
     prior_status = prior_stage_entry.get("status")
     prior_attempt_number = prior_stage_entry.get("attempt_number")
     artifacts = prior_stage_entry.get("artifacts")
@@ -769,6 +776,78 @@ def _stage_recovery_context(
         prior_status=prior_status,
         prior_attempt_number=prior_attempt_number,
         artifact_paths=tuple(artifact_paths),
+        base_git_branch=selected_branch if isinstance(selected_branch, str) else None,
+        base_git_commit=selected_commit if isinstance(selected_commit, str) else None,
+        current_git_branch=current_branch or None,
+        current_git_commit=current_commit or None,
+    )
+
+
+def _quality_gate_feedback_recovery_context(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    stage: PipelineStage,
+    git: object,
+) -> StageRecoveryContext | None:
+    if stage.name != "implementation":
+        return None
+    current_cycle = manifest.issue_current_cycle(issue_index)
+    if current_cycle <= 1:
+        return None
+    failed_cycle = current_cycle - 1
+    failed_result = next(
+        (
+            result
+            for result in reversed(manifest.quality_gate_results(issue_index))
+            if result.get("cycle_number", 1) == failed_cycle
+            and result.get("status") == "failed"
+        ),
+        None,
+    )
+    if failed_result is None:
+        return None
+    quality_gate_entry = manifest.latest_stage_entry_for_cycle(
+        issue_index, "quality_gates", failed_cycle
+    )
+    if not isinstance(quality_gate_entry, dict):
+        return None
+    prior_attempt_number = quality_gate_entry.get("attempt_number")
+    if not isinstance(prior_attempt_number, int):
+        return None
+
+    artifact_refs: dict[str, StageArtifactReference] = {}
+
+    def add_artifact(name: str, value: object) -> None:
+        if isinstance(value, str) and value:
+            artifact_refs.setdefault(
+                name, StageArtifactReference(name=name, path=value)
+            )
+
+    artifacts = quality_gate_entry.get("artifacts")
+    if isinstance(artifacts, dict):
+        for name in (
+            "feedback",
+            "checkpoints",
+            "gate_01_stdout",
+            "gate_01_stderr",
+            "result",
+        ):
+            add_artifact(name, artifacts.get(name))
+    add_artifact("failed_gate_stdout", failed_result.get("stdout_path"))
+    add_artifact("failed_gate_stderr", failed_result.get("stderr_path"))
+
+    current_branch, current_commit = cast(Any, git).read_current_context(
+        manifest.execution_cwd
+    )
+    issue_entry = manifest.selected_issues[issue_index]
+    selected_branch = issue_entry.get("selected_branch")
+    selected_commit = issue_entry.get("selected_commit")
+    return StageRecoveryContext(
+        stage_name="quality_gates",
+        prior_status="failed",
+        prior_attempt_number=prior_attempt_number,
+        artifact_paths=tuple(artifact_refs.values()),
         base_git_branch=selected_branch if isinstance(selected_branch, str) else None,
         base_git_commit=selected_commit if isinstance(selected_commit, str) else None,
         current_git_branch=current_branch or None,
@@ -1155,6 +1234,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             message = outcome.failure_message or (
                                 f"{stage.name} reported failed outcome"
                             )
+                            artifact_paths = (
+                                stage_run.artifact_paths + outcome.artifact_paths
+                            )
                             manifest.record_stage_finish(
                                 issue_index,
                                 stage_name=stage.name,
@@ -1179,7 +1261,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 failure_category=outcome.failure_category
                                 or "stage_failed",
                                 failure_message=message,
-                                artifact_paths=stage_run.artifact_paths,
+                                artifact_paths=artifact_paths,
                             )
                             record_issue_failure(
                                 manifest,
@@ -1205,7 +1287,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                     ),
                                     classification=outcome.failure_category,
                                     message=message,
-                                    artifact_paths=(),
+                                    artifact_paths=outcome.artifact_paths,
                                 )
                             die(
                                 message,
@@ -1213,6 +1295,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 or "stage_failed",
                                 issue_title=selected_issue_title,
                                 stage=outcome.transition_stage_name or stage.name,
+                                artifact_paths=outcome.artifact_paths,
                             )
                         elif outcome.kind == "interrupted":
                             message = outcome.failure_message or (

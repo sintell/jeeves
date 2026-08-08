@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import IO
 
 from jeeves_core.core.config import Config
-from jeeves_core.core.errors import FailureDetails, die
+from jeeves_core.core.errors import FailureDetails
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
@@ -202,6 +202,31 @@ def log_stage_interrupt(
     log.line(message)
 
 
+def _quality_gate_feedback_text(
+    *,
+    command: str,
+    returncode: int,
+    elapsed_seconds: float,
+    stdout_path: Path,
+    stderr_path: Path,
+) -> str:
+    return "\n".join(
+        [
+            "# Quality Gate Feedback",
+            "",
+            f"- Command: `{command}`",
+            f"- Exit code: {returncode}",
+            f"- Elapsed seconds: {elapsed_seconds:.2f}",
+            f"- Stdout: {stdout_path}",
+            f"- Stderr: {stderr_path}",
+            "",
+            "Inspect the stdout/stderr artifacts and fix the implementation before "
+            "rerunning quality gates.",
+            "",
+        ]
+    )
+
+
 def run_quality_gates(
     *,
     config: Config,
@@ -215,17 +240,8 @@ def run_quality_gates(
     interruption_is_teardown_caused: Callable[[], bool] | None = None,
     failure_details_fn: Callable[..., FailureDetails] | None = None,
     log_failure_fn: Callable[[LogWriter, FailureDetails], None] | None = None,
-) -> None:
-    if failure_details_fn is None or log_failure_fn is None:
-        from jeeves_core.execution.iteration_support import (
-            failure_details as _failure_details,
-        )
-        from jeeves_core.execution.iteration_support import log_failure as _log_failure
-
-        if failure_details_fn is None:
-            failure_details_fn = _failure_details
-        if log_failure_fn is None:
-            log_failure_fn = _log_failure
+) -> bool:
+    del failure_details_fn, log_failure_fn
 
     commands = config.runtime.quality_gates
     if not commands:
@@ -270,6 +286,7 @@ def run_quality_gates(
         log.line(
             f"Quality gates already completed: {len(recorded_results)}/{len(commands)}"
         )
+    gate_failed = False
     if stage_started_here:
         quality_gate_store.ensure_exists()
         input_path = quality_gate_store.write_json(
@@ -354,21 +371,30 @@ def run_quality_gates(
             f"stdout={stdout_path} stderr={stderr_path}"
         )
         if returncode != 0:
-            details = failure_details_fn(
-                classification="validation_failed",
-                message=f"quality gate failed: {command} (exit {returncode})",
-                issue_title=issue_title,
-                stage="quality_gates",
-                artifact_paths=(stdout_path, stderr_path),
+            gate_failed = True
+            feedback_path = quality_gate_store.write_text(
+                "feedback.md",
+                _quality_gate_feedback_text(
+                    command=command,
+                    returncode=returncode,
+                    elapsed_seconds=elapsed_seconds,
+                    stdout_path=stdout_path,
+                    stderr_path=stderr_path,
+                ),
+                atomic=True,
             )
-            log_failure_fn(log, details)
-            die(
-                details.message,
-                classification=details.classification,
-                issue_title=details.issue_title,
-                stage=details.stage,
-                artifact_paths=details.artifact_paths,
+            manifest.record_stage_artifact(
+                issue_index,
+                stage_name="quality_gates",
+                artifact_name="feedback",
+                artifact_path=feedback_path,
             )
+            log.line(
+                "Quality gate failed; feedback recorded for implementation: "
+                f"command={command!r} exit_code={returncode} "
+                f"feedback={feedback_path}"
+            )
+            break
     if stage_started_here:
         manifest.record_stage_finish(
             issue_index,
@@ -380,3 +406,4 @@ def run_quality_gates(
             usage=None,
             elapsed_seconds=None,
         )
+    return not gate_failed

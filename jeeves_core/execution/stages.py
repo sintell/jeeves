@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 
 from jeeves_core.core.config import Config
-from jeeves_core.core.errors import die
+from jeeves_core.core.errors import FailureDetails, die
 from jeeves_core.core.observer import (
     HarnessEvent,
     HarnessObserver,
@@ -110,7 +110,13 @@ VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
     ),
     "quality_gates_running": frozenset({"quality_gates_done", "failed", "interrupted"}),
     "quality_gates_done": frozenset(
-        {"review_skipped", "review_running", "failed", "interrupted"}
+        {
+            "implementation_running",
+            "review_skipped",
+            "review_running",
+            "failed",
+            "interrupted",
+        }
     ),
     "review_skipped": frozenset({"failed", "interrupted"}),
     "review_running": frozenset({"review_done", "failed", "interrupted"}),
@@ -206,6 +212,7 @@ class StageOutcome:
     reload_issue_for_stage: str | None = None
     failure_category: str | None = None
     failure_message: str | None = None
+    artifact_paths: tuple[Path, ...] = ()
 
     @classmethod
     def completed(cls) -> StageOutcome:
@@ -222,6 +229,7 @@ class StageOutcome:
         message: str,
         category: str = "stage_failed",
         transition_stage_name: str | None = None,
+        artifact_paths: tuple[Path, ...] = (),
     ) -> StageOutcome:
         return cls(
             kind="failed",
@@ -230,6 +238,7 @@ class StageOutcome:
             stop_pipeline=True,
             failure_category=category,
             failure_message=message,
+            artifact_paths=artifact_paths,
         )
 
     @classmethod
@@ -934,6 +943,57 @@ def _review_postconditions(
     )
 
 
+def _manifest_recorded_path(manifest: RunManifest, value: object) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else manifest.artifact_dir / path
+
+
+def _failed_quality_gate_result(
+    manifest: RunManifest, issue_index: int, cycle_number: int
+) -> dict[str, object] | None:
+    for result in reversed(manifest.quality_gate_results(issue_index)):
+        if (
+            result.get("cycle_number", 1) == cycle_number
+            and result.get("status") == "failed"
+        ):
+            return result
+    return None
+
+
+def _quality_gate_failure_message(result: dict[str, object]) -> str:
+    command = str(result.get("command") or "<unknown>")
+    exit_code = result.get("exit_code")
+    return f"quality gate failed: {command} (exit {exit_code})"
+
+
+def _quality_gate_failure_artifacts(
+    manifest: RunManifest, issue_index: int, result: dict[str, object]
+) -> tuple[Path, ...]:
+    paths: list[Path] = []
+    cycle_number_value = result.get("cycle_number", 1)
+    cycle_number = (
+        int(cycle_number_value)
+        if isinstance(cycle_number_value, (int, float, str))
+        else 1
+    )
+    stage_entry = manifest.latest_stage_entry_for_cycle(
+        issue_index, "quality_gates", cycle_number
+    )
+    if isinstance(stage_entry, dict):
+        artifacts = stage_entry.get("artifacts")
+        if isinstance(artifacts, dict):
+            feedback_path = _manifest_recorded_path(manifest, artifacts.get("feedback"))
+            if feedback_path is not None:
+                paths.append(feedback_path)
+    for field_name in ("stdout_path", "stderr_path"):
+        path = _manifest_recorded_path(manifest, result.get(field_name))
+        if path is not None:
+            paths.append(path)
+    return tuple(dict.fromkeys(paths))
+
+
 def _implementation_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     del context
     return StageOutcome.completed()
@@ -945,7 +1005,7 @@ def _planning_stage_outcome(context: StageCompletionContext) -> StageOutcome:
 
 
 def _run_quality_gates_stage(dispatch_context: StageDispatchContext) -> str:
-    run_quality_gates(
+    passed = run_quality_gates(
         config=dispatch_context.config,
         log=dispatch_context.log,
         tmp_dir=dispatch_context.tmp_dir,
@@ -961,12 +1021,53 @@ def _run_quality_gates_stage(dispatch_context: StageDispatchContext) -> str:
         return (
             "Procedural stage completed: quality_gates skipped (no commands configured)"
         )
+    if not passed:
+        return (
+            "Procedural stage completed: quality_gates recorded implementation feedback"
+        )
     return f"Procedural stage completed: quality_gates ran {len(commands)} command(s)"
 
 
 def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcome:
-    del context
-    return StageOutcome.completed()
+    failed_result = _failed_quality_gate_result(
+        context.manifest,
+        context.issue_index,
+        context.manifest.issue_current_cycle(context.issue_index),
+    )
+    if failed_result is None:
+        return StageOutcome.completed()
+    message = _quality_gate_failure_message(failed_result)
+    artifact_paths = _quality_gate_failure_artifacts(
+        context.manifest, context.issue_index, failed_result
+    )
+    current_cycle = context.manifest.issue_current_cycle(context.issue_index)
+    max_issue_cycles = context.manifest.issue_max_cycles(context.issue_index)
+    if current_cycle >= max_issue_cycles:
+        context.log.line(
+            FailureDetails(
+                classification="validation_failed",
+                message=message,
+                issue_title=context.issue_title,
+                stage="quality_gates",
+                artifact_paths=artifact_paths,
+            ).log_message()
+        )
+        return StageOutcome.failed(
+            message=message,
+            category="validation_failed",
+            transition_stage_name="quality_gates",
+            artifact_paths=artifact_paths,
+        )
+
+    next_cycle = context.manifest.advance_issue_cycle(context.issue_index)
+    context.log.line(
+        "Quality gate failed; returning feedback to implementation cycle "
+        f"{next_cycle}/{max_issue_cycles}: {message}"
+    )
+    return StageOutcome.branch(
+        next_stage_name="implementation",
+        reload_issue_for_stage="implementation",
+    )
 
 
 def _review_stage_outcome(context: StageCompletionContext) -> StageOutcome:
