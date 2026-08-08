@@ -118,7 +118,14 @@ def _stored_resume_parser(
     parser.add_argument("--jira-username-env")
     parser.add_argument("--jira-token-env")
     parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument(
+        "--keep-temp",
+        action="store_true",
+        help=(
+            "preserve fresh run artifacts after successful runs too; failed and "
+            "interrupted runs already stay under .jeeves/runs by default"
+        ),
+    )
     display_mode_group = parser.add_mutually_exclusive_group()
     display_mode_group.add_argument(
         "--tui",
@@ -523,7 +530,14 @@ def parse_args(argv: list[str] | None = None) -> Config:
     )
     parser.add_argument("--provider", help="provider name from JSON config file")
     parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--keep-temp", action="store_true")
+    parser.add_argument(
+        "--keep-temp",
+        action="store_true",
+        help=(
+            "preserve fresh run artifacts after successful runs too; failed and "
+            "interrupted runs already stay under .jeeves/runs by default"
+        ),
+    )
     display_mode_group = parser.add_mutually_exclusive_group()
     display_mode_group.add_argument(
         "--tui",

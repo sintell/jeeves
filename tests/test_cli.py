@@ -41,7 +41,12 @@ from jeeves_core.core.config import (
     OpenCodeModelOverrides,
     RuntimeConfig,
 )
-from jeeves_core.core.errors import JeevesExit, die, internal_harness_error_message
+from jeeves_core.core.errors import (
+    FailureDetails,
+    JeevesExit,
+    die,
+    internal_harness_error_message,
+)
 from jeeves_core.core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
@@ -2552,7 +2557,7 @@ def test_main_dry_run_stale_lock_audit_fails_before_planning_or_runtime_startup(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "issues.md"
-    artifact_path = tmp_path / "stale-run-manifest.json"
+    artifact_path = tmp_path / ".jeeves" / "runs" / "stale-run" / "run-manifest.json"
     issue_file.write_text(
         "# Issue 30: Audit stale locks\n\n- **Status**: Open\n",
         encoding="utf-8",
@@ -2833,7 +2838,7 @@ def test_main_plain_startup_auto_resumes_stale_lock_with_recorded_config(
     worktree_dir = tmp_path / "worktrees"
     manifest, _ = create_resume_manifest(
         tmp_path=tmp_path,
-        artifact_dir=tmp_path / "recovery-one",
+        artifact_dir=tmp_path / ".jeeves" / "runs" / "recovery-one",
         issue_file=issue_file,
         issue_title="Recover stale lock",
         command_line_inputs=[
@@ -2916,7 +2921,9 @@ def test_main_plain_startup_missing_manifest_stale_lock_reports_cleanup_without_
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue_file = tmp_path / "070-missing-manifest.md"
-    missing_manifest = tmp_path / "missing-run" / "run-manifest.json"
+    missing_manifest = (
+        tmp_path / ".jeeves" / "runs" / "missing-run" / "run-manifest.json"
+    )
     issue_file.write_text(
         "# Issue 70: Missing manifest cleanup\n\n- **Status**: Open\n",
         encoding="utf-8",
@@ -15652,7 +15659,10 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     preserved_tmp = tmp_path / "preserved-temp"
 
     @contextmanager
-    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+    def fake_make_temp_dir(
+        repository_root: Path, _keep_temp: bool
+    ) -> Iterator[Path]:
+        assert repository_root == tmp_path
         preserved_tmp.mkdir()
         yield preserved_tmp
 
@@ -15728,6 +15738,203 @@ def test_main_creates_run_manifest_with_command_line_inputs(
     assert manifest["failure_category"] is None
     assert manifest["failure_message"] is None
     assert manifest["selected_issues"] == []
+
+
+def test_run_configured_main_removes_successful_fresh_artifacts_without_keep_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "023-issue.md"
+    issue_file.write_text("# Issue 23: Clean successful artifacts\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=False,
+    )
+    seen_tmp_dir: Path | None = None
+    observer = CollectingObserver()
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        tmp_dir: Path,
+        _backend: object,
+        manifest: RunManifest,
+        _resume_plan: object = None,
+        **_kwargs: object,
+    ) -> int:
+        nonlocal seen_tmp_dir
+        seen_tmp_dir = tmp_dir
+        (tmp_dir / "iteration-001-implement.output").write_text(
+            "artifact\n", encoding="utf-8"
+        )
+        manifest.record_completed_iterations(1)
+        return 1
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
+
+    assert (
+        cli_module._run_configured_main(
+            config,
+            observer=observer,
+            command_line_inputs=["--issues-file", str(issue_file)],
+        )
+        == 0
+    )
+
+    assert seen_tmp_dir is not None
+    assert seen_tmp_dir.parent == tmp_path / ".jeeves" / "runs"
+    assert not seen_tmp_dir.exists()
+    assert observer.events[-1].event_type == "session_finished"
+    assert observer.events[-1].status == "completed"
+
+
+def test_run_configured_main_preserves_failed_fresh_artifacts_without_keep_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "140-issue.md"
+    issue_file.write_text("# Issue 140: Preserve failures\n", encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=False,
+    )
+    seen_tmp_dir: Path | None = None
+    observer = CollectingObserver()
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fake_run_loop(
+        _config: Config,
+        _log: LogWriter,
+        tmp_dir: Path,
+        _backend: object,
+        _manifest: RunManifest,
+        _resume_plan: object = None,
+        **_kwargs: object,
+    ) -> int:
+        nonlocal seen_tmp_dir
+        seen_tmp_dir = tmp_dir
+        artifact_path = tmp_dir / "iteration-001-implement.output"
+        artifact_path.write_text("partial output\n", encoding="utf-8")
+        raise JeevesExit(
+            FailureDetails(
+                classification="validation_failed",
+                message="quality gate failed",
+                artifact_paths=(artifact_path,),
+            )
+        )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr("jeeves_core.cli.main.run_loop", fake_run_loop)
+
+    with pytest.raises(JeevesExit):
+        cli_module._run_configured_main(
+            config,
+            observer=observer,
+            command_line_inputs=["--issues-file", str(issue_file)],
+        )
+
+    assert seen_tmp_dir is not None
+    assert seen_tmp_dir.parent == tmp_path / ".jeeves" / "runs"
+    assert seen_tmp_dir.exists()
+    assert (seen_tmp_dir / "run-manifest.json").exists()
+    assert (seen_tmp_dir / "event-timeline.jsonl").exists()
+    assert (seen_tmp_dir / "iteration-001-implement.output").exists()
+    assert (tmp_path / "jeeves.log").exists()
+    assert observer.events[-1].event_type == "session_finished"
+    assert observer.events[-1].status == "failed"
+    assert set(observer.events[-1].artifact_paths) == {
+        seen_tmp_dir / "run-manifest.json",
+        seen_tmp_dir / "event-timeline.jsonl",
+        tmp_path / "jeeves.log",
+        seen_tmp_dir / "iteration-001-implement.output",
+    }
+
+
+def test_run_configured_main_resume_reuses_existing_artifact_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "024-issue.md"
+    issue_file.write_text("# Issue 24: Resume existing artifacts\n", encoding="utf-8")
+    artifact_dir = tmp_path / "existing-run"
+    manifest, _ = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=artifact_dir,
+        issue_file=issue_file,
+        issue_title="Resume existing artifacts",
+    )
+    config = make_config(
+        issues_file=None,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=False,
+        resume_manifest=manifest.path,
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object) -> None:
+            pass
+
+        def __enter__(self) -> "FakeBackendContext":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    def fail_make_temp_dir(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("resume should not allocate a fresh artifact directory")
+
+    monkeypatch.chdir(tmp_path)
+    patch_git_runtime(
+        monkeypatch,
+        repository_root=tmp_path,
+        branch="main",
+        commit="abc123",
+    )
+    monkeypatch.setattr("jeeves_core.cli.main.OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.make_temp_dir",
+        fail_make_temp_dir,
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.run_loop",
+        lambda *_args, **_kwargs: 0,
+    )
+
+    assert (
+        cli_module._run_configured_main(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=["--resume", str(manifest.path)],
+        )
+        == 0
+    )
+    assert artifact_dir.exists()
+    assert manifest.path.exists()
+    assert not any((tmp_path / ".jeeves" / "runs").glob("*"))
 
 
 def test_run_iteration_marks_failed_when_review_stage_fails(
@@ -16192,7 +16399,10 @@ def test_main_exits_nonzero_on_interrupt_after_stopping_backend(
     )
 
     @contextmanager
-    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+    def fake_make_temp_dir(
+        repository_root: Path, _keep_temp: bool
+    ) -> Iterator[Path]:
+        assert repository_root == tmp_path
         preserved_tmp.mkdir()
         yield preserved_tmp
 
@@ -16276,7 +16486,10 @@ def test_main_classifies_unhandled_harness_exception_as_internal_error(
     seen_tmp_dir: Path | None = None
 
     @contextmanager
-    def fake_make_temp_dir(_keep_temp: bool) -> Iterator[Path]:
+    def fake_make_temp_dir(
+        repository_root: Path, _keep_temp: bool
+    ) -> Iterator[Path]:
+        assert repository_root == tmp_path
         preserved_tmp.mkdir()
         yield preserved_tmp
 

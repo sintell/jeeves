@@ -116,6 +116,8 @@ Common options:
 - `--no-planning` to skip the planning stage and start each issue at implementation.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
+- Failed or interrupted live runs keep manifest, timeline, log, and stage artifacts under `.jeeves/runs/` for inspection and resume.
+- `--keep-temp` also preserves successful fresh-run artifact directories instead of cleaning them up after completion.
 - `--tui` or `--no-tui` to force interactive or plain output.
 - `--worktree-dir PATH` to run each issue in isolated git worktree.
 

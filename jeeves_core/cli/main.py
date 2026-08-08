@@ -61,7 +61,7 @@ from jeeves_core.core.observer import (
     utc_timestamp,
 )
 from jeeves_core.core.redaction import build_redactor
-from jeeves_core.core.tempfiles import make_temp_dir
+from jeeves_core.core.tempfiles import RunArtifactLifecycle, make_temp_dir
 from jeeves_core.execution.agent.opencode import (
     OpenCodeBackend,
     build_opencode_command,
@@ -408,11 +408,17 @@ def _run_configured_main(
     )
 
     redactor = build_redactor(config.runtime.redaction_patterns)
-    temp_dir_context = (
-        nullcontext(resume_manifest.artifact_dir)
+    artifact_lifecycle = (
+        None
         if resume_manifest is not None
-        else make_temp_dir(config.runtime.keep_temp)
+        else make_temp_dir(repository_root, config.runtime.keep_temp)
     )
+    temp_dir_context: nullcontext[Path] | RunArtifactLifecycle
+    if resume_manifest is not None:
+        temp_dir_context = nullcontext(resume_manifest.artifact_dir)
+    else:
+        assert artifact_lifecycle is not None
+        temp_dir_context = artifact_lifecycle
     with temp_dir_context as tmp_dir, LogWriter(log_file, redactor=redactor) as log:
         manifest = resume_manifest or RunManifest(
             tmp_dir,
@@ -424,6 +430,14 @@ def _run_configured_main(
             worktree_cleanup=config.runtime.worktree.cleanup,
             redactor=redactor,
         )
+        if artifact_lifecycle is not None:
+            mark_manifest_created = getattr(
+                artifact_lifecycle,
+                "mark_manifest_created",
+                None,
+            )
+            if callable(mark_manifest_created):
+                mark_manifest_created()
         manifest.set_redactor(redactor)
         if resume_manifest is None:
             manifest.record_issue_source_config(config.issue_source)
@@ -694,6 +708,10 @@ def _run_configured_main(
                 artifact_paths=(manifest.path, manifest.timeline_path, log.path),
             ),
         )
+        if artifact_lifecycle is not None:
+            mark_successful = getattr(artifact_lifecycle, "mark_successful", None)
+            if callable(mark_successful):
+                mark_successful()
     return 0
 
 
