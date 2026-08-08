@@ -89,7 +89,8 @@ def build_opencode_command(
 def build_opencode_config_content(
     *,
     model: str,
-    acceptance_mcp_url: str,
+    acceptance_mcp_url: str | None = None,
+    planning_mcp_url: str | None = None,
     existing_config_content: str | None = None,
 ) -> str:
     config: dict[str, object] = {}
@@ -104,11 +105,18 @@ def build_opencode_config_content(
     if isinstance(existing_mcp, dict):
         merged_mcp.update(existing_mcp)
 
-    merged_mcp[JEEVES_ACCEPTANCE_MCP_NAME] = {
-        "enabled": True,
-        "type": "remote",
-        "url": acceptance_mcp_url,
-    }
+    if acceptance_mcp_url is not None:
+        merged_mcp[JEEVES_ACCEPTANCE_MCP_NAME] = {
+            "enabled": True,
+            "type": "remote",
+            "url": acceptance_mcp_url,
+        }
+    if planning_mcp_url is not None:
+        merged_mcp["planning"] = {
+            "enabled": True,
+            "type": "remote",
+            "url": planning_mcp_url,
+        }
 
     config["$schema"] = config.get("$schema", "https://opencode.ai/config.json")
     config["model"] = model
@@ -394,6 +402,7 @@ class OpenCodeRunner:
         output_file: Path,
         server_url: str,
         acceptance_mcp_url: str | None = None,
+        planning_mcp_url: str | None = None,
     ) -> None:
         self._runtime_config = runtime_config
         self._opencode_config = opencode_config
@@ -401,6 +410,7 @@ class OpenCodeRunner:
         self._output_file = output_file
         self._server_url = server_url
         self._acceptance_mcp_url = acceptance_mcp_url
+        self._planning_mcp_url = planning_mcp_url
         self._cancel_requested = threading.Event()
         self._active_session: PtyProcessSession | None = None
 
@@ -558,10 +568,11 @@ class OpenCodeRunner:
 
     def _environment(self, *, model: str) -> dict[str, str]:
         env = os.environ.copy()
-        if self._acceptance_mcp_url is not None:
+        if self._acceptance_mcp_url is not None or self._planning_mcp_url is not None:
             env["OPENCODE_CONFIG_CONTENT"] = build_opencode_config_content(
                 model=model,
                 acceptance_mcp_url=self._acceptance_mcp_url,
+                planning_mcp_url=self._planning_mcp_url,
                 existing_config_content=env.get("OPENCODE_CONFIG_CONTENT"),
             )
         return env
@@ -613,6 +624,7 @@ class OpenCodeBackend:
         self._server: OpenCodeServer | None = None
         self._server_url: str | None = None
         self._acceptance_mcp_url: str | None = None
+        self._planning_mcp_url: str | None = None
         self._active_runner: OpenCodeRunner | None = None
         self._cancel_requested = threading.Event()
 
@@ -651,13 +663,16 @@ class OpenCodeBackend:
                 artifact_paths=(request.output_file,),
             ),
         )
+        runner_kwargs = {"acceptance_mcp_url": self._acceptance_mcp_url}
+        if self._planning_mcp_url is not None:
+            runner_kwargs["planning_mcp_url"] = self._planning_mcp_url
         runner = OpenCodeRunner(
             self._runtime_config,
             self._opencode_config,
             self._log,
             request.output_file,
             server_url,
-            acceptance_mcp_url=self._acceptance_mcp_url,
+            **runner_kwargs,
         )
         self._active_runner = runner
         try:
@@ -679,6 +694,9 @@ class OpenCodeBackend:
 
     def set_acceptance_mcp_url(self, acceptance_mcp_url: str | None) -> None:
         self._acceptance_mcp_url = acceptance_mcp_url
+
+    def set_planning_mcp_url(self, planning_mcp_url: str | None) -> None:
+        self._planning_mcp_url = planning_mcp_url
 
     def _ensure_server_url(self) -> str:
         if self._server_url is not None:

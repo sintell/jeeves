@@ -105,14 +105,47 @@ def stage_index_by_name(stage_name: str) -> int:
         ) from error
 
 
+def _issue_uses_planning_pipeline(issue_entry: dict[str, object]) -> bool:
+    stages = issue_entry.get("stages")
+    if isinstance(stages, list) and any(
+        isinstance(stage, dict) and stage.get("stage_name") == "planning"
+        for stage in stages
+    ):
+        return True
+    cursor = issue_entry.get("pipeline_cursor")
+    if isinstance(cursor, dict) and cursor.get("stage_name") == "planning":
+        return True
+    group = issue_entry.get("issue_group")
+    return isinstance(group, dict) and group.get("planning_decision") is not None
+
+
+def _pipeline_stages_for_issue(
+    issue_entry: dict[str, object],
+) -> tuple[PipelineStage, ...]:
+    return pipeline_stages(include_planning=_issue_uses_planning_pipeline(issue_entry))
+
+
+def _stage_index_in(
+    stages: tuple[PipelineStage, ...], stage_name: str
+) -> int:
+    for index, stage in enumerate(stages):
+        if stage.name == stage_name:
+            return index
+    raise ResumeValidationError(
+        "resume_unsupported_stage",
+        f"manifest recorded unknown stage {stage_name!r}",
+    )
+
+
 def infer_resume_target(
     manifest: RunManifest,
     issue_index: int,
     issue_entry: dict[str, object],
 ) -> tuple[StageState, int, PostReviewAction | None, int | None]:
+    pipeline = _pipeline_stages_for_issue(issue_entry)
     current_state = issue_entry.get("current_state")
     if current_state == "commit_done":
-        return "commit_done", stage_index_by_name("commit"), None, None
+        return "commit_done", _stage_index_in(pipeline, "commit"), None, None
     post_review_action = issue_entry.get("post_review_action")
     post_review_target_cycle = issue_entry.get("post_review_target_cycle")
     if isinstance(post_review_target_cycle, bool):
@@ -124,7 +157,7 @@ def infer_resume_target(
     if current_state == "review_done" and post_review_action == "advance_cycle":
         return (
             "review_done",
-            stage_index_by_name("implementation"),
+            _stage_index_in(pipeline, "implementation"),
             "advance_cycle",
             post_review_target_cycle,
         )
@@ -133,7 +166,7 @@ def infer_resume_target(
             post_review_action = None
         return (
             "review_skipped",
-            stage_index_by_name("review"),
+            _stage_index_in(pipeline, "review"),
             cast(PostReviewAction | None, post_review_action),
             post_review_target_cycle,
         )
@@ -157,11 +190,11 @@ def infer_resume_target(
     cursor_stage_index = (
         -1
         if cursor.stage_name == "selection"
-        else stage_index_by_name(cursor.stage_name)
+        else _stage_index_in(pipeline, cursor.stage_name)
     )
 
     last_completed_state: StageState = "selected"
-    for index, stage in enumerate(pipeline_stages()):
+    for index, stage in enumerate(pipeline):
         stage_entry = manifest.latest_stage_entry_for_cycle(
             issue_index, stage.name, cursor.cycle_number
         )
@@ -202,7 +235,7 @@ def infer_resume_target(
             f"manifest recorded unsupported stage status {stage_status!r}",
         )
 
-    return "review_done", stage_index_by_name("implementation"), None, None
+    return "review_done", _stage_index_in(pipeline, "implementation"), None, None
 
 
 def _validate_pipeline_cursor(
@@ -214,11 +247,19 @@ def _validate_pipeline_cursor(
             "resume_manifest_invalid",
             "manifest selected issue is missing issue identity metadata",
         )
-    if (
-        cursor.issue_id != issue_id
-        or cursor.group_id != issue_id
-        or cursor.atomic_task_id != issue_id
-    ):
+    group_entry = issue_entry.get("issue_group")
+    current_atomic_task_id = issue_id
+    if isinstance(group_entry, dict):
+        group_id = group_entry.get("group_id")
+        if isinstance(group_id, str) and cursor.group_id != group_id:
+            raise ResumeValidationError(
+                "resume_manifest_invalid",
+                "manifest pipeline cursor identity does not match selected issue",
+            )
+        group_current = group_entry.get("current_atomic_task_id")
+        if isinstance(group_current, str) and group_current:
+            current_atomic_task_id = group_current
+    if cursor.issue_id != issue_id or cursor.atomic_task_id != current_atomic_task_id:
         raise ResumeValidationError(
             "resume_manifest_invalid",
             "manifest pipeline cursor identity does not match selected issue",
@@ -264,6 +305,8 @@ def _allows_missing_prior_stage_record(
     stage: PipelineStage,
     cycle_number: int,
 ) -> bool:
+    if stage.name == "planning":
+        return True
     if stage.name != "quality_gates":
         return False
     return (

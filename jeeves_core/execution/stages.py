@@ -15,6 +15,7 @@ from jeeves_core.core.observer import (
 )
 from jeeves_core.core.reports import (
     ImplementationReport,
+    ReportValidationError,
     ReviewReport,
     UsageTotals,
     parse_implementation_report,
@@ -41,9 +42,15 @@ from jeeves_core.execution.postconditions import (
 )
 from jeeves_core.execution.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
+    PLANNING_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
+    build_planning_prompt,
     build_prompt,
     build_review_prompt,
+)
+from jeeves_core.execution.planning_mcp import (
+    ManifestPlanningStateService,
+    start_planning_mcp_runtime,
 )
 from jeeves_core.execution.quality_gates import run_quality_gates
 from jeeves_core.issues.models import IssueLifecycle
@@ -53,6 +60,8 @@ from jeeves_core.providers.http import ProviderHttpError
 
 StageState = Literal[
     "selected",
+    "planning_running",
+    "planning_done",
     "implementation_running",
     "implementation_done",
     "quality_gates_running",
@@ -80,7 +89,11 @@ ValidationGitState = Literal["pre_stage", "post_stage"]
 
 VALID_STAGE_TRANSITIONS: dict[StageState | None, frozenset[StageState]] = {
     None: frozenset({"selected"}),
-    "selected": frozenset({"implementation_running", "failed", "interrupted"}),
+    "selected": frozenset(
+        {"planning_running", "implementation_running", "failed", "interrupted"}
+    ),
+    "planning_running": frozenset({"planning_done", "failed", "interrupted"}),
+    "planning_done": frozenset({"implementation_running", "failed", "interrupted"}),
     "implementation_running": frozenset(
         {"implementation_done", "failed", "interrupted"}
     ),
@@ -493,6 +506,73 @@ class ModelStageRunner:
 
 
 @dataclass(frozen=True)
+class PlanningStageRunner(ModelStageRunner):
+    def execute(
+        self,
+        *,
+        backend: AgentBackend,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult:
+        issue_text = (
+            dispatch_context.issue_work_context.execution_issue_text
+            or dispatch_context.issue_work_context.selected_issue_text
+            or dispatch_context.issue_work_context.editable_workfile.read_text(
+                encoding="utf-8"
+            )
+        )
+        set_planning_mcp_url = getattr(backend, "set_planning_mcp_url", None)
+        if not callable(set_planning_mcp_url):
+            ManifestPlanningStateService(
+                dispatch_context.manifest,
+                dispatch_context.issue_index,
+                issue_text,
+            ).keep_single()
+            report = f"Planned issue: {dispatch_context.issue_title}\nTasks: 1\nDecision: single"
+            dispatch_context.output_file.write_text(report + "\n", encoding="utf-8")
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(),
+                elapsed_seconds=0.0,
+            )
+        with start_planning_mcp_runtime(
+            dispatch_context.manifest,
+            dispatch_context.issue_index,
+            issue_text,
+        ) as planning_runtime:
+            set_planning_mcp_url(planning_runtime.url)
+            try:
+                return super().execute(
+                    backend=backend,
+                    prepared_run=prepared_run,
+                    dispatch_context=dispatch_context,
+                )
+            finally:
+                set_planning_mcp_url(None)
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult:
+        result = super().evaluate_report(report_text, context)
+        group = context.manifest.issue_group_model(context.issue_index)
+        group_entry = context.manifest.selected_issues[context.issue_index].get(
+            "issue_group"
+        )
+        planned = isinstance(group_entry, dict) and group_entry.get(
+            "planning_decision"
+        ) in {"single", "split"}
+        if not planned or not group.atomic_tasks:
+            raise ReportValidationError(
+                "planning",
+                "tasks",
+                "at least one persisted atomic task",
+                "empty or unplanned",
+            )
+        return result
+
+
+@dataclass(frozen=True)
 class ProceduralStageRunner:
     input_payload_builder: Callable[[StageDispatchContext], dict[str, object]]
     execute_fn: Callable[[StageDispatchContext], str]
@@ -574,7 +654,11 @@ class PipelineCursor:
         return self.stages[self.stage_index :]
 
     def jump_to(self, stage_name: str) -> None:
-        self.stage_index = pipeline_stage_index_by_name(stage_name)
+        for index, stage in enumerate(self.stages):
+            if stage.name == stage_name:
+                self.stage_index = index
+                return
+        raise KeyError(stage_name)
 
     def advance(self) -> None:
         self.stage_index += 1
@@ -629,6 +713,22 @@ def _build_implementation_stage_prompt(
     )
 
 
+def _build_planning_stage_prompt(
+    dispatch_context: StageDispatchContext, issue_text: str
+) -> str:
+    existing_tasks = ManifestPlanningStateService(
+        dispatch_context.manifest,
+        dispatch_context.issue_index,
+        issue_text,
+    ).list()
+    return build_planning_prompt(
+        dispatch_context.issue_work_context,
+        issue_text,
+        existing_tasks=existing_tasks,
+        recovery_context=dispatch_context.recovery_context,
+    )
+
+
 def _build_review_stage_prompt(
     dispatch_context: StageDispatchContext, issue_text: str
 ) -> str:
@@ -653,6 +753,20 @@ def _validate_implementation_stage_report(
         branch=branch,
         resolve_commit=resolve_commit,
     )
+
+
+def _parse_planning_report(report_text: str) -> dict[str, object]:
+    return {"report": report_text}
+
+
+def _validate_planning_stage_report(
+    report: object,
+    issue_title: str,
+    branch: str,
+    commit: str,
+    resolve_commit: Callable[[str], str | None],
+) -> None:
+    del report, issue_title, branch, commit, resolve_commit
 
 
 def _validate_review_stage_report(
@@ -680,6 +794,11 @@ def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
     log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
     log.line(f"Implementation assumptions: {implementation_report.assumptions}")
     log.line(f"Implementation follow-up: {implementation_report.follow_up}")
+
+
+def _log_planning_stage_report(log: LogWriter, report: object) -> None:
+    del report
+    log.line("Planning stage completed")
 
 
 def _log_review_stage_report(log: LogWriter, report: object) -> None:
@@ -737,6 +856,13 @@ def _implementation_postconditions(
     )
 
 
+def _planning_postconditions(
+    context: StageRunContext, parsed_report: object
+) -> list[PostconditionResult]:
+    del context, parsed_report
+    return []
+
+
 def _review_postconditions(
     context: StageRunContext, parsed_report: object
 ) -> list[PostconditionResult]:
@@ -751,6 +877,11 @@ def _review_postconditions(
 
 
 def _implementation_stage_outcome(context: StageCompletionContext) -> StageOutcome:
+    del context
+    return StageOutcome.completed()
+
+
+def _planning_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     del context
     return StageOutcome.completed()
 
@@ -852,8 +983,27 @@ def _implementation_stage_before_run(context: StageLoopContext) -> None:
         context.manifest.clear_post_review_action(context.issue_index)
 
 
-def pipeline_stages() -> tuple[PipelineStage, ...]:
-    return (
+def _planning_stage() -> PipelineStage:
+    return PipelineStage(
+            name="planning",
+            artifact_slug="planning",
+            runner=PlanningStageRunner(
+                prompt_builder=_build_planning_stage_prompt,
+                expected_report_prefixes=PLANNING_REPORT_PREFIXES,
+                report_parser=_parse_planning_report,
+                report_validator=_validate_planning_stage_report,
+                report_logger_fn=_log_planning_stage_report,
+                postcondition_validator_fn=_planning_postconditions,
+                validation_git_state="pre_stage",
+            ),
+            running_state="planning_running",
+            completed_state="planning_done",
+            on_completed=_planning_stage_outcome,
+    )
+
+
+def pipeline_stages(*, include_planning: bool = False) -> tuple[PipelineStage, ...]:
+    stages = (
         PipelineStage(
             name="implementation",
             artifact_slug="implement",
@@ -925,10 +1075,15 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
             on_completed=_commit_stage_outcome,
         ),
     )
+    if include_planning:
+        return (_planning_stage(), *stages)
+    return stages
 
 
 def pipeline_stage_index_by_name(stage_name: str) -> int:
-    for index, stage in enumerate(pipeline_stages()):
+    for index, stage in enumerate(
+        pipeline_stages(include_planning=stage_name == "planning")
+    ):
         if stage.name == stage_name:
             return index
     raise KeyError(stage_name)

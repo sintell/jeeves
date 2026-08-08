@@ -234,6 +234,9 @@ class RunManifest:
         except ValueError:
             return str(resolved)
 
+    def relative_artifact_path(self, path: Path) -> str:
+        return self._relative_path(path)
+
     def _resolve_recorded_path(self, path_value: object) -> Path | None:
         if not isinstance(path_value, str) or not path_value:
             return None
@@ -398,6 +401,36 @@ class RunManifest:
             current_atomic_task_id=str(group_entry["current_atomic_task_id"]),
             atomic_tasks=tuple(task_models),
         )
+
+    def replace_issue_group_atomic_tasks(
+        self, issue_index: int, atomic_tasks: list[dict[str, object]]
+    ) -> None:
+        issue_entry = self._issue_entry(issue_index)
+        group_entry = issue_entry.get("issue_group")
+        if not isinstance(group_entry, dict):
+            group_entry = self._migrate_issue_entry_to_group(issue_entry)
+        ordered_tasks = sorted(
+            atomic_tasks,
+            key=lambda task: int(task.get("order") or 0),
+        )
+        group_entry["atomic_tasks"] = ordered_tasks
+        current_id = group_entry.get("current_atomic_task_id")
+        if not any(task.get("atomic_task_id") == current_id for task in ordered_tasks):
+            group_entry["current_atomic_task_id"] = (
+                ordered_tasks[0].get("atomic_task_id") if ordered_tasks else None
+            )
+        if ordered_tasks:
+            current_task = next(
+                (
+                    task
+                    for task in ordered_tasks
+                    if task.get("atomic_task_id")
+                    == group_entry.get("current_atomic_task_id")
+                ),
+                ordered_tasks[0],
+            )
+            self._sync_issue_entry_from_task(issue_entry, current_task)
+        self._write()
 
     def _issue_context(self, issue_index: int | None) -> tuple[int | None, str | None]:
         if issue_index is None:

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 IMPLEMENTATION_REPORT_PREFIXES = ("Implemented issue",)
 REVIEW_REPORT_PREFIXES = ("Reviewed issue",)
+PLANNING_REPORT_PREFIXES = ("Planned issue",)
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,14 @@ class _ReviewPromptContext:
     issue_work_context_lines: tuple[str, ...]
     remote_provider_rules: tuple[str, ...]
     issue_text: str
+    recovery_context: StageRecoveryContext | None
+
+
+@dataclass(frozen=True)
+class _PlanningPromptContext:
+    issue_work_context_lines: tuple[str, ...]
+    issue_text: str
+    existing_tasks: dict[str, object]
     recovery_context: StageRecoveryContext | None
 
 
@@ -110,6 +119,24 @@ def build_review_prompt(
             issue_work_context_lines=tuple(_issue_work_context_lines(work_context)),
             remote_provider_rules=remote_provider_rules,
             issue_text=issue_text.rstrip("\n"),
+            recovery_context=recovery_context,
+        ),
+    )
+
+
+def build_planning_prompt(
+    work_context: IssueWorkContext,
+    issue_text: str,
+    *,
+    existing_tasks: dict[str, object],
+    recovery_context: StageRecoveryContext | None = None,
+) -> str:
+    return render_prompt_template(
+        "planning.md.j2",
+        _PlanningPromptContext(
+            issue_work_context_lines=tuple(_issue_work_context_lines(work_context)),
+            issue_text=issue_text.rstrip("\n"),
+            existing_tasks=existing_tasks,
             recovery_context=recovery_context,
         ),
     )

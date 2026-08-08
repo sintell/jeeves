@@ -663,11 +663,7 @@ def _stage_recovery_context(
     attempt_number: int,
     git: object,
 ) -> StageRecoveryContext | None:
-    if (
-        stage.runner.kind != "model"
-        or attempt_number <= 1
-        or not isinstance(prior_stage_entry, dict)
-    ):
+    if stage.runner.kind != "model" or not isinstance(prior_stage_entry, dict):
         return None
     prior_status = prior_stage_entry.get("status")
     prior_attempt_number = prior_stage_entry.get("attempt_number")
@@ -697,6 +693,29 @@ def _stage_recovery_context(
     )
 
 
+def _stages_for_backend(backend: object) -> tuple[PipelineStage, ...]:
+    if callable(getattr(backend, "set_planning_mcp_url", None)):
+        return pipeline_stages(include_planning=True)
+    stages = pipeline_stages()
+    filtered = tuple(stage for stage in stages if stage.name != "planning")
+    return filtered or stages
+
+
+def _stage_index_for_backend(
+    stages: tuple[PipelineStage, ...], requested_index: int
+) -> int:
+    all_stages = pipeline_stages()
+    if requested_index <= 0:
+        return 0
+    if requested_index >= len(all_stages):
+        return len(stages)
+    requested_stage_name = all_stages[requested_index].name
+    for index, stage in enumerate(stages):
+        if stage.name == requested_stage_name:
+            return index
+    return min(requested_index, len(stages))
+
+
 def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     stage_context = context.stage
     config = stage_context.config
@@ -708,6 +727,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     issue = stage_context.issue.issue
     observer = stage_context.runtime.observer
     backend = stage_context.backend
+    stages = _stages_for_backend(backend)
     issue_text = context.issue_text
     issue_file = issue.issue_file
     issue_work_context = issue.issue_work_context
@@ -778,7 +798,11 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 issue_title=selected_issue_title,
                 target_cycle=context.post_review_target_cycle,
             )
+            start_stage_index = context.stage_index_by_name("implementation")
+        else:
+            start_stage_index = context.start_stage_index
     elif context.state_before_resume == "review_skipped":
+        start_stage_index = context.start_stage_index
         if context.post_review_action in FINALIZATION_POST_REVIEW_ACTIONS:
             finalize_issue_after_skipped_review(
                 config=config,
@@ -792,6 +816,9 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 provider_request_error_message=context.provider_request_error_message,
             )
             return
+    else:
+        start_stage_index = context.start_stage_index
+    start_stage_index = _stage_index_for_backend(stages, start_stage_index)
 
     with start_acceptance_mcp_runtime(manifest, issue_index) as acceptance_mcp_runtime:
         set_acceptance_mcp_url = getattr(backend, "set_acceptance_mcp_url", None)
@@ -799,7 +826,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
             set_acceptance_mcp_url(acceptance_mcp_runtime.url)
         try:
             cursor = PipelineCursor(
-                stages=pipeline_stages(), stage_index=context.start_stage_index
+                stages=stages, stage_index=start_stage_index
             )
             while True:
                 cycle_advanced = False

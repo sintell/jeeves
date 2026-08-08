@@ -79,7 +79,7 @@ def test_model_stage_runner_prepares_and_executes_request(tmp_path: Path) -> Non
     artifact_dir.mkdir()
     manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
     manifest.selected_issues.append({"current_issue_cycle": 2, "stages": []})
-    stage = pipeline_stages()[0]
+    stage = next(stage for stage in pipeline_stages() if stage.name == "implementation")
     dispatch_context = StageDispatchContext(
         config=make_config(issue_file),
         log=LogWriter(tmp_path / "dispatch.log"),
@@ -145,7 +145,7 @@ def test_implementation_stage_before_run_clears_cycle_advance(tmp_path: Path) ->
         }
     )
 
-    stage = pipeline_stages()[0]
+    stage = next(stage for stage in pipeline_stages() if stage.name == "implementation")
     assert stage.before_run is not None
 
     stage.before_run(StageLoopContext(manifest=manifest, issue_index=0))
