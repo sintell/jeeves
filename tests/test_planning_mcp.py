@@ -12,16 +12,31 @@ from jeeves_core.core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.core.reports import ReportValidationError
+from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER
+from jeeves_core.core.reports import ReportValidationError, UsageTotals
+from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.contexts import (
+    GitRuntimeContext,
+    IssueExecutionContext,
+    ObserverIssueContext,
+    ObserverRuntimeContext,
+    SelectedIterationContext,
+    StageExecutionContext,
+)
 from jeeves_core.execution.issue_work import local_issue_work_context
+from jeeves_core.execution.iteration import run_selected_iteration
 from jeeves_core.execution.planning_mcp import ManifestPlanningStateService
-from jeeves_core.execution.resume import infer_resume_target
+from jeeves_core.execution.prompts import build_planning_prompt
+from jeeves_core.execution.quality_gates import InterruptedRunError
+from jeeves_core.execution.resume import infer_resume_target, stage_index_by_name
 from jeeves_core.execution.stages import (
     StageRunContext,
     pipeline_stages,
 )
 from jeeves_core.issues.acceptance import AcceptanceCriterionItem
+from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.persistence.run_manifest import RunManifest
+from jeeves_core.persistence.runlog import LogWriter
 
 
 def _issue_text(title: str = "Plan me") -> str:
@@ -56,6 +71,57 @@ def _manifest(tmp_path: Path) -> tuple[RunManifest, int, Path, str]:
     return manifest, issue_index, issue_file, text
 
 
+class PlanningCapableBackend:
+    def __init__(self) -> None:
+        self.requests: list[AgentRequest] = []
+        self.planning_mcp_urls: list[str | None] = []
+
+    def set_planning_mcp_url(self, planning_mcp_url: str | None) -> None:
+        self.planning_mcp_urls.append(planning_mcp_url)
+
+    def run(self, request: AgentRequest) -> AgentResult:
+        self.requests.append(request)
+        if request.report_prefixes == ("Implemented issue",):
+            return AgentResult(
+                returncode=0,
+                report=(
+                    "Implemented issue: Plan me\n"
+                    "Branch: issue-9\n"
+                    "Changed files: docs/example.md\n"
+                    "Quality gates: not run\n"
+                    "Assumptions: none\n"
+                    "Follow-up: none"
+                ),
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+        if request.report_prefixes == ("Reviewed issue",):
+            raise KeyboardInterrupt
+        raise AssertionError(f"unexpected request: {request}")
+
+
+def _git_runtime(tmp_path: Path) -> GitRuntimeContext:
+    def read_current_context(_cwd: Path | None = None) -> tuple[str, str]:
+        return "issue-9", "abc123"
+
+    def resolve_repository_commit(_root: Path, candidate: str) -> str:
+        return candidate
+
+    def invoke_reader(
+        reader: Callable[..., str | Path], cwd: Path | None = None
+    ) -> str | Path:
+        return reader(cwd)
+
+    return GitRuntimeContext(
+        read_current_context=read_current_context,
+        resolve_repository_commit=resolve_repository_commit,
+        current_branch=lambda *_args: "issue-9",
+        current_commit=lambda *_args: "abc123",
+        current_repository_root=lambda *_args: tmp_path,
+        invoke_reader=invoke_reader,
+    )
+
+
 def test_planning_keep_single_materializes_parent_task(tmp_path: Path) -> None:
     manifest, issue_index, issue_file, text = _manifest(tmp_path)
     service = ManifestPlanningStateService(manifest, issue_index, text)
@@ -64,6 +130,7 @@ def test_planning_keep_single_materializes_parent_task(tmp_path: Path) -> None:
 
     group = manifest.issue_group_model(issue_index)
     assert result["title"] == "Plan me"
+    assert result["body"] == text
     assert len(group.atomic_tasks) == 1
     assert group.atomic_tasks[0].issue_file == Path(str(issue_file))
     assert manifest.issue_acceptance_records(issue_index)[0].text == "First criterion."
@@ -95,6 +162,8 @@ def test_planning_registers_multiple_materialized_tasks(tmp_path: Path) -> None:
         "Wire planning stage",
     ]
     assert len(cast(list[object], listed["tasks"])) == 2
+    assert first["body"] == "Persist task group."
+    assert second["body"] == "Run planner before implementation."
     assert (manifest.artifact_dir / Path(str(first["workfile"]))).exists()
     assert (manifest.artifact_dir / Path(str(second["workfile"]))).exists()
     assert group.atomic_tasks[0].acceptance_state[0]["text"] == "Group exists."
@@ -129,6 +198,7 @@ def test_planning_resume_lists_updates_and_drops_existing_tasks(tmp_path: Path) 
 
     tasks = cast(list[dict[str, object]], service.list()["tasks"])
     assert [task["title"] for task in tasks] == ["Kept title"]
+    assert tasks[0]["body"] == "Kept body."
     group = manifest.issue_group_model(issue_index)
     assert [task.title for task in group.atomic_tasks] == ["Kept title"]
 
@@ -214,6 +284,32 @@ def test_planning_stage_refuses_empty_plan(tmp_path: Path) -> None:
         )
 
 
+def test_planning_prompt_includes_existing_task_recovery_context(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+    service.register_task(
+        title="Kept title",
+        body="Kept body.",
+        rationale="Kept rationale.",
+        acceptance_criteria=["Kept criterion."],
+        order=1,
+    )
+
+    prompt = build_planning_prompt(
+        local_issue_work_context(issue_file),
+        text,
+        existing_tasks=service.list(),
+    )
+
+    assert "planning_keep_single" in prompt
+    assert "Do not over-split" in prompt
+    assert "Kept title" in prompt
+    assert "Kept body." in prompt
+    assert "Kept rationale." in prompt
+
+
 def test_resume_after_planning_restarts_interrupted_implementation(
     tmp_path: Path,
 ) -> None:
@@ -259,3 +355,101 @@ def test_resume_after_planning_restarts_interrupted_implementation(
         pipeline_stages(include_planning=True)[start_stage_index].name
         == "implementation"
     )
+
+
+def test_resume_after_planning_executes_implementation_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.iteration.pipeline_stages", pipeline_stages
+    )
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    manifest.selected_issues[issue_index]["git_safety_enforced"] = False
+    ManifestPlanningStateService(manifest, issue_index, text).keep_single()
+    planning_report = "Planned issue: Plan me\nTasks: 1\nDecision: single"
+    planning_prompt = tmp_path / "iteration-001-planning.prompt.md"
+    planning_output = tmp_path / "iteration-001-planning.output"
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="planning",
+        prompt_snapshot=planning_prompt,
+        raw_output=planning_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="planning",
+        status="completed",
+        returncode=0,
+        final_report_text=planning_report,
+        parsed_report={"report": planning_report},
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "planning_done")
+    resume_state, start_stage_index, post_review_action, target_cycle = (
+        infer_resume_target(
+            manifest,
+            issue_index,
+            manifest.selected_issues[issue_index],
+        )
+    )
+    backend = PlanningCapableBackend()
+    work_context = local_issue_work_context(issue_file)
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError) as excinfo:
+            run_selected_iteration(
+                context=SelectedIterationContext(
+                    stage=StageExecutionContext(
+                        config=Config(
+                            issue_source=IssueSourceConfig(
+                                issues_file=issue_file,
+                                issues_dir=None,
+                            ),
+                            runtime=RuntimeConfig(iterations=1),
+                            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+                        ),
+                        log=log,
+                        tmp_dir=tmp_path,
+                        backend=backend,
+                        issue=IssueExecutionContext(
+                            iteration_number=1,
+                            manifest=manifest,
+                            issue_index=issue_index,
+                            issue=ObserverIssueContext(
+                                issue_file=issue_file,
+                                issue_work_context=work_context,
+                                issue_title="Plan me",
+                                issue_heading="# Issue 9: Plan me",
+                                original_issue_file=issue_file,
+                                execution_issue_file=issue_file,
+                            ),
+                        ),
+                        git=_git_runtime(tmp_path),
+                        runtime=ObserverRuntimeContext(
+                            observer=NO_OP_HARNESS_OBSERVER,
+                            emit_failure_event=lambda *_args, **_kwargs: None,
+                            emit_interruption_event=lambda *_args, **_kwargs: None,
+                        ),
+                    ),
+                    issue_text=text,
+                    start_stage_index=start_stage_index,
+                    state_before_resume=resume_state,
+                    issue_lifecycle=IssueLifecycle(),
+                    post_review_action=post_review_action,
+                    post_review_target_cycle=target_cycle,
+                    provider_request_error_message=lambda *_args: "provider error",
+                    stage_index_by_name=stage_index_by_name,
+                )
+            )
+
+    assert excinfo.value.stage == "review"
+    requests = [
+        (request.report_prefixes, request.output_file.name)
+        for request in backend.requests
+    ]
+    assert requests == [
+        (("Implemented issue",), "iteration-001-implement.output"),
+        (("Reviewed issue",), "iteration-001-review.output"),
+    ]

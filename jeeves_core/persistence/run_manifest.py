@@ -51,6 +51,8 @@ def _utc_now() -> str:
 def issue_machine_status(state: str) -> str:
     return {
         "selected": "selected",
+        "planning_running": "in_progress",
+        "planning_done": "completed",
         "implementation_running": "in_progress",
         "implementation_done": "completed",
         "quality_gates_running": "in_progress",
