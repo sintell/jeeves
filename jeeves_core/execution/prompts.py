@@ -27,6 +27,7 @@ class _ImplementationPromptContext:
 @dataclass(frozen=True)
 class _ReviewPromptContext:
     update_instruction: str
+    base_commit: str
     issue_work_context_lines: tuple[str, ...]
     remote_provider_rules: tuple[str, ...]
     issue_text: str
@@ -94,6 +95,7 @@ def build_review_prompt(
     work_context: IssueWorkContext,
     issue_text: str,
     *,
+    base_commit: str,
     recovery_context: StageRecoveryContext | None = None,
 ) -> str:
     update_instruction = (
@@ -116,6 +118,7 @@ def build_review_prompt(
         "review.md.j2",
         _ReviewPromptContext(
             update_instruction=update_instruction,
+            base_commit=base_commit,
             issue_work_context_lines=tuple(_issue_work_context_lines(work_context)),
             remote_provider_rules=remote_provider_rules,
             issue_text=issue_text.rstrip("\n"),

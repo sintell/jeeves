@@ -16760,11 +16760,12 @@ def test_run_iteration_fails_when_review_report_uses_wrong_base_commit(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    base_commit = "abc123abc123abc123abc123abc123abc123abcd"
     implementation_commit = "def456def456def456def456def456def456def4"
     review_commit = "fedcba9876543210fedcba9876543210fedcba98"
     state = {
         "branch": "issue-46-commit-validation",
-        "commit": "abc123abc123abc123abc123abc123abc123abcd",
+        "commit": base_commit,
     }
     monkeypatch.setattr(
         "jeeves_core.execution.loop.current_git_branch", lambda: state["branch"]
@@ -16795,13 +16796,14 @@ def test_run_iteration_fails_when_review_report_uses_wrong_base_commit(
     )
 
     def update_commit() -> None:
-        if state["commit"] == "abc123abc123abc123abc123abc123abc123abcd":
+        if state["commit"] == base_commit:
             state["commit"] = implementation_commit
             return
         state["commit"] = review_commit
 
+    requests: list[AgentRequest] = []
     backend = FakeBackend(
-        requests=[],
+        requests=requests,
         reports=[
             "\n".join(
                 [
@@ -16840,10 +16842,14 @@ def test_run_iteration_fails_when_review_report_uses_wrong_base_commit(
     assert excinfo.value.code == 1
     assert (
         "jeeves: validation_failed: review final report Commit mismatch: "
-        "expected 'abc123abc123abc123abc123abc123abc123abcd', "
+        f"expected '{base_commit}', "
         f"got '{review_commit}'"
         in capsys.readouterr().err
     )
+    assert requests[1].prompt.count(base_commit) >= 2
+    assert f"Recorded task base commit: {base_commit}" in requests[1].prompt
+    assert f"Review exactly `git diff {base_commit} --`." in requests[1].prompt
+    assert f"Base commit: {base_commit}" in requests[1].prompt
 
 
 @pytest.mark.parametrize(

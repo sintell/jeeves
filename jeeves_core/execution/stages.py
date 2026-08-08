@@ -746,9 +746,13 @@ def _build_planning_stage_prompt(
 def _build_review_stage_prompt(
     dispatch_context: StageDispatchContext, issue_text: str
 ) -> str:
+    base_commit = dispatch_context.manifest.issue_base_commit(
+        dispatch_context.issue_index
+    )
     return build_review_prompt(
         dispatch_context.issue_work_context,
         issue_text,
+        base_commit=base_commit or "",
         recovery_context=dispatch_context.recovery_context,
     )
 

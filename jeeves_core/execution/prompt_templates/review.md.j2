@@ -1,6 +1,9 @@
 /caveman-review
 You are running the review stage of one jeeves task loop iteration.
 Review the working tree diff from the recorded task base commit to the current working tree. Do not review only HEAD.
+Recorded task base commit: {{ base_commit }}
+This is the newest allowed review base. Review exactly `git diff {{ base_commit }} --`.
+Do not use HEAD, merge-base, main, parent commits, previous feature commits, or any inferred commit as the review base.
 {{ update_instruction }}
 Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code.
 Read harness-owned acceptance state with `acceptance_list` or `acceptance_summary` before substantial review work starts.
@@ -25,7 +28,7 @@ Issue section to review:
 When finished, report in this format only:
 
 Reviewed issue: <selected issue title>
-Base commit: <recorded task base commit reviewed against the working tree>
+Base commit: {{ base_commit }}
 Findings: <high/medium findings added as review-note criteria, or none>
 Review notes: <gist added to issue Results>
 

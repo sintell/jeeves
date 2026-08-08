@@ -82,7 +82,9 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         ]
     )
 
-    prompt = build_review_prompt(local_issue_work_context(issue_file), issue_text)
+    prompt = build_review_prompt(
+        local_issue_work_context(issue_file), issue_text, base_commit="abc123"
+    )
 
     expected_lines = [
         "/caveman-review",
@@ -90,6 +92,15 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         (
             "Review the working tree diff from the recorded task base commit to "
             "the current working tree. Do not review only HEAD."
+        ),
+        "Recorded task base commit: abc123",
+        (
+            "This is the newest allowed review base. Review exactly "
+            "`git diff abc123 --`."
+        ),
+        (
+            "Do not use HEAD, merge-base, main, parent commits, previous "
+            "feature commits, or any inferred commit as the review base."
         ),
         (
             "Do not edit code. Do not commit. Only update the provided issue "
@@ -143,7 +154,7 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         "When finished, report in this format only:",
         "",
         "Reviewed issue: <selected issue title>",
-        "Base commit: <recorded task base commit reviewed against the working tree>",
+        "Base commit: abc123",
         (
             "Findings: <high/medium findings added as review-note criteria, "
             "or none>"
@@ -196,7 +207,7 @@ def test_implementation_and_review_prompts_reference_exposed_acceptance_tool_nam
         issue_text,
     )
     review_prompt = build_review_prompt(
-        local_issue_work_context(issue_file), issue_text
+        local_issue_work_context(issue_file), issue_text, base_commit="abc123"
     )
 
     for prompt in (implementation_prompt, review_prompt):
@@ -267,6 +278,7 @@ def test_build_review_prompt_for_remote_provider_prohibits_remote_issue_updates(
             source_issue_file=None,
         ),
         issue_text,
+        base_commit="abc123",
     )
 
     assert (
