@@ -235,6 +235,8 @@ def infer_resume_target(
             f"manifest recorded unsupported stage status {stage_status!r}",
         )
 
+    if last_completed_state == "commit_done":
+        return "review_done", _stage_index_in(pipeline, "commit"), None, None
     return "review_done", _stage_index_in(pipeline, "implementation"), None, None
 
 

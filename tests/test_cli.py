@@ -13435,6 +13435,91 @@ def test_validate_resume_plan_refuses_cursor_that_skips_missing_earlier_stage(
     )
 
 
+def test_validate_resume_plan_restarts_commit_after_completed_commit_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_git_runtime(
+        monkeypatch, repository_root=tmp_path, branch="main", commit="abc123"
+    )
+    issue_file = tmp_path / "130-commit-resume.md"
+    issue_file.write_text(
+        "# Issue 130: Commit resume\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Commit finished\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=True,
+        resume_manifest=tmp_path / "run-manifest.json",
+    )
+    manifest, issue_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "resume-run",
+        issue_file=issue_file,
+        issue_title="Commit resume",
+    )
+
+    def record_completed_stage(
+        stage_name: str,
+        *,
+        stage_kind: str,
+        parsed_report: object,
+    ) -> None:
+        attempt_dir = tmp_path / "resume-run" / f"iteration-001-{stage_name}"
+        attempt_dir.mkdir(parents=True)
+        prompt_snapshot = attempt_dir / "prompt.md"
+        raw_output = attempt_dir / "output"
+        prompt_snapshot.write_text("prompt", encoding="utf-8")
+        raw_output.write_text("output", encoding="utf-8")
+        manifest.record_stage_start(
+            issue_index,
+            stage_name=stage_name,
+            stage_kind=stage_kind,
+            prompt_snapshot=prompt_snapshot,
+            raw_output=raw_output,
+        )
+        manifest.record_stage_finish(
+            issue_index,
+            stage_name=stage_name,
+            status="completed",
+            returncode=0,
+            final_report_text="completed",
+            parsed_report=parsed_report,
+            usage=UsageTotals(total_tokens=1),
+            elapsed_seconds=0.1,
+        )
+
+    record_completed_stage(
+        "implementation",
+        stage_kind="model",
+        parsed_report=loop_module.parse_implementation_report(
+            implementation_report_text("Commit resume", branch="main")
+        ),
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    record_completed_stage("quality_gates", stage_kind="procedural", parsed_report={})
+    manifest.record_issue_state(issue_index, "quality_gates_done")
+    record_completed_stage(
+        "review",
+        stage_kind="model",
+        parsed_report=loop_module.parse_review_report(
+            review_report_text("Commit resume")
+        ),
+    )
+    manifest.record_issue_state(issue_index, "review_done")
+    manifest.record_issue_state(issue_index, "commit_running")
+    record_completed_stage("commit", stage_kind="procedural", parsed_report={})
+
+    plan = loop_module.validate_resume_plan(config, manifest)
+
+    assert plan.resume_state == "review_done"
+    assert loop_module.pipeline_stages()[plan.start_stage_index].name == "commit"
+
+
 def test_validate_resume_plan_wraps_jira_provider_http_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

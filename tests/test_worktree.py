@@ -38,6 +38,7 @@ from jeeves_core.execution.worktree import (
     cleanup_worktree_execution,
     prepare_worktree_execution,
 )
+from jeeves_core.issues.acceptance import AcceptanceCriterionRecord
 from jeeves_core.issues.identity import issue_identity_key
 from jeeves_core.issues.locks import IssueLockOwner
 from jeeves_core.issues.models import IssueLifecycle
@@ -181,6 +182,74 @@ def test_run_iteration_commits_dirty_owned_implementation_changes(
     assert issue_entry["commit_changed_files"] == ["README.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-list", "--count", f"{base_commit}..HEAD") == "1"
+
+
+def test_find_next_issue_for_execution_skips_manifest_completed_issue(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    issue_file.write_text(
+        "# Issue 130: Repeat me\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Source checkbox still open\n"
+        "\n"
+        "# Issue 131: Next issue\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Run next\n",
+        encoding="utf-8",
+    )
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=tmp_path,
+        execution_cwd=tmp_path,
+        command_line_inputs=[],
+        repository_root=tmp_path,
+    )
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Repeat me",
+        issue_heading="# Issue 130: Repeat me",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit="abc123",
+        acceptance_records=(
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="Source checkbox still open",
+                checked=True,
+                kind="implementation",
+                origin="model_update",
+            ),
+        ),
+    )
+    manifest.record_issue_state(issue_index, "commit_done")
+    manager = issue_lock_manager(tmp_path)
+    owner = IssueLockOwner.for_run(
+        run_id=manifest.run_id,
+        artifact_path=manifest.path,
+    )
+
+    selection = find_next_issue_for_execution(
+        Config(
+            issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+            runtime=RuntimeConfig(iterations=1),
+            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+        ),
+        lock_manager=manager,
+        lock_owner=owner,
+        repository_root=tmp_path,
+        manifest=manifest,
+    )
+
+    assert selection is not None
+    assert selection.text.startswith("# Issue 131: Next issue")
+    assert selection.lock is not None
+    manager.release(selection.lock)
 
 
 def test_prepare_worktree_execution_creates_reuses_and_cleans_deterministic_path(

@@ -38,6 +38,7 @@ from jeeves_core.execution.contexts import (
 )
 from jeeves_core.execution.finalization import (
     configured_local_issue_lifecycle,
+    issue_open_acceptance_count,
 )
 from jeeves_core.execution.git_safety import ensure_clean_worktree
 from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
@@ -98,6 +99,7 @@ from jeeves_core.issues.acceptance import (
 )
 from jeeves_core.issues.identity import (
     IssueProviderRef,
+    issue_identity_key,
 )
 from jeeves_core.issues.local_provider import issue_source_description
 from jeeves_core.issues.locks import (
@@ -227,6 +229,7 @@ def current_planned_snapshot(
     lock_manager: IssueLockManager,
     lock_owner: IssueLockOwner,
     repository_root: Path,
+    manifest: RunManifest | None = None,
 ) -> tuple[PlannedIssueEntry, ...]:
     return planned_issue_snapshot(
         config.issue_source,
@@ -236,17 +239,24 @@ def current_planned_snapshot(
         include_issue=worktree_issue_actionable_filter(
             config=config,
             repository_root=repository_root,
+            manifest=manifest,
         ),
     )
 
 
 def worktree_issue_actionable_filter(
-    *, config: Config, repository_root: Path
+    *, config: Config, repository_root: Path, manifest: RunManifest | None = None
 ) -> Callable[[Path, IssueSection], bool] | None:
-    if config.runtime.worktree.root_dir is None:
+    if config.runtime.worktree.root_dir is None and manifest is None:
         return None
 
     def include_issue(issue_file: Path, section: IssueSection) -> bool:
+        if manifest is not None and _manifest_completed_selected_issue(
+            manifest, issue_file, section
+        ):
+            return False
+        if config.runtime.worktree.root_dir is None:
+            return True
         worktree_text = read_existing_worktree_issue_file(
             worktree_config=config.runtime.worktree,
             repository_root=repository_root,
@@ -265,12 +275,56 @@ def worktree_issue_actionable_filter(
     return include_issue
 
 
+def _manifest_completed_selected_issue(
+    manifest: RunManifest, issue_file: Path, section: IssueSection
+) -> bool:
+    for issue_index, issue_entry in enumerate(manifest.selected_issues):
+        if not _manifest_issue_matches_section(
+            manifest, issue_entry, issue_file, section
+        ):
+            continue
+        current_state = issue_entry.get("current_state")
+        if current_state in {"commit_done", "review_skipped"}:
+            return True
+        if current_state == "review_done":
+            return (
+                manifest.issue_post_review_action(issue_index) is None
+                and not manifest.issue_implementation_changed_files(issue_index)
+                and issue_open_acceptance_count(manifest, issue_index) == 0
+            )
+    return False
+
+
+def _manifest_issue_matches_section(
+    manifest: RunManifest,
+    issue_entry: dict[str, object],
+    issue_file: Path,
+    section: IssueSection,
+) -> bool:
+    try:
+        if issue_entry.get("issue_id") == issue_identity_key(
+            issue_file,
+            section.display_title,
+        ):
+            return True
+    except OSError:
+        pass
+
+    issue_heading = issue_entry.get("issue_heading")
+    issue_title = issue_entry.get("issue_title")
+    if issue_heading != section.title and issue_title != section.display_title:
+        return False
+    issue_paths = set(_manifest_issue_path_candidates(manifest, issue_entry))
+    return issue_file.resolve() in issue_paths
+
+
 def find_next_issue_for_execution(
     config: Config,
     *,
     lock_manager: IssueLockManager,
     lock_owner: IssueLockOwner,
     repository_root: Path,
+    manifest: RunManifest | None = None,
 ) -> IssueSelection | None:
     return find_next_issue_with_lock(
         config.issue_source,
@@ -279,6 +333,7 @@ def find_next_issue_for_execution(
         include_issue=worktree_issue_actionable_filter(
             config=config,
             repository_root=repository_root,
+            manifest=manifest,
         ),
     )
 
@@ -1120,6 +1175,7 @@ def run_loop(
             lock_manager=lock_manager,
             lock_owner=lock_owner,
             repository_root=manifest.repository_root,
+            manifest=manifest,
         )
     except ProviderHttpError as error:
         planned_snapshot = ()
@@ -1234,6 +1290,7 @@ def run_loop(
                 lock_manager=lock_manager,
                 lock_owner=lock_owner,
                 repository_root=manifest.repository_root,
+                manifest=manifest,
             )
         except ProviderHttpError as error:
             snapshot_failed = True
@@ -1256,6 +1313,7 @@ def run_loop(
                     lock_manager=lock_manager,
                     lock_owner=lock_owner,
                     repository_root=manifest.repository_root,
+                    manifest=manifest,
                 )
             if snapshot_failed:
                 pass
