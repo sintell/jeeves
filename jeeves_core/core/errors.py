@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
+from jeeves_core.core.reports import UsageTotals
+
 
 @dataclass(frozen=True)
 class FailureDetails:
@@ -14,6 +16,9 @@ class FailureDetails:
     issue_title: str | None = None
     stage: str | None = None
     artifact_paths: tuple[Path, ...] = ()
+    backend_usage: UsageTotals | None = None
+    backend_returncode: int | None = None
+    elapsed_seconds: float | None = None
 
     def display_message(self) -> str:
         if self.classification is None:

@@ -1,13 +1,13 @@
 # Issue 147: Enforce live token budgets during model stages
 
 - **Type**: Harness safety
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Blocked by**: Issue 146
 - **Problem**: Jeeves already supports `--max-stage-tokens`, `--max-run-tokens`, and cost budgets, but model-stage budget checks are effectively after-the-fact. A runaway stage can consume millions of tokens before Jeeves stops. The inspected run showed individual implementation stages above 4M tokens and an active preserved implementation already above 12M total stage tokens before any harness-level cutoff could help. Most of those tokens were cache-read from a long model conversation, so each extra step became expensive.
 - **What to build**: Enforce token and cost budgets while the OpenCode process is still running. When a live `step_finish` usage event pushes stage or run usage past the configured budget, Jeeves should cancel the active backend process, record a structured budget failure, preserve artifacts, and stop cleanly instead of waiting for the model to finish.
 - **Observed evidence**: `RunCollector` already emits `backend_tokens_updated` events on each `step_finish`, and `OpenCodeRunner.cancel()` can stop the active PTY process. `iteration_support.enforce_budget_checks()` exists, but currently runs before/after stage boundaries and cannot stop a stage mid-conversation.
-- **Action plan**: Thread budget configuration and prior run usage into the OpenCode collector or runner. On each token update, evaluate stage and run budgets against accumulated usage plus current stage usage. If any budget is exceeded, request backend cancellation, emit observer events, record `budget_exceeded`, and make the stage fail with preserved prompt, raw output, and usage-summary artifacts. Reuse existing budget message formatting where possible.
+- **Action plan**: Thread budget config, manifest-backed prior usage, and issue/stage observer context into `OpenCodeRunner`; evaluate budgets on each `backend_tokens_updated` callback and cancel active PTY as soon as stage/run token or cost usage exceeds limits. Propagate structured live-budget failure details through stage execution so manifest records, failure events, and preserved prompt/output/recovery/usage artifacts match existing `budget_exceeded` handling. Cover stage-token, run-token, cost, and allowed paths with fake-session runner tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
   - [ ] `--max-stage-tokens` stops an active model stage shortly after a token update exceeds the limit.
   - [ ] `--max-run-tokens` includes prior completed stages plus the currently running stage and stops the active model stage when exceeded.
@@ -20,3 +20,4 @@
   - [ ] `poetry run ruff check .` passes.
   - [ ] `poetry run mypy` passes.
 - **Non-goals**: Do not change default budget values. Do not attempt to predict token use before the first model response. Do not kill procedural quality gates unless they are already covered by existing interruption behavior.
+- **Results**: Added live budget enforcement inside `OpenCodeRunner` so `backend_tokens_updated` checks stage/run token and cost budgets against prior manifest usage plus in-flight stage usage, records `during_stage` budget checks, and stops backend PTY immediately on first exceeded limit. Budget-triggered stops now surface as `budget_exceeded` failures instead of generic interruptions while preserving prompt/output/recovery/result/usage-summary artifacts through stage failure handling. Added fake-session tests for live stage-token, run-token, cost, and allowed paths plus stage-artifact coverage, and passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.

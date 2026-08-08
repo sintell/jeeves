@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 import jeeves_core.execution.agent.opencode as opencode_module
-from jeeves_core.core.config import OpenCodeConfig, RuntimeConfig
+from jeeves_core.core.budgets import BudgetDecision
+from jeeves_core.core.config import BudgetConfig, OpenCodeConfig, RuntimeConfig
+from jeeves_core.core.errors import JeevesExit
 from jeeves_core.core.observer import AgentTodoItem, HarnessEvent
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.core.terminal import suppress_terminal_output
@@ -20,7 +22,11 @@ from jeeves_core.execution.agent.opencode import (
     build_opencode_config_content,
     build_opencode_environment,
 )
-from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.agent.types import (
+    AgentRequest,
+    AgentResult,
+    LiveBudgetContext,
+)
 from jeeves_core.persistence.runlog import LogWriter
 
 
@@ -60,6 +66,34 @@ class CollectingObserver:
 
     def on_event(self, event: HarnessEvent) -> None:
         self.events.append(event)
+
+
+class FakeStreamingSession:
+    def __init__(self, lines: tuple[str, ...]) -> None:
+        self.lines = lines
+        self.returncode = 0
+        self.stop_calls = 0
+        self.closed = False
+
+    def stream_output(self, on_line: object, output_file: Path) -> None:
+        assert callable(on_line)
+        with output_file.open("w", encoding="utf-8") as stream:
+            for line in self.lines:
+                stream.write(line)
+                stream.flush()
+                on_line(line)
+                if self.stop_calls:
+                    break
+
+    def wait(self) -> int:
+        return self.returncode
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        self.returncode = 130
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def test_build_opencode_command_isolated_from_runner_execution(
@@ -1066,6 +1100,207 @@ def test_runner_emits_backend_completion_event(
     assert completion_event.output_path == tmp_path / "output.log"
     assert completion_event.total_usage is not None
     assert completion_event.total_usage.total_tokens == 6
+
+
+def test_runner_stops_live_stage_token_budget_overrun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observer = CollectingObserver()
+    session = FakeStreamingSession(
+        (
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1,"output":2,"reasoning":3,"total":6,"cache":{"write":4,"read":5}}}}\n',
+        )
+    )
+    recorded_decisions: list[BudgetDecision] = []
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(JeevesExit) as excinfo:
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    observer=observer,
+                    live_budget=LiveBudgetContext(
+                        budgets=BudgetConfig(max_stage_tokens=5, max_run_tokens=20),
+                        prior_run_usage=UsageTotals(total_tokens=10),
+                        record_budget_check=recorded_decisions.append,
+                        run_id="run-1",
+                        iteration_number=7,
+                        issue_file=tmp_path / "147-issue.md",
+                        issue_title="Enforce live token budgets during model stages",
+                        stage_name="implementation",
+                    ),
+                )
+            )
+
+    assert excinfo.value.details.classification == "budget_exceeded"
+    assert excinfo.value.details.backend_usage is not None
+    assert excinfo.value.details.backend_usage.total_tokens == 6
+    assert excinfo.value.details.backend_returncode == 130
+    assert session.stop_calls == 1
+    assert session.closed is True
+    assert len(recorded_decisions) == 2
+    assert recorded_decisions[0].scope == "run"
+    assert recorded_decisions[0].status == "allowed"
+    assert recorded_decisions[1].scope == "stage"
+    assert recorded_decisions[1].status == "exceeded"
+    assert [event.event_type for event in observer.events] == [
+        "backend_step_finished",
+        "budget_checked",
+        "budget_checked",
+        "backend_tokens_updated",
+        "backend_completed",
+    ]
+    assert observer.events[-1].status == "failed"
+
+
+def test_runner_stops_live_run_token_budget_overrun_with_prior_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = FakeStreamingSession(
+        (
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1,"output":1,"reasoning":0,"total":6}}}\n',
+        )
+    )
+    recorded_decisions: list[BudgetDecision] = []
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(JeevesExit):
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    live_budget=LiveBudgetContext(
+                        budgets=BudgetConfig(max_run_tokens=10),
+                        prior_run_usage=UsageTotals(total_tokens=5),
+                        record_budget_check=recorded_decisions.append,
+                        stage_name="implementation",
+                    ),
+                )
+            )
+
+    assert session.stop_calls == 1
+    assert len(recorded_decisions) == 1
+    assert recorded_decisions[0].scope == "run"
+    assert recorded_decisions[0].status == "exceeded"
+    assert recorded_decisions[0].observed == 11
+
+
+def test_runner_stops_live_cost_budget_overrun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = FakeStreamingSession(
+        (
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1000000,"output":1000000,"reasoning":0,"total":2000000}}}\n',
+        )
+    )
+    recorded_decisions: list[BudgetDecision] = []
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(JeevesExit):
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    live_budget=LiveBudgetContext(
+                        budgets=BudgetConfig(
+                            max_run_cost=3.5,
+                            token_price_per_million=2.0,
+                        ),
+                        prior_run_usage=UsageTotals(),
+                        record_budget_check=recorded_decisions.append,
+                        stage_name="implementation",
+                    ),
+                )
+            )
+
+    assert session.stop_calls == 1
+    assert len(recorded_decisions) == 1
+    assert recorded_decisions[0].metric == "cost"
+    assert recorded_decisions[0].status == "exceeded"
+    assert recorded_decisions[0].observed == 4.0
+
+
+def test_runner_skips_live_budget_stop_when_no_limit_exceeded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = FakeStreamingSession(
+        (
+            '{"type":"text","part":{"type":"text","text":"Implemented issue: Done"}}\n',
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"input":1,"output":1,"reasoning":0,"total":2}}}\n',
+        )
+    )
+    recorded_decisions: list[BudgetDecision] = []
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(iterations=1, debug=False, keep_temp=False),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        result = runner.run(
+            AgentRequest(
+                prompt="prompt",
+                report_prefixes=("Implemented issue",),
+                output_file=tmp_path / "output.log",
+                live_budget=LiveBudgetContext(
+                    budgets=BudgetConfig(max_stage_tokens=10, max_run_tokens=20),
+                    prior_run_usage=UsageTotals(total_tokens=5),
+                    record_budget_check=recorded_decisions.append,
+                    stage_name="implementation",
+                ),
+            )
+        )
+
+    assert result.returncode == 0
+    assert result.usage.total_tokens == 2
+    assert session.stop_calls == 0
+    assert [decision.status for decision in recorded_decisions] == [
+        "allowed",
+        "allowed",
+    ]
 
 
 def test_runner_routes_debug_header_through_observer_when_terminal_output_is_suppressed(

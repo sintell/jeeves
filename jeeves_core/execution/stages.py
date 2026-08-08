@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
+from jeeves_core.core.budgets import accumulated_usage
 from jeeves_core.core.config import Config
 from jeeves_core.core.errors import FailureDetails, die
 from jeeves_core.core.observer import (
@@ -24,7 +25,12 @@ from jeeves_core.core.reports import (
     validate_implementation_report,
     validate_review_report,
 )
-from jeeves_core.execution.agent.types import AgentBackend, AgentRequest, AgentResult
+from jeeves_core.execution.agent.types import (
+    AgentBackend,
+    AgentRequest,
+    AgentResult,
+    LiveBudgetContext,
+)
 from jeeves_core.execution.commit_stage import (
     build_commit_prompt,
     commit_stage_input_payload,
@@ -472,6 +478,20 @@ class ModelStageRunner:
                     )
                 ),
                 observer=dispatch_context.observer,
+                live_budget=LiveBudgetContext(
+                    budgets=dispatch_context.config.runtime.budgets,
+                    prior_run_usage=accumulated_usage(dispatch_context.manifest),
+                    record_budget_check=(
+                        lambda decision: dispatch_context.manifest.record_budget_check(
+                            dispatch_context.issue_index, decision
+                        )
+                    ),
+                    run_id=dispatch_context.manifest.run_id,
+                    iteration_number=dispatch_context.iteration_number,
+                    issue_file=dispatch_context.issue_file,
+                    issue_title=dispatch_context.issue_title,
+                    stage_name=dispatch_context.stage_name,
+                ),
             )
         )
 

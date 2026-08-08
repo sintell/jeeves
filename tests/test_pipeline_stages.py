@@ -15,7 +15,7 @@ from jeeves_core.core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.core.errors import JeevesExit
+from jeeves_core.core.errors import FailureDetails, JeevesExit
 from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER, HarnessEvent
 from jeeves_core.core.reports import UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
@@ -281,6 +281,64 @@ class ModelStubRunner:
         return []
 
 
+@dataclass(frozen=True)
+class LiveBudgetExitRunner:
+    kind: str = "model"
+
+    def prepare_run(
+        self, dispatch_context: StageDispatchContext, issue_text: str
+    ) -> StagePreparedRun:
+        del issue_text
+        return StagePreparedRun(
+            prompt="stub prompt",
+            expected_report_prefixes=("stub",),
+            selected_model=dispatch_context.config.opencode.model,
+            input_payload={
+                "stage_kind": self.kind,
+                "stage_name": dispatch_context.stage_name,
+            },
+        )
+
+    def execute(
+        self,
+        *,
+        backend: object,
+        prepared_run: StagePreparedRun,
+        dispatch_context: StageDispatchContext,
+    ) -> AgentResult:
+        del backend, prepared_run
+        dispatch_context.output_file.write_text(
+            '{"type":"step_finish","part":{"reason":"done","tokens":{"total":23}}}\n',
+            encoding="utf-8",
+        )
+        raise JeevesExit(
+            FailureDetails(
+                classification="budget_exceeded",
+                message="stage token budget exceeded live",
+                stage=dispatch_context.stage_name,
+                artifact_paths=(dispatch_context.output_file,),
+                backend_usage=UsageTotals(total_tokens=23),
+                backend_returncode=130,
+                elapsed_seconds=0.1,
+            )
+        )
+
+    def evaluate_report(
+        self, report_text: str, context: StageRunContext
+    ) -> StageRunResult:
+        del report_text, context
+        return StageRunResult(parsed_report={})
+
+    def report_logger(self, log: LogWriter, report: object) -> None:
+        del log, report
+
+    def postcondition_validator(
+        self, context: StageRunContext, parsed_report: object
+    ) -> list[PostconditionResult]:
+        del context, parsed_report
+        return []
+
+
 def test_run_iteration_supports_failed_stage_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -424,6 +482,70 @@ def test_run_iteration_logs_model_stage_usage_diagnostics_and_records_artifacts(
     assert summary["largest_tool_output_source"] == "read"
     assert "Implementation usage diagnostics:" in log_path.read_text(encoding="utf-8")
     assert "largest_tool_output=read" in log_path.read_text(encoding="utf-8")
+
+
+def test_run_iteration_records_live_budget_failure_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_file = tmp_path / "147-issue.md"
+    issue_text = "# Issue 147: Live budgets\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    manifest_dir = tmp_path / "artifacts"
+    manifest_dir.mkdir()
+    manifest = RunManifest(manifest_dir, cwd=tmp_path, command_line_inputs=[])
+    config = make_config(issue_file)
+    backend = CapturingBackend(
+        AgentResult(
+            returncode=0,
+            report="unused",
+            usage=UsageTotals(total_tokens=1),
+            elapsed_seconds=0.1,
+        )
+    )
+    stage = PipelineStage(
+        name="implementation",
+        artifact_slug="implement",
+        runner=LiveBudgetExitRunner(),
+        running_state="implementation_running",
+        completed_state="implementation_done",
+        on_completed=lambda _context: StageOutcome.terminal_completed(),
+    )
+    monkeypatch.setattr(loop_module, "pipeline_stages", lambda: (stage,))
+    monkeypatch.setattr(loop_module, "current_git_branch", lambda cwd=None: "issue-147")
+    monkeypatch.setattr(loop_module, "current_git_commit", lambda cwd=None: "abc123")
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(JeevesExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                manifest_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest=manifest,
+                issue_work_context=local_issue_work_context(issue_file),
+                observer=NO_OP_HARNESS_OBSERVER,
+            )
+
+    assert excinfo.value.details.classification == "budget_exceeded"
+    stage_entry = cast(
+        list[dict[str, object]], manifest.selected_issues[0]["stages"]
+    )[0]
+    assert stage_entry["status"] == "failed"
+    assert stage_entry["failure_category"] == "budget_exceeded"
+    assert cast(dict[str, object], stage_entry["token_usage"])["total_tokens"] == 23
+    artifacts = cast(dict[str, str], stage_entry["artifacts"])
+    for artifact_name in (
+        "prompt",
+        "output",
+        "recovery",
+        "usage_summary_json",
+        "result",
+    ):
+        assert artifact_name in artifacts
+        assert (manifest_dir / artifacts[artifact_name]).exists()
 
 
 def test_run_iteration_supports_interrupted_stage_outcome(

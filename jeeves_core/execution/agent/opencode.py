@@ -13,8 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from jeeves_core.core.budgets import BudgetDecision, evaluate_budgets
 from jeeves_core.core.config import OpenCodeConfig, RuntimeConfig
-from jeeves_core.core.errors import die
+from jeeves_core.core.errors import FailureDetails, JeevesExit, die
 from jeeves_core.core.observer import (
     NO_OP_HARNESS_OBSERVER,
     HarnessEvent,
@@ -46,12 +47,21 @@ from jeeves_core.execution.agent.events import (
     timeline_entries_for_event,
 )
 from jeeves_core.execution.agent.streaming import stream_process_output
-from jeeves_core.execution.agent.types import AgentRequest, AgentResult
+from jeeves_core.execution.agent.types import (
+    AgentRequest,
+    AgentResult,
+    LiveBudgetContext,
+)
 from jeeves_core.persistence.runlog import LogWriter
 
 OPENCODE_HOSTNAME = "192.168.50.166"
 OPENCODE_WEB_URL_RE = re.compile(rf"https?://{re.escape(OPENCODE_HOSTNAME)}:\d+/?")
 JEEVES_ACCEPTANCE_MCP_NAME = "acceptance"
+
+
+@dataclass(frozen=True)
+class LiveBudgetFailure:
+    details: FailureDetails
 
 
 def build_opencode_environment(
@@ -455,6 +465,46 @@ class OpenCodeRunner:
         returncode = 1
         self._cancel_requested.clear()
         selected_model = request.model or self._opencode_config.model
+        live_budget_failure: LiveBudgetFailure | None = None
+
+        def handle_collector_event(event: HarnessEvent) -> None:
+            nonlocal live_budget_failure
+            live_budget = request.live_budget
+            if (
+                live_budget is None
+                or live_budget_failure is not None
+                or event.event_type != "backend_tokens_updated"
+            ):
+                return
+            stage_usage = event.total_usage
+            if stage_usage is None:
+                return
+            decisions = evaluate_budgets(
+                live_budget.budgets,
+                timing="during_stage",
+                stage_name=live_budget.stage_name or "unknown",
+                run_usage=live_budget.prior_run_usage + stage_usage,
+                stage_usage=stage_usage,
+            )
+            for decision in decisions:
+                self._log_budget_decision(decision)
+                live_budget.record_budget_check(decision)
+                self._emit_budget_checked(request, live_budget, decision)
+                if decision.status != "exceeded":
+                    continue
+                live_budget_failure = LiveBudgetFailure(
+                    details=FailureDetails(
+                        classification="budget_exceeded",
+                        message=decision.message,
+                        issue_title=live_budget.issue_title,
+                        stage=live_budget.stage_name,
+                        artifact_paths=(request.output_file,),
+                        backend_usage=stage_usage,
+                    )
+                )
+                if self._active_session is not None:
+                    self._active_session.stop()
+                return
 
         with LiveMessageRenderer() as live_renderer:
             collector = RunCollector(
@@ -464,6 +514,7 @@ class OpenCodeRunner:
                 report_prefixes=request.report_prefixes,
                 timeline_event_recorder=request.timeline_event_recorder,
                 observer=request.observer or NO_OP_HARNESS_OBSERVER,
+                event_callback=handle_collector_event,
             )
             if self._runtime_config.debug:
                 self._print_debug_header(
@@ -480,6 +531,13 @@ class OpenCodeRunner:
                 self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
                 returncode = session.wait()
+                if live_budget_failure is not None:
+                    raise self._live_budget_exit(
+                        failure=live_budget_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if self._cancel_requested.is_set():
                     raise KeyboardInterrupt
             except KeyboardInterrupt:
@@ -487,6 +545,13 @@ class OpenCodeRunner:
                     session.stop()
                 raise
             except Exception:
+                if live_budget_failure is not None:
+                    raise self._live_budget_exit(
+                        failure=live_budget_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if self._cancel_requested.is_set():
                     if session is not None:
                         session.stop()
@@ -531,6 +596,80 @@ class OpenCodeRunner:
             suppress_errors=False,
         )
         return result
+
+    def _live_budget_exit(
+        self,
+        *,
+        failure: LiveBudgetFailure,
+        request: AgentRequest,
+        returncode: int,
+        elapsed_seconds: float,
+    ) -> JeevesExit:
+        details = FailureDetails(
+            classification=failure.details.classification,
+            message=failure.details.message,
+            issue_title=failure.details.issue_title,
+            stage=failure.details.stage,
+            artifact_paths=failure.details.artifact_paths,
+            backend_usage=failure.details.backend_usage,
+            backend_returncode=returncode,
+            elapsed_seconds=elapsed_seconds,
+        )
+        self._emit_backend_completed(
+            request.observer or NO_OP_HARNESS_OBSERVER,
+            output_path=request.output_file,
+            returncode=returncode,
+            elapsed_seconds=elapsed_seconds,
+            final_report_present=False,
+            total_usage=details.backend_usage or UsageTotals(),
+            status="failed",
+            suppress_errors=False,
+        )
+        return JeevesExit(details)
+
+    def _emit_budget_checked(
+        self,
+        request: AgentRequest,
+        live_budget: LiveBudgetContext,
+        decision: BudgetDecision,
+    ) -> None:
+        emit_observer_event(
+            request.observer or NO_OP_HARNESS_OBSERVER,
+            HarnessEvent(
+                event_type="budget_checked",
+                timestamp=utc_timestamp(),
+                run_id=live_budget.run_id,
+                iteration_number=live_budget.iteration_number,
+                issue_file=live_budget.issue_file,
+                issue_title=live_budget.issue_title,
+                stage_name=live_budget.stage_name,
+                status=decision.status,
+                artifact_paths=(request.output_file,),
+                budget_timing=decision.timing,
+                budget_scope=decision.scope,
+                budget_metric=decision.metric,
+                budget_observed=decision.observed,
+                budget_limit=decision.limit,
+            ),
+        )
+
+    def _log_budget_decision(self, decision: BudgetDecision) -> None:
+        observed = (
+            f"{decision.observed:.6f}"
+            if isinstance(decision.observed, float)
+            else str(decision.observed)
+        )
+        limit = (
+            f"{decision.limit:.6f}"
+            if isinstance(decision.limit, float)
+            else str(decision.limit)
+        )
+        self._log.line(
+            "Budget check: "
+            f"timing={decision.timing} stage={decision.stage_name} "
+            f"scope={decision.scope} metric={decision.metric} "
+            f"status={decision.status} observed={observed} limit={limit}"
+        )
 
     def _emit_backend_completed(
         self,

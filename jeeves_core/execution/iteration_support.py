@@ -182,7 +182,7 @@ def enforce_budget_checks(
     issue_file: Path,
     iteration_number: int,
     stage_name: str,
-    timing: Literal["before_stage", "after_stage"],
+    timing: Literal["before_stage", "during_stage", "after_stage"],
     stage_usage: UsageTotals | None = None,
 ) -> None:
     decisions = evaluate_budgets(

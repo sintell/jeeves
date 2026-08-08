@@ -9,7 +9,7 @@ from jeeves_core.persistence.run_manifest import RunManifest
 
 BudgetMetric = Literal["tokens", "cost"]
 BudgetScope = Literal["stage", "run"]
-BudgetTiming = Literal["before_stage", "after_stage"]
+BudgetTiming = Literal["before_stage", "during_stage", "after_stage"]
 BudgetStatus = Literal["allowed", "exceeded"]
 
 
