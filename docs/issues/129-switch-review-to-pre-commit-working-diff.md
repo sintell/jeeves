@@ -1,23 +1,25 @@
 # Issue 129: Switch review to pre-commit working diff
 
 - **Type**: Stage contract
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 121, Issue 126, Issue 128
 - **Problem**: Implementation reports currently require a commit hash and review reviews `HEAD`. The new desired flow requires implementation to leave reviewed work uncommitted, review to inspect the working diff, and commit to happen only after review reports no new/open notices.
 - **What to build**: Change implementation and review stage contracts so implementation produces uncommitted task-owned changes, quality gates run against those changes, and review inspects the diff from the task base commit to the current working tree. Remove commit requirements from implementation reports and reserve canonical commit recording for the later commit stage.
 - **Decomposition check**: This issue changes model-facing contracts and validation but does not add the automatic commit stage. Keeping commit separate lets tests prove pre-commit review behavior before side effects are introduced.
 - **Nuances**: Review prompts should explicitly say to review the working tree diff, not the latest commit. Implementation prompts should explicitly say not to commit. Report parsers and validators should no longer require an implementation commit, but should still validate issue title, branch, changed files or equivalent work summary, assumptions, and follow-up. Review findings should continue to add harness-owned acceptance criteria through MCP.
+- **Action plan**: Update implementation and review prompt/report contracts to use uncommitted working diff state, persist branch plus changed-file summary instead of implementation commit, adjust git safety/postconditions to validate the base-to-working-tree diff through quality gates and review, cover no-commit implementation plus review-cycle behavior in tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Switched default implementation instructions and prompt template to leave task-owned changes uncommitted and report `Changed files` instead of a required commit. Review prompts and reports now target the recorded base-to-working-tree diff with `Base commit`; review postconditions validate the base state while legacy `Commit` reports remain readable for older artifacts. Changed dirty-tree safety to snapshot base-to-working-tree files, including untracked files, and to allow task-owned uncommitted changes through quality gates, review, resume, and review-note cycles. Updated publication and tests for no-commit implementation, working-diff review, review-note cycle advance, and cycle-cap failure. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
 - **Acceptance criteria**:
-  - [ ] Implementation prompt template instructs the model not to commit.
-  - [ ] Implementation report format no longer requires a commit hash.
-  - [ ] Implementation report validation records branch and changed-file/work summary without treating a commit as complete work.
-  - [ ] Review prompt template instructs the model to review the working tree diff from the recorded task base commit.
-  - [ ] Review report validation validates the reviewed diff/base state rather than `HEAD` as a completed implementation commit.
-  - [ ] Quality gates still run after implementation and before review.
-  - [ ] If review adds open acceptance/review notices, the pipeline advances to another implementation cycle.
-  - [ ] If the development cycle limit is reached with open notices, Jeeves fails/stops with the existing cycle-limit behavior and does not proceed toward commit.
-  - [ ] Tests cover implementation without commit, review of working diff, review-note cycle advance, and cycle-cap failure.
-  - [ ] `poetry run pytest` passes.
-  - [ ] `poetry run ruff check .` passes.
-  - [ ] `poetry run mypy` passes.
+  - [x] Implementation prompt template instructs the model not to commit.
+  - [x] Implementation report format no longer requires a commit hash.
+  - [x] Implementation report validation records branch and changed-file/work summary without treating a commit as complete work.
+  - [x] Review prompt template instructs the model to review the working tree diff from the recorded task base commit.
+  - [x] Review report validation validates the reviewed diff/base state rather than `HEAD` as a completed implementation commit.
+  - [x] Quality gates still run after implementation and before review.
+  - [x] If review adds open acceptance/review notices, the pipeline advances to another implementation cycle.
+  - [x] If the development cycle limit is reached with open notices, Jeeves fails/stops with the existing cycle-limit behavior and does not proceed toward commit.
+  - [x] Tests cover implementation without commit, review of working diff, review-note cycle advance, and cycle-cap failure.
+  - [x] `poetry run pytest` passes.
+  - [x] `poetry run ruff check .` passes.
+  - [x] `poetry run mypy` passes.
 - **Non-goals**: Do not create commits. Do not add planning/task groups. Do not add PR behavior.

@@ -64,7 +64,7 @@ def test_extract_report_block_skips_unrelated_text_before_and_after() -> None:
             "thinking out loud",
             "Implemented issue: Example",
             "Branch: feature/report-parser",
-            "Commit: abc123",
+            "Changed files: src/example.py",
             "Quality gates: pytest, ruff, mypy",
             "Assumptions: none",
             "Follow-up: none",
@@ -76,7 +76,7 @@ def test_extract_report_block_skips_unrelated_text_before_and_after() -> None:
         [
             "Implemented issue: Example",
             "Branch: feature/report-parser",
-            "Commit: abc123",
+            "Changed files: src/example.py",
             "Quality gates: pytest, ruff, mypy",
             "Assumptions: none",
             "Follow-up: none",
@@ -89,7 +89,7 @@ def test_parse_implementation_report_returns_structured_fields() -> None:
         [
             "Implemented issue: Example",
             "Branch: feature/report-parser",
-            "Commit: abc123",
+            "Changed files: src/example.py",
             (
                 "Quality gates: poetry run pytest; poetry run ruff check .; "
                 "poetry run mypy"
@@ -102,7 +102,7 @@ def test_parse_implementation_report_returns_structured_fields() -> None:
     assert parse_implementation_report(report) == ImplementationReport(
         issue_title="Example",
         branch="feature/report-parser",
-        commit="abc123",
+        changed_files="src/example.py",
         quality_gates="poetry run pytest; poetry run ruff check .; poetry run mypy",
         assumptions="none",
         follow_up="none",
@@ -113,7 +113,7 @@ def test_parse_review_report_returns_structured_fields() -> None:
     report = "\n".join(
         [
             "Reviewed issue: Example",
-            "Commit: def456",
+            "Base commit: def456",
             "Findings: none",
             "Review notes: none",
         ]
@@ -121,7 +121,7 @@ def test_parse_review_report_returns_structured_fields() -> None:
 
     assert parse_review_report(report) == ReviewReport(
         issue_title="Example",
-        reviewed_commit="def456",
+        base_commit="def456",
         findings="none",
         review_notes="none",
     )
@@ -141,14 +141,14 @@ def test_parse_review_report_returns_structured_fields() -> None:
                     "Follow-up: none",
                 ]
             ),
-            "implementation final report missing required field: Commit",
+            "implementation final report missing required field: Changed files",
         ),
         (
             parse_review_report,
             "\n".join(
                 [
                     "Reviewed issue: Example",
-                    "Commit: def456",
+                    "Base commit: def456",
                     "Review notes: none",
                 ]
             ),
@@ -168,14 +168,13 @@ def test_validate_implementation_report_accepts_matching_context() -> None:
         ImplementationReport(
             issue_title="Example",
             branch="feature/report-parser",
-            commit="abc123",
+            changed_files="src/example.py",
             quality_gates="pytest",
             assumptions="none",
             follow_up="none",
         ),
         issue_title="Example",
         branch="feature/report-parser",
-        commit="abc123",
     )
 
 
@@ -184,50 +183,28 @@ def test_validate_implementation_report_accepts_issue_number_prefix() -> None:
         ImplementationReport(
             issue_title="Issue 31: Add dry-run planning mode",
             branch="feature/report-parser",
-            commit="abc123",
+            changed_files="src/example.py",
             quality_gates="pytest",
             assumptions="none",
             follow_up="none",
         ),
         issue_title="Add dry-run planning mode",
         branch="feature/report-parser",
-        commit="abc123",
     )
 
 
-def test_validate_implementation_report_accepts_unambiguous_short_commit() -> None:
+def test_validate_implementation_report_accepts_work_summary_without_commit() -> None:
     validate_implementation_report(
         ImplementationReport(
             issue_title="Example",
             branch="feature/report-parser",
-            commit="abc123",
+            changed_files="updated parser and validation",
             quality_gates="pytest",
             assumptions="none",
             follow_up="none",
         ),
         issue_title="Example",
         branch="feature/report-parser",
-        commit="abc123def456",
-        resolve_commit=lambda commit: {
-            "abc123": "abc123def456",
-            "abc123def456": "abc123def456",
-        }.get(commit),
-    )
-
-
-def test_validate_implementation_report_accepts_backtick_wrapped_commit() -> None:
-    validate_implementation_report(
-        ImplementationReport(
-            issue_title="Example",
-            branch="feature/report-parser",
-            commit="`abc123`",
-            quality_gates="pytest",
-            assumptions="none",
-            follow_up="none",
-        ),
-        issue_title="Example",
-        branch="feature/report-parser",
-        commit="abc123",
     )
 
 
@@ -236,14 +213,13 @@ def test_validate_implementation_report_skips_branch_match_for_detached_head() -
         ImplementationReport(
             issue_title="Example",
             branch="feature/report-parser",
-            commit="abc123",
+            changed_files="src/example.py",
             quality_gates="pytest",
             assumptions="none",
             follow_up="none",
         ),
         issue_title="Example",
         branch="",
-        commit="abc123",
     )
 
 
@@ -252,14 +228,13 @@ def test_validate_implementation_report_accepts_backtick_wrapped_branch() -> Non
         ImplementationReport(
             issue_title="Example",
             branch="`feature/report-parser`",
-            commit="abc123",
+            changed_files="src/example.py",
             quality_gates="pytest",
             assumptions="none",
             follow_up="none",
         ),
         issue_title="Example",
         branch="feature/report-parser",
-        commit="abc123",
     )
 
 
@@ -270,7 +245,7 @@ def test_validate_implementation_report_accepts_backtick_wrapped_branch() -> Non
             ImplementationReport(
                 issue_title="Wrong",
                 branch="feature/report-parser",
-                commit="abc123",
+                changed_files="src/example.py",
                 quality_gates="pytest",
                 assumptions="none",
                 follow_up="none",
@@ -291,17 +266,16 @@ def test_validate_implementation_report_rejects_context_mismatch(
             report,
             issue_title="Example",
             branch="feature/report-parser",
-            commit="abc123",
         )
 
 
-def test_validate_implementation_report_rejects_commit_resolving_to_other_commit() -> (
+def test_validate_implementation_report_rejects_missing_changed_files() -> (
     None
 ):
     report = ImplementationReport(
         issue_title="Example",
         branch="feature/report-parser",
-        commit="def456",
+        changed_files="",
         quality_gates="pytest",
         assumptions="none",
         follow_up="none",
@@ -309,19 +283,12 @@ def test_validate_implementation_report_rejects_commit_resolving_to_other_commit
 
     with pytest.raises(
         ReportValidationError,
-        match=(
-            "implementation final report Commit mismatch: expected "
-            "'abc123', got 'def456'"
-        ),
+        match="implementation final report Changed files mismatch",
     ):
         validate_implementation_report(
             report,
             issue_title="Example",
             branch="feature/report-parser",
-            commit="abc123",
-            resolve_commit=lambda commit: {"abc123": "abc123", "def456": "def456"}.get(
-                commit
-            ),
         )
 
 
@@ -329,12 +296,12 @@ def test_validate_review_report_accepts_matching_context() -> None:
     validate_review_report(
         ReviewReport(
             issue_title="Example",
-            reviewed_commit="abc123",
+            base_commit="abc123",
             findings="none",
             review_notes="none",
         ),
         issue_title="Example",
-        commit="abc123",
+        base_commit="abc123",
     )
 
 
@@ -342,12 +309,12 @@ def test_validate_review_report_accepts_issue_number_prefix() -> None:
     validate_review_report(
         ReviewReport(
             issue_title="Issue 31: Add dry-run planning mode",
-            reviewed_commit="abc123",
+            base_commit="abc123",
             findings="none",
             review_notes="none",
         ),
         issue_title="Add dry-run planning mode",
-        commit="abc123",
+        base_commit="abc123",
     )
 
 
@@ -357,7 +324,7 @@ def test_validate_review_report_accepts_issue_number_prefix() -> None:
         (
             ReviewReport(
                 issue_title="Wrong",
-                reviewed_commit="abc123",
+                base_commit="abc123",
                 findings="none",
                 review_notes="none",
             ),
@@ -372,19 +339,19 @@ def test_validate_review_report_rejects_context_mismatch(
     report: ReviewReport, expected_error: str
 ) -> None:
     with pytest.raises(ReportValidationError, match=expected_error):
-        validate_review_report(report, issue_title="Example", commit="abc123")
+        validate_review_report(report, issue_title="Example", base_commit="abc123")
 
 
 def test_validate_review_report_accepts_unambiguous_short_commit() -> None:
     validate_review_report(
         ReviewReport(
             issue_title="Example",
-            reviewed_commit="abc123",
+            base_commit="abc123",
             findings="none",
             review_notes="none",
         ),
         issue_title="Example",
-        commit="abc123def456",
+        base_commit="abc123def456",
         resolve_commit=lambda commit: {
             "abc123": "abc123def456",
             "abc123def456": "abc123def456",
@@ -396,10 +363,10 @@ def test_validate_review_report_accepts_backtick_wrapped_commit() -> None:
     validate_review_report(
         ReviewReport(
             issue_title="Example",
-            reviewed_commit="`abc123`",
+            base_commit="`abc123`",
             findings="none",
             review_notes="none",
         ),
         issue_title="Example",
-        commit="abc123",
+        base_commit="abc123",
     )

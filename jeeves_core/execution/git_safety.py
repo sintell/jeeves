@@ -215,14 +215,25 @@ def changed_files_since_commit(
             "diff",
             "--name-only",
             "--find-renames",
-            f"{base_commit}..HEAD",
+            base_commit,
         ],
         cwd=cwd.resolve(),
         check=False,
     )
     if result.returncode != 0:
         return ()
-    return tuple(sorted(set(_normalize_lines(result.stdout))))
+    untracked_result = _git(
+        repository_root,
+        ["ls-files", "--others", "--exclude-standard"],
+        cwd=cwd.resolve(),
+        check=False,
+    )
+    untracked_files = (
+        _normalize_lines(untracked_result.stdout)
+        if untracked_result.returncode == 0
+        else ()
+    )
+    return tuple(sorted(set((*_normalize_lines(result.stdout), *untracked_files))))
 
 
 def ensure_changed_files_match(

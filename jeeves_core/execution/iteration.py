@@ -806,15 +806,35 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                 for stage in cursor.remaining():
                     try:
                         if manifest.issue_git_safety_enforced(issue_index):
+                            implementation_changed_files = (
+                                manifest.issue_implementation_changed_files(issue_index)
+                            )
+                            allowed_dirty_paths = owned_dirty_issue_paths(
+                                manifest, issue_index
+                            )
+                            if stage.name == "implementation":
+                                allowed_dirty_paths = tuple(
+                                    dict.fromkeys(
+                                        (
+                                            *implementation_changed_files,
+                                            *allowed_dirty_paths,
+                                        )
+                                    )
+                                )
+                            else:
+                                allowed_dirty_paths = tuple(
+                                    dict.fromkeys(
+                                        (
+                                            *implementation_changed_files,
+                                            *allowed_dirty_paths,
+                                        )
+                                    )
+                                )
                             ensure_clean_worktree(
                                 manifest.repository_root,
                                 manifest.execution_cwd,
                                 when=f"before {stage.name}",
-                                allowed_dirty_paths=(
-                                    owned_dirty_issue_paths(manifest, issue_index)
-                                    if stage.name == "implementation"
-                                    else ()
-                                ),
+                                allowed_dirty_paths=allowed_dirty_paths,
                             )
                             if stage.name != "implementation":
                                 base_commit = manifest.issue_base_commit(issue_index)

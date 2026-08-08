@@ -470,6 +470,14 @@ class ModelStageRunner:
                 if self.canonical_commit_git_state == "pre_stage"
                 else context.post_stage_commit
             )
+        elif (
+            isinstance(parsed_report, ImplementationReport)
+            and parsed_report.commit is not None
+        ):
+            try:
+                canonical_commit = context.resolve_commit(parsed_report.commit)
+            except Exception:
+                canonical_commit = None
         return StageRunResult(
             parsed_report=parsed_report,
             canonical_commit=canonical_commit,
@@ -624,7 +632,6 @@ def _validate_implementation_stage_report(
         implementation_report,
         issue_title=issue_title,
         branch=branch,
-        commit=commit,
         resolve_commit=resolve_commit,
     )
 
@@ -641,7 +648,7 @@ def _validate_review_stage_report(
     validate_review_report(
         review_report,
         issue_title=issue_title,
-        commit=commit,
+        base_commit=commit,
         resolve_commit=resolve_commit,
     )
 
@@ -650,7 +657,9 @@ def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
     implementation_report = cast(ImplementationReport, report)
     log.line(f"Implementation issue title: {implementation_report.issue_title}")
     log.line(f"Implementation branch: {implementation_report.branch}")
-    log.line(f"Implementation commit: {implementation_report.commit}")
+    if implementation_report.commit is not None:
+        log.line(f"Implementation commit: {implementation_report.commit}")
+    log.line(f"Implementation changed files: {implementation_report.changed_files}")
     log.line(f"Implementation quality gates: {implementation_report.quality_gates}")
     log.line(f"Implementation assumptions: {implementation_report.assumptions}")
     log.line(f"Implementation follow-up: {implementation_report.follow_up}")
@@ -659,7 +668,9 @@ def _log_implementation_stage_report(log: LogWriter, report: object) -> None:
 def _log_review_stage_report(log: LogWriter, report: object) -> None:
     review_report = cast(ReviewReport, report)
     log.line(f"Review issue title: {review_report.issue_title}")
-    log.line(f"Review commit: {review_report.reviewed_commit}")
+    if review_report.legacy_commit_field:
+        log.line(f"Review commit: {review_report.base_commit}")
+    log.line(f"Review base commit: {review_report.base_commit}")
     log.line(f"Review findings: {review_report.findings}")
     log.line(f"Review notes: {review_report.review_notes}")
 
@@ -708,12 +719,6 @@ def _implementation_postconditions(
                 context.current_git_branch, context.manifest.execution_cwd
             ),
         ),
-        head_commit=cast(
-            str,
-            context.invoke_git_reader(
-                context.current_git_commit, context.manifest.execution_cwd
-            ),
-        ),
     )
 
 
@@ -721,13 +726,13 @@ def _review_postconditions(
     context: StageRunContext, parsed_report: object
 ) -> list[PostconditionResult]:
     issue_entry = context.manifest.selected_issues[context.issue_index]
-    implementation_commit = issue_entry.get("implementation_commit")
+    base_commit = issue_entry.get("base_commit")
+    if cast(ReviewReport, parsed_report).legacy_commit_field:
+        base_commit = issue_entry.get("implementation_commit")
     return validate_review_postconditions(
         cast(ReviewReport, parsed_report),
         repository_root=context.manifest.execution_cwd,
-        implementation_commit=(
-            implementation_commit if isinstance(implementation_commit, str) else None
-        ),
+        base_commit=base_commit if isinstance(base_commit, str) else None,
     )
 
 
@@ -785,7 +790,7 @@ def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcom
             stage_name="quality_gates",
         )
         context.log.line(
-            "Skipping review after implementation: "
+            "Skipping review after implementation commit: "
             f"commit={implementation_commit} reason={skip_reason}"
         )
         finalize_issue_after_skipped_review(
@@ -875,7 +880,6 @@ def pipeline_stages() -> tuple[PipelineStage, ...]:
                 report_logger_fn=_log_implementation_stage_report,
                 postcondition_validator_fn=_implementation_postconditions,
                 validation_git_state="post_stage",
-                canonical_commit_git_state="post_stage",
             ),
             running_state="implementation_running",
             completed_state="implementation_done",

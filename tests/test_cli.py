@@ -5840,6 +5840,7 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert implementation_stage["parsed_report"] == {
         "issue_title": "Isolate OpenCode backend",
         "branch": "issue-14-report-parsing",
+        "changed_files": "abc123",
         "commit": "abc123",
         "quality_gates": "poetry run pytest; poetry run ruff check .; poetry run mypy",
         "assumptions": "none",
@@ -5886,8 +5887,9 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
     assert review_stage["final_report_text"] == expected_reports[1]
     assert review_stage["parsed_report"] == {
         "issue_title": "Isolate OpenCode backend",
-        "reviewed_commit": "abc123",
+        "base_commit": "abc123",
         "findings": "none",
+        "legacy_commit_field": True,
         "review_notes": "none",
     }
     assert review_stage["status"] == "completed"
@@ -16215,7 +16217,7 @@ def test_run_iteration_fails_with_missing_required_report_field(
     assert excinfo.value.code == 1
     assert (
         "jeeves: invalid_report: implementation final report missing required "
-        "field: Commit" in capsys.readouterr().err
+        "field: Changed files" in capsys.readouterr().err
     )
 
 

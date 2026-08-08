@@ -472,7 +472,7 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
         base_commit=head_commit,
         acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
         acceptance_issue_status=parsed_issue.status,
-        max_issue_cycles=3,
+        max_issue_cycles=2,
     )
     manifest.selected_issues[issue_index]["implementation_branch"] = "main"
     manifest.selected_issues[issue_index]["implementation_commit"] = head_commit
@@ -528,6 +528,18 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
                     elapsed_seconds=0.1,
                     returncode=0,
                 )
+            if self.calls == 2:
+                return AgentResult(
+                    report=(
+                        "Reviewed issue: Follow up cycle\n"
+                        f"Base commit: {head_commit}\n"
+                        "Findings: none\n"
+                        "Review notes: none"
+                    ),
+                    usage=UsageTotals(total_tokens=1),
+                    elapsed_seconds=0.1,
+                    returncode=0,
+                )
             raise AssertionError(f"unexpected extra backend call: {request}")
 
     backend = StopAfterImplementationBackend()
@@ -541,12 +553,12 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
                                 issues_file=issue_file,
                                 issues_dir=None,
                             ),
-                            runtime=RuntimeConfig(
-                                iterations=1,
-                                debug=False,
-                                keep_temp=True,
-                                max_issue_cycles=3,
-                            ),
+                                runtime=RuntimeConfig(
+                                    iterations=1,
+                                    debug=False,
+                                    keep_temp=True,
+                                    max_issue_cycles=2,
+                                ),
                             opencode=OpenCodeConfig(model="openai/gpt-5.4"),
                         ),
                         log=log,
@@ -583,9 +595,8 @@ def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
                 )
             )
 
-    assert backend.calls == 1
-    assert exc_info.value.details.classification == "dirty_worktree"
-    assert "git worktree dirty before quality_gates" in exc_info.value.details.message
+    assert backend.calls == 2
+    assert exc_info.value.details.classification == "issue_cycle_limit_reached"
 
 
 def test_advance_cycle_refuses_manual_issue_file_dirty_before_next_implementation(

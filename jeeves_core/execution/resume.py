@@ -888,15 +888,28 @@ def validate_resume_plan(
         PostReviewAction | None,
         post_review_action or inferred_post_review_action,
     )
+    implementation_changed_files = manifest.issue_implementation_changed_files(
+        issue_index
+    )
+    allowed_resume_dirty_paths = (
+        (*implementation_changed_files, *owned_dirty_issue_paths(manifest, issue_index))
+        if resume_state != "selected"
+        else ()
+    )
+    if effective_post_review_action == "advance_cycle":
+        allowed_resume_dirty_paths = tuple(
+            dict.fromkeys(
+                (
+                    *allowed_resume_dirty_paths,
+                    *owned_dirty_issue_paths(manifest, issue_index),
+                )
+            )
+        )
     ensure_clean_worktree(
         manifest.repository_root,
         manifest.execution_cwd,
         when="before resume",
-        allowed_dirty_paths=(
-            owned_dirty_issue_paths(manifest, issue_index)
-            if effective_post_review_action == "advance_cycle"
-            else ()
-        ),
+        allowed_dirty_paths=allowed_resume_dirty_paths,
     )
     if current_state == "review_done":
         inferred_post_review_action = cast(PostReviewAction | None, post_review_action)
@@ -905,16 +918,29 @@ def validate_resume_plan(
     current_branch, current_commit = git_runtime.read_current_context(
         manifest.execution_cwd
     )
-    implementation_changed_files = manifest.issue_implementation_changed_files(
-        issue_index
-    )
     base_commit = manifest.issue_base_commit(issue_index)
     if resume_state != "selected" and base_commit is not None:
+        expected_files = implementation_changed_files
+        if effective_post_review_action == "advance_cycle":
+            owned_paths = []
+            for raw_path in owned_dirty_issue_paths(manifest, issue_index):
+                path = Path(raw_path)
+                if path.is_absolute():
+                    try:
+                        path = path.relative_to(manifest.execution_cwd)
+                    except ValueError:
+                        pass
+                owned_paths.append(path.as_posix())
+            expected_files = tuple(
+                dict.fromkeys(
+                    (*expected_files, *owned_paths)
+                )
+            )
         ensure_changed_files_match(
             manifest.repository_root,
             manifest.execution_cwd,
             base_commit=base_commit,
-            expected_files=implementation_changed_files,
+            expected_files=expected_files,
             when="before resume",
         )
 
@@ -926,28 +952,19 @@ def validate_resume_plan(
             )
     else:
         implementation_branch = issue_entry.get("implementation_branch")
-        implementation_commit = issue_entry.get("implementation_commit")
         if not isinstance(implementation_branch, str) or not implementation_branch:
             raise ResumeValidationError(
                 "resume_manifest_invalid",
                 "manifest is missing implementation branch for review resume",
             )
-        if not isinstance(implementation_commit, str) or not implementation_commit:
-            raise ResumeValidationError(
-                "resume_manifest_invalid",
-                "manifest is missing implementation commit for review resume",
-            )
         branch_matches = current_branch == implementation_branch
         detached_head_matches = not current_branch and git_branch_exists(
             current_repository_root, implementation_branch
         )
-        if (
-            not branch_matches and not detached_head_matches
-        ) or current_commit != implementation_commit:
+        if not branch_matches and not detached_head_matches:
             raise ResumeValidationError(
                 "resume_git_state_mismatch",
-                "current branch or commit no longer matches manifest "
-                "implementation state",
+                "current branch no longer matches manifest implementation state",
             )
 
     if (

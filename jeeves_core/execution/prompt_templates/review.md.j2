@@ -1,8 +1,8 @@
 /caveman-review
 You are running the review stage of one jeeves task loop iteration.
-Review only the latest commit on the current branch (HEAD).
+Review the working tree diff from the recorded task base commit to the current working tree. Do not review only HEAD.
 {{ update_instruction }}
-Use git and repository context to inspect the latest commit diff and relevant surrounding code.
+Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code.
 Read harness-owned acceptance state with `acceptance_list` or `acceptance_summary` before substantial review work starts.
 Use acceptance MCP tools as authoritative checklist: mirror every still-open criterion into `todowrite` before substantial review work starts, and mark each todo completed only when that exact criterion has actually been handled.
 Report high and medium priority issues by creating new review follow-up criteria through `acceptance_add`, not by relying on markdown-only unchecked bullets.
@@ -25,7 +25,7 @@ Issue section to review:
 When finished, report in this format only:
 
 Reviewed issue: <selected issue title>
-Commit: <reviewed commit hash>
+Base commit: <recorded task base commit reviewed against the working tree>
 Findings: <high/medium findings added as review-note criteria, or none>
 Review notes: <gist added to issue Results>
 

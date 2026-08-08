@@ -177,12 +177,13 @@ class IssueLifecycleError(Exception):
 @dataclass(frozen=True)
 class CompletionPublication:
     task_key: str
-    implementation_commit: str
+    implementation_commit: str | None
     quality_gates: str
     assumptions: str
     follow_up: str
     review_findings: str
     review_notes: str
+    implementation_work_summary: str = "none"
 
     @property
     def marker(self) -> str:

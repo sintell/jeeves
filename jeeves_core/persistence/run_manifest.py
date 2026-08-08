@@ -522,6 +522,7 @@ class RunManifest:
             "acceptance_issue_status": acceptance_issue_status,
             "implementation_branch": None,
             "implementation_commit": None,
+            "implementation_work_summary": None,
             "review_status": None,
             "review_skip_reason": None,
             "review_commit": None,
@@ -1228,10 +1229,11 @@ class RunManifest:
                 if canonical_commit is not None
                 else parsed_report.commit
             )
+            issue_entry["implementation_work_summary"] = parsed_report.changed_files
         elif isinstance(parsed_report, ReviewReport):
             issue_entry["review_status"] = "completed"
             issue_entry["review_skip_reason"] = None
-            issue_entry["review_commit"] = parsed_report.reviewed_commit
+            issue_entry["review_commit"] = parsed_report.base_commit
 
         self.emit_timeline_event(
             event_type="stage_finish",

@@ -52,7 +52,6 @@ def validate_implementation_postconditions(
     issue_heading: str,
     original_issue_text: str,
     current_branch: str,
-    head_commit: str,
 ) -> list[PostconditionResult]:
     results: list[PostconditionResult] = []
 
@@ -104,15 +103,13 @@ def validate_implementation_postconditions(
             )
         )
 
-    if git_commit_exists(repository_root, report.commit.strip()):
+    if report.changed_files.strip():
         results.append(
             _result(
                 stage="implementation",
                 status="passed",
-                category="reported_commit_exists",
-                message=(
-                    f"reported commit exists in repository: {report.commit.strip()}"
-                ),
+                category="reported_changed_files_present",
+                message="reported changed files or work summary is present",
             )
         )
     else:
@@ -120,41 +117,10 @@ def validate_implementation_postconditions(
             _result(
                 stage="implementation",
                 status="failed",
-                category="reported_commit_missing",
+                category="reported_changed_files_missing",
                 message=(
-                    "reported implementation commit does not exist: "
-                    f"{report.commit.strip()!r}"
-                ),
-            )
-        )
-
-    resolved_report_commit = resolve_git_commit(repository_root, report.commit)
-    resolved_head_commit = resolve_git_commit(repository_root, head_commit)
-    if (
-        resolved_report_commit is not None
-        and resolved_head_commit is not None
-        and resolved_report_commit == resolved_head_commit
-    ):
-        results.append(
-            _result(
-                stage="implementation",
-                status="passed",
-                category="head_matches_reported_commit",
-                message=(
-                    "HEAD matches reported implementation commit: "
-                    f"{report.commit.strip()}"
-                ),
-            )
-        )
-    else:
-        results.append(
-            _result(
-                stage="implementation",
-                status="failed",
-                category="head_reported_commit_mismatch",
-                message=(
-                    "HEAD does not match reported implementation commit: "
-                    f"reported {report.commit.strip()!r}, HEAD {head_commit.strip()!r}"
+                    "reported changed files or work summary is missing from "
+                    "implementation report"
                 ),
             )
         )
@@ -195,33 +161,28 @@ def validate_review_postconditions(
     report: ReviewReport,
     *,
     repository_root: Path,
-    implementation_commit: str | None,
+    base_commit: str | None,
 ) -> list[PostconditionResult]:
     results: list[PostconditionResult] = []
 
-    if implementation_commit is None or not implementation_commit.strip():
+    if base_commit is None or not base_commit.strip():
         results.append(
             _result(
                 stage="review",
                 status="failed",
-                category="implementation_commit_missing",
-                message=(
-                    "manifest is missing implementation commit for review validation"
-                ),
+                category="base_commit_missing",
+                message="manifest is missing task base commit for review validation",
             )
         )
         return results
 
-    if git_commit_exists(repository_root, report.reviewed_commit.strip()):
+    if git_commit_exists(repository_root, report.base_commit.strip()):
         results.append(
             _result(
                 stage="review",
                 status="passed",
-                category="reviewed_commit_exists",
-                message=(
-                    "reviewed commit exists in repository: "
-                    f"{report.reviewed_commit.strip()}"
-                ),
+                category="reviewed_base_commit_exists",
+                message=f"reviewed base commit exists: {report.base_commit.strip()}",
             )
         )
     else:
@@ -229,31 +190,31 @@ def validate_review_postconditions(
             _result(
                 stage="review",
                 status="failed",
-                category="reviewed_commit_missing",
+                category="reviewed_base_commit_missing",
                 message=(
-                    "reviewed commit does not exist: "
-                    f"{report.reviewed_commit.strip()!r}"
+                    "reviewed base commit does not exist: "
+                    f"{report.base_commit.strip()!r}"
                 ),
             )
         )
 
-    resolved_review_commit = resolve_git_commit(repository_root, report.reviewed_commit)
-    resolved_implementation_commit = resolve_git_commit(
-        repository_root, implementation_commit
+    resolved_review_base_commit = resolve_git_commit(
+        repository_root, report.base_commit
     )
+    resolved_base_commit = resolve_git_commit(repository_root, base_commit)
     if (
-        resolved_review_commit is not None
-        and resolved_implementation_commit is not None
-        and resolved_review_commit == resolved_implementation_commit
+        resolved_review_base_commit is not None
+        and resolved_base_commit is not None
+        and resolved_review_base_commit == resolved_base_commit
     ):
         results.append(
             _result(
                 stage="review",
                 status="passed",
-                category="reviewed_commit_matches_implementation_commit",
+                category="reviewed_base_commit_matches_task_base_commit",
                 message=(
-                    "reviewed commit matches recorded implementation commit: "
-                    f"{report.reviewed_commit.strip()}"
+                    "reviewed base commit matches task base commit: "
+                    f"{report.base_commit.strip()}"
                 ),
             )
         )
@@ -262,11 +223,11 @@ def validate_review_postconditions(
             _result(
                 stage="review",
                 status="failed",
-                category="reviewed_commit_mismatch",
+                category="reviewed_base_commit_mismatch",
                 message=(
-                    "reviewed commit does not match recorded implementation commit: "
-                    f"reviewed {report.reviewed_commit.strip()!r}, "
-                    f"implementation {implementation_commit.strip()!r}"
+                    "reviewed base commit does not match task base commit: "
+                    f"reviewed {report.base_commit.strip()!r}, "
+                    f"task base {base_commit.strip()!r}"
                 ),
             )
         )

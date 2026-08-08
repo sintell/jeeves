@@ -88,7 +88,7 @@ def test_validate_implementation_postconditions_allows_detached_head_branch_look
         ImplementationReport(
             issue_title="Add git postcondition validation",
             branch="issue-28-postconditions",
-            commit=commit,
+            changed_files="028-issue.md",
             quality_gates="none",
             assumptions="none",
             follow_up="none",
@@ -98,11 +98,9 @@ def test_validate_implementation_postconditions_allows_detached_head_branch_look
         issue_heading="# Issue 28: Add git postcondition validation",
         original_issue_text=original_issue_text,
         current_branch="",
-        head_commit=commit,
     )
 
     assert [result.status for result in results] == [
-        "passed",
         "passed",
         "passed",
         "passed",
@@ -121,18 +119,18 @@ def test_validate_review_postconditions_rejects_review_commit_mismatch(
     results = validate_review_postconditions(
         report=ReviewReport(
             issue_title="Example",
-            reviewed_commit="def456",
+            base_commit="def456",
             findings="none",
             review_notes="none",
         ),
         repository_root=repo,
-        implementation_commit="abc123",
+        base_commit="abc123",
     )
 
     assert [result.status for result in results] == ["failed", "failed"]
     assert [result.category for result in results] == [
-        "reviewed_commit_missing",
-        "reviewed_commit_mismatch",
+        "reviewed_base_commit_missing",
+        "reviewed_base_commit_mismatch",
     ]
 
 
@@ -146,13 +144,11 @@ def test_validate_implementation_postconditions_keeps_fatal_failures(
     issue_file.write_text(issue_text, encoding="utf-8")
     git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
-    head_commit = git(repo, "rev-parse", "HEAD")
-
     unchanged_results = validate_implementation_postconditions(
         ImplementationReport(
             issue_title="Add git postcondition validation",
             branch=git(repo, "branch", "--show-current"),
-            commit=head_commit,
+            changed_files="028-issue.md",
             quality_gates="none",
             assumptions="none",
             follow_up="none",
@@ -162,11 +158,9 @@ def test_validate_implementation_postconditions_keeps_fatal_failures(
         issue_heading="# Issue 28: Add git postcondition validation",
         original_issue_text=issue_text,
         current_branch=git(repo, "branch", "--show-current"),
-        head_commit=head_commit,
     )
 
     assert [result.status for result in unchanged_results] == [
-        "passed",
         "passed",
         "passed",
         "observed",
@@ -177,7 +171,7 @@ def test_validate_implementation_postconditions_keeps_fatal_failures(
         ImplementationReport(
             issue_title="Add git postcondition validation",
             branch="wrong-branch",
-            commit="deadbeef",
+            changed_files="",
             quality_gates="none",
             assumptions="none",
             follow_up="none",
@@ -187,21 +181,19 @@ def test_validate_implementation_postconditions_keeps_fatal_failures(
         issue_heading="# Issue 28: Add git postcondition validation",
         original_issue_text=issue_text,
         current_branch=git(repo, "branch", "--show-current"),
-        head_commit=head_commit,
     )
 
-    assert [result.category for result in fatal_results[:3]] == [
+    assert [result.category for result in fatal_results[:2]] == [
         "reported_branch_mismatch",
-        "reported_commit_missing",
-        "head_reported_commit_mismatch",
+        "reported_changed_files_missing",
     ]
-    assert all(result.status == "failed" for result in fatal_results[:3])
+    assert all(result.status == "failed" for result in fatal_results[:2])
 
     missing_section_results = validate_implementation_postconditions(
         ImplementationReport(
             issue_title="Add git postcondition validation",
             branch=git(repo, "branch", "--show-current"),
-            commit=head_commit,
+            changed_files="028-issue.md",
             quality_gates="none",
             assumptions="none",
             follow_up="none",
@@ -211,7 +203,6 @@ def test_validate_implementation_postconditions_keeps_fatal_failures(
         issue_heading="# Issue 28: Missing section",
         original_issue_text=issue_text,
         current_branch=git(repo, "branch", "--show-current"),
-        head_commit=head_commit,
     )
 
     assert missing_section_results[-1].category == "issue_section_missing"
@@ -235,10 +226,9 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     git(repo, "commit", "-m", "chore: seed issue")
     config = make_config(issue_file)
 
-    class CommittingBackend:
-        def __init__(self) -> None:
-            self.implementation_commit = ""
+    base_commit = git(repo, "rev-parse", "HEAD")
 
+    class NonCommittingBackend:
         def run(self, request: AgentRequest) -> AgentResult:
             if request.report_prefixes == ("Implemented issue",):
                 issue_file.write_text(
@@ -246,14 +236,11 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
                     + "- **Action plan**: added\n- **Results**: implemented\n",
                     encoding="utf-8",
                 )
-                git(repo, "add", "028-issue.md")
-                git(repo, "commit", "-m", "feat: implement issue 28")
-                self.implementation_commit = git(repo, "rev-parse", "HEAD")
                 report = "\n".join(
                     [
                         "Implemented issue: Add git postcondition validation",
                         f"Branch: {git(repo, 'branch', '--show-current')}",
-                        f"Commit: {self.implementation_commit}",
+                        "Changed files: 028-issue.md",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -263,7 +250,7 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
                 report = "\n".join(
                     [
                         "Reviewed issue: Add git postcondition validation",
-                        f"Commit: {self.implementation_commit}",
+                        f"Base commit: {base_commit}",
                         "Findings: none",
                         "Review notes: none",
                     ]
@@ -280,7 +267,7 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
             config,
             log,
             tmp_path,
-            CommittingBackend(),
+            NonCommittingBackend(),
             1,
             issue_file,
             issue_text,
@@ -296,15 +283,13 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
         "passed",
         "passed",
         "passed",
-        "passed",
     ]
     assert [entry["category"] for entry in postconditions] == [
         "reported_branch_matches_current_branch",
-        "reported_commit_exists",
-        "head_matches_reported_commit",
+        "reported_changed_files_present",
         "issue_section_updated",
-        "reviewed_commit_exists",
-        "reviewed_commit_matches_implementation_commit",
+        "reviewed_base_commit_exists",
+        "reviewed_base_commit_matches_task_base_commit",
     ]
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Postcondition validation: stage=implementation status=passed" in log_text
@@ -323,7 +308,7 @@ def test_run_iteration_allows_implementation_without_issue_section_changes(
     git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
     config = make_config(issue_file)
-    head_commit = git(repo, "rev-parse", "HEAD")
+    base_commit = git(repo, "rev-parse", "HEAD")
 
     class NonUpdatingBackend:
         def run(self, request: AgentRequest) -> AgentResult:
@@ -332,7 +317,7 @@ def test_run_iteration_allows_implementation_without_issue_section_changes(
                     [
                         "Implemented issue: Add git postcondition validation",
                         f"Branch: {git(repo, 'branch', '--show-current')}",
-                        f"Commit: {head_commit}",
+                        "Changed files: docs touched",
                         "Quality gates: none",
                         "Assumptions: none",
                         "Follow-up: none",
@@ -342,7 +327,7 @@ def test_run_iteration_allows_implementation_without_issue_section_changes(
                 report = "\n".join(
                     [
                         "Reviewed issue: Add git postcondition validation",
-                        f"Commit: {head_commit}",
+                        f"Base commit: {base_commit}",
                         "Findings: none",
                         "Review notes: none",
                     ]

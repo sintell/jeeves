@@ -79,9 +79,13 @@ def build_completion_publication(
     review_skip_reason = issue_entry.get("review_skip_reason")
     implementation_commit = issue_entry.get("implementation_commit")
     if not isinstance(implementation_commit, str) or not implementation_commit:
-        implementation_commit = implementation_report.get("commit")
-    if not isinstance(implementation_commit, str) or not implementation_commit:
-        raise RuntimeError("manifest missing implementation commit for publication")
+        implementation_commit = None
+    implementation_work_summary = implementation_report.get("changed_files")
+    if (
+        not isinstance(implementation_work_summary, str)
+        or not implementation_work_summary
+    ):
+        implementation_work_summary = "none"
 
     def field_text(report: dict[str, object], field_name: str) -> str:
         value = report.get(field_name)
@@ -103,8 +107,13 @@ def build_completion_publication(
         review_notes = field_text(review_report, "review_notes")
 
     return CompletionPublication(
-        task_key=implementation_commit,
+        task_key=implementation_commit
+        or (
+            f"{issue_entry.get('base_commit', 'working-tree')}:"
+            f"{implementation_work_summary}"
+        ),
         implementation_commit=implementation_commit,
+        implementation_work_summary=implementation_work_summary,
         quality_gates=field_text(implementation_report, "quality_gates"),
         assumptions=field_text(implementation_report, "assumptions"),
         follow_up=field_text(implementation_report, "follow_up"),

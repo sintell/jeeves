@@ -128,32 +128,15 @@ If issue blocked other issues, update their `Blocked by` field.
 
 Update docs still needing completed implementation.
 
-Commit all task work using Conventional Commits style.
-
-Before commit:
-
-- inspect `git status`
-- inspect full diff
-- ensure only intended files staged
-- include no secrets
-- choose a Conventional Commit subject (`type(scope): summary` when
-  scope is useful; `type: summary` otherwise)
-- include an extended commit message body that lists important implementation changes
-- include every config, setting, environment, deployment, API, or
-  operational change important for a human writing a CHANGELOG from
-  commit messages
-- do not amend previous commits unless explicitly instructed
-- do not force-push
-
-Create git commit for completed task with a concise Conventional Commit
-subject and required extended message body.
+Do not commit. Leave all task-owned code, docs, and issue updates as
+uncommitted working tree changes for review.
 
 When finished, report in this format only:
 
 ```text
 Implemented issue: <selected issue title>
 Branch: <branch name>
-Commit: <commit hash>
+Changed files: <changed files or equivalent work summary>
 Quality gates: <gates run>
 Assumptions: <assumptions made or none>
 Follow-up: <remaining follow-up work or none>

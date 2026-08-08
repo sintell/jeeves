@@ -2,6 +2,7 @@ You are running one iteration of the jeeves task loop.
 Handle exactly one issue/task from the issue section below.
 Use the provided task-handling instructions as the controlling instructions.
 First check uncommitted changes on current branch; if they match current issue action plan, continue development from them.
+Do not commit. Leave all task-owned code, docs, and issue updates as uncommitted working tree changes for review.
 {{ update_instruction }}
 {% include "_issue_work_context.md.j2" -%}
 {% if remote_provider_rules %}

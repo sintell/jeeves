@@ -79,18 +79,20 @@ class UsageTotals:
 class ImplementationReport:
     issue_title: str
     branch: str
-    commit: str
+    changed_files: str
     quality_gates: str
     assumptions: str
     follow_up: str
+    commit: str | None = None
 
 
 @dataclass(frozen=True)
 class ReviewReport:
     issue_title: str
-    reviewed_commit: str
+    base_commit: str
     findings: str
     review_notes: str
+    legacy_commit_field: bool = False
 
 
 class ReportParseError(ValueError):
@@ -163,19 +165,22 @@ def parse_implementation_report(report: str) -> ImplementationReport:
         required_fields=(
             "Implemented issue",
             "Branch",
-            "Commit",
             "Quality gates",
             "Assumptions",
             "Follow-up",
         ),
     )
+    changed_files = values.get("Changed files") or values.get("Commit")
+    if changed_files is None or not changed_files.strip():
+        raise ReportParseError(stage="implementation", field="Changed files")
     return ImplementationReport(
         issue_title=values["Implemented issue"],
         branch=values["Branch"],
-        commit=values["Commit"],
+        changed_files=changed_files,
         quality_gates=values["Quality gates"],
         assumptions=values["Assumptions"],
         follow_up=values["Follow-up"],
+        commit=values.get("Commit"),
     )
 
 
@@ -185,16 +190,19 @@ def parse_review_report(report: str) -> ReviewReport:
         stage="review",
         required_fields=(
             "Reviewed issue",
-            "Commit",
             "Findings",
             "Review notes",
         ),
     )
+    base_commit = values.get("Base commit") or values.get("Commit")
+    if base_commit is None or not base_commit.strip():
+        raise ReportParseError(stage="review", field="Base commit")
     return ReviewReport(
         issue_title=values["Reviewed issue"],
-        reviewed_commit=values["Commit"],
+        base_commit=base_commit,
         findings=values["Findings"],
         review_notes=values["Review notes"],
+        legacy_commit_field="Base commit" not in values and "Commit" in values,
     )
 
 
@@ -271,9 +279,9 @@ def validate_implementation_report(
     *,
     issue_title: str,
     branch: str,
-    commit: str,
     resolve_commit: CommitResolver | None = None,
 ) -> None:
+    del resolve_commit
     _validate_issue_title_field(
         "implementation",
         "Implemented issue",
@@ -282,14 +290,20 @@ def validate_implementation_report(
     )
     if branch.strip():
         _validate_field("implementation", "Branch", report.branch, branch)
-    _validate_commit_field("implementation", report.commit, commit, resolve_commit)
+    if not report.changed_files.strip():
+        raise ReportValidationError(
+            stage="implementation",
+            field="Changed files",
+            expected="non-empty changed-file list or work summary",
+            actual=report.changed_files,
+        )
 
 
 def validate_review_report(
     report: ReviewReport,
     *,
     issue_title: str,
-    commit: str,
+    base_commit: str,
     resolve_commit: CommitResolver | None = None,
 ) -> None:
     _validate_issue_title_field(
@@ -298,7 +312,7 @@ def validate_review_report(
         report.issue_title,
         issue_title,
     )
-    _validate_commit_field("review", report.reviewed_commit, commit, resolve_commit)
+    _validate_commit_field("review", report.base_commit, base_commit, resolve_commit)
 
 
 def format_report(

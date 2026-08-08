@@ -41,6 +41,10 @@ def test_build_prompt_includes_instruction_text_issue_path_section_and_report_co
             "current issue action plan, continue development from them."
         ),
         (
+            "Do not commit. Leave all task-owned code, docs, and issue updates "
+            "as uncommitted working tree changes for review."
+        ),
+        (
             "If the task is completed, update the issue file with Results as "
             "appropriate."
         ),
@@ -83,14 +87,17 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
     expected_lines = [
         "/caveman-review",
         "You are running the review stage of one jeeves task loop iteration.",
-        "Review only the latest commit on the current branch (HEAD).",
+        (
+            "Review the working tree diff from the recorded task base commit to "
+            "the current working tree. Do not review only HEAD."
+        ),
         (
             "Do not edit code. Do not commit. Only update the provided issue "
             "section in the issue file when needed."
         ),
         (
-            "Use git and repository context to inspect the latest commit diff "
-            "and relevant surrounding code."
+            "Use git and repository context to inspect the base-to-working-tree "
+            "diff and relevant surrounding code."
         ),
         (
             "Read harness-owned acceptance state with `acceptance_list` or "
@@ -136,7 +143,7 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         "When finished, report in this format only:",
         "",
         "Reviewed issue: <selected issue title>",
-        "Commit: <reviewed commit hash>",
+        "Base commit: <recorded task base commit reviewed against the working tree>",
         (
             "Findings: <high/medium findings added as review-note criteria, "
             "or none>"

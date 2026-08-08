@@ -18,7 +18,12 @@ def render_completion_publication(publication: CompletionPublication) -> str:
         publication.marker,
         "Jeeves completion report",
         "",
-        f"- Implementation commit: `{publication.implementation_commit}`",
+        (
+            f"- Implementation commit: `{publication.implementation_commit}`"
+            if publication.implementation_commit
+            else "- Implementation commit: not recorded before commit stage"
+        ),
+        f"- Implementation work: {publication.implementation_work_summary}",
         f"- Quality gates: {publication.quality_gates}",
         f"- Assumptions: {publication.assumptions}",
         f"- Follow-up: {publication.follow_up}",
