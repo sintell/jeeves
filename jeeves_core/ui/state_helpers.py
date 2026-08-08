@@ -195,14 +195,17 @@ def _task_status_for_issue_state(state: str | None) -> TaskStatus | None:
         return None
     if state in {
         "selected",
+        "planning_running",
+        "planning_done",
         "implementation_running",
         "implementation_done",
         "quality_gates_running",
         "quality_gates_done",
         "review_running",
+        "commit_running",
     }:
         return "in_progress"
-    if state == "review_done":
+    if state in {"review_done", "review_skipped", "commit_done"}:
         return "completed"
     if state == "failed":
         return "failed"

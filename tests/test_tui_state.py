@@ -273,6 +273,38 @@ def test_planned_task_snapshot_does_not_clear_waiting_while_task_running() -> No
     )
 
 
+def test_planned_task_snapshot_preserves_active_planning_task() -> None:
+    store = TuiSessionStateStore()
+    issue_file = Path("/tmp/issues/132.md")
+
+    store.on_event(
+        make_event(
+            "issue_selected",
+            issue_file=issue_file,
+            issue_title="Add planning MCP and task materialization",
+            issue_heading="# Issue 132: Add planning MCP and task materialization",
+            status="selected",
+        )
+    )
+    store.on_event(
+        make_event(
+            "issue_state_changed",
+            issue_file=issue_file,
+            issue_title="Add planning MCP and task materialization",
+            issue_heading="# Issue 132: Add planning MCP and task materialization",
+            stage_name="planning",
+            status="planning_running",
+        )
+    )
+
+    store.on_event(make_event("planned_task_snapshot_available", planned_tasks=()))
+
+    assert len(store.state.tasks) == 1
+    assert store.state.tasks[0].status == "in_progress"
+    assert store.state.tasks[0].machine_state == "planning_running"
+    assert store.state.current_task_index == 0
+
+
 def test_startup_empty_planned_snapshot_keeps_provider_poll_failure_visible() -> None:
     store = TuiSessionStateStore()
 
