@@ -103,15 +103,22 @@ def test_planning_registers_multiple_materialized_tasks(tmp_path: Path) -> None:
 def test_planning_resume_lists_updates_and_drops_existing_tasks(tmp_path: Path) -> None:
     manifest, issue_index, _issue_file, text = _manifest(tmp_path)
     service = ManifestPlanningStateService(manifest, issue_index, text)
-    registered = service.register_task(
+    first = service.register_task(
         title="Old title",
         body="Old body.",
         rationale="Old rationale.",
         acceptance_criteria=["Old criterion."],
         order=1,
     )
+    service.register_task(
+        title="Kept title",
+        body="Kept body.",
+        rationale="Kept rationale.",
+        acceptance_criteria=["Kept criterion."],
+        order=2,
+    )
 
-    task_id = str(registered["id"])
+    task_id = str(first["id"])
     assert service.list()["tasks"]
     service.update_task(
         task_id=task_id,
@@ -120,15 +127,51 @@ def test_planning_resume_lists_updates_and_drops_existing_tasks(tmp_path: Path) 
     )
     service.drop_task(task_id=task_id)
 
-    assert service.list()["tasks"] == []
-    assert manifest.issue_group_model(issue_index).atomic_tasks == ()
+    tasks = cast(list[dict[str, object]], service.list()["tasks"])
+    assert [task["title"] for task in tasks] == ["Kept title"]
+    group = manifest.issue_group_model(issue_index)
+    assert [task.title for task in group.atomic_tasks] == ["Kept title"]
+
+
+def test_planning_drop_task_refuses_last_task(tmp_path: Path) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+    registered = service.register_task(
+        title="Only title",
+        body="Only body.",
+        rationale="Only rationale.",
+        acceptance_criteria=["Only criterion."],
+        order=1,
+    )
+
+    with pytest.raises(ValueError, match="cannot drop the last planned task"):
+        service.drop_task(task_id=str(registered["id"]))
+
+    assert len(manifest.issue_group_model(issue_index).atomic_tasks) == 1
+
+
+def test_run_manifest_recovers_empty_legacy_task_group(tmp_path: Path) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+    registered = service.keep_single()
+    issue_group = cast(
+        dict[str, object], manifest.selected_issues[issue_index]["issue_group"]
+    )
+    issue_group["atomic_tasks"] = []
+    manifest.record_completed_iterations(0)
+
+    loaded = RunManifest.load(manifest.path)
+    group = loaded.issue_group_model(issue_index)
+
+    assert [task.atomic_task_id for task in group.atomic_tasks] == [
+        str(registered["id"])
+    ]
 
 
 def test_planning_stage_refuses_empty_plan(tmp_path: Path) -> None:
     manifest, issue_index, issue_file, text = _manifest(tmp_path)
     service = ManifestPlanningStateService(manifest, issue_index, text)
-    registered = service.keep_single()
-    service.drop_task(task_id=str(registered["id"]))
+    service.keep_single()
     stage = next(
         stage
         for stage in pipeline_stages(include_planning=True)

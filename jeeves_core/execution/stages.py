@@ -15,6 +15,7 @@ from jeeves_core.core.observer import (
 )
 from jeeves_core.core.reports import (
     ImplementationReport,
+    ReportParseError,
     ReportValidationError,
     ReviewReport,
     UsageTotals,
@@ -35,6 +36,10 @@ from jeeves_core.execution.finalization import (
     issue_open_acceptance_count,
 )
 from jeeves_core.execution.issue_work import IssueWorkContext
+from jeeves_core.execution.planning_mcp import (
+    ManifestPlanningStateService,
+    start_planning_mcp_runtime,
+)
 from jeeves_core.execution.postconditions import (
     PostconditionResult,
     validate_implementation_postconditions,
@@ -47,10 +52,6 @@ from jeeves_core.execution.prompts import (
     build_planning_prompt,
     build_prompt,
     build_review_prompt,
-)
-from jeeves_core.execution.planning_mcp import (
-    ManifestPlanningStateService,
-    start_planning_mcp_runtime,
 )
 from jeeves_core.execution.quality_gates import run_quality_gates
 from jeeves_core.issues.models import IssueLifecycle
@@ -528,7 +529,11 @@ class PlanningStageRunner(ModelStageRunner):
                 dispatch_context.issue_index,
                 issue_text,
             ).keep_single()
-            report = f"Planned issue: {dispatch_context.issue_title}\nTasks: 1\nDecision: single"
+            report = (
+                f"Planned issue: {dispatch_context.issue_title}\n"
+                "Tasks: 1\n"
+                "Decision: single"
+            )
             dispatch_context.output_file.write_text(report + "\n", encoding="utf-8")
             return AgentResult(
                 returncode=0,
@@ -568,6 +573,15 @@ class PlanningStageRunner(ModelStageRunner):
                 "tasks",
                 "at least one persisted atomic task",
                 "empty or unplanned",
+            )
+        planning_report = cast(dict[str, object], result.parsed_report)
+        raw_task_count = str(planning_report.get("tasks") or "").strip()
+        if int(raw_task_count) != len(group.atomic_tasks):
+            raise ReportValidationError(
+                "planning",
+                "Tasks",
+                str(len(group.atomic_tasks)),
+                raw_task_count,
             )
         return result
 
@@ -756,7 +770,20 @@ def _validate_implementation_stage_report(
 
 
 def _parse_planning_report(report_text: str) -> dict[str, object]:
-    return {"report": report_text}
+    values: dict[str, str] = {}
+    for line in report_text.splitlines():
+        label, separator, value = line.partition(":")
+        if separator:
+            values[label.strip()] = value.strip()
+    for field_name in ("Planned issue", "Tasks", "Decision"):
+        if not values.get(field_name):
+            raise ReportParseError(stage="planning", field=field_name)
+    return {
+        "report": report_text,
+        "planned_issue": values["Planned issue"],
+        "tasks": values["Tasks"],
+        "decision": values["Decision"],
+    }
 
 
 def _validate_planning_stage_report(
@@ -766,7 +793,33 @@ def _validate_planning_stage_report(
     commit: str,
     resolve_commit: Callable[[str], str | None],
 ) -> None:
-    del report, issue_title, branch, commit, resolve_commit
+    del issue_title, branch, commit, resolve_commit
+    planning_report = cast(dict[str, object], report)
+    raw_task_count = str(planning_report.get("tasks") or "").strip()
+    try:
+        task_count = int(raw_task_count)
+    except ValueError as error:
+        raise ReportValidationError(
+            "planning",
+            "Tasks",
+            "positive integer",
+            raw_task_count,
+        ) from error
+    if task_count < 1:
+        raise ReportValidationError(
+            "planning",
+            "Tasks",
+            "at least one task",
+            raw_task_count,
+        )
+    decision = str(planning_report.get("decision") or "").strip()
+    if decision not in {"single", "split"}:
+        raise ReportValidationError(
+            "planning",
+            "Decision",
+            "single or split",
+            decision,
+        )
 
 
 def _validate_review_stage_report(

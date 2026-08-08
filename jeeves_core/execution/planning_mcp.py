@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, cast
+from typing import Any, List, cast
 
 from mcp.server.mcpserver import MCPServer
 
@@ -18,7 +19,7 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_acceptance_criteria_items,
     serialize_acceptance_records,
 )
-from jeeves_core.persistence.run_manifest import RunManifest, TASK_OWNED_FIELDS
+from jeeves_core.persistence.run_manifest import TASK_OWNED_FIELDS, RunManifest
 
 
 def _slug(value: str) -> str:
@@ -40,6 +41,16 @@ def _task_payload(task_entry: dict[str, object]) -> dict[str, object]:
         "rationale": task_entry.get("planning_rationale"),
         "acceptance": task_entry.get("acceptance_criteria_items", []),
     }
+
+
+def _int_value(value: object, default: int) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str)):
+        return int(value)
+    return default
 
 
 def _acceptance_items(values: list[str] | None) -> tuple[AcceptanceCriterionItem, ...]:
@@ -78,7 +89,9 @@ def _render_task_workfile(
 
 
 class ManifestPlanningStateService:
-    def __init__(self, manifest: RunManifest, issue_index: int, issue_text: str) -> None:
+    def __init__(
+        self, manifest: RunManifest, issue_index: int, issue_text: str
+    ) -> None:
         self._manifest = manifest
         self._issue_index = issue_index
         self._issue_text = issue_text
@@ -97,13 +110,16 @@ class ManifestPlanningStateService:
         title: str | None = None,
         body: str | None = None,
         rationale: str = "Already atomic.",
-        acceptance_criteria: list[str] | None = None,
+        acceptance_criteria: List[str] | None = None,
     ) -> dict[str, object]:
         issue_entry = self._issue_entry()
         group = self._group_entry()
+        task_title = title or str(
+            group.get("parent_issue_title") or issue_entry["issue_title"]
+        )
         task = self._build_task_entry(
             order=1,
-            title=title or str(group.get("parent_issue_title") or issue_entry["issue_title"]),
+            title=task_title,
             body=body or self._issue_text,
             rationale=rationale,
             acceptance_items=(
@@ -124,7 +140,7 @@ class ManifestPlanningStateService:
         title: str,
         body: str,
         rationale: str,
-        acceptance_criteria: list[str],
+        acceptance_criteria: List[str],
         order: int | None = None,
         task_id: str | None = None,
         workfile_path: str | None = None,
@@ -132,7 +148,9 @@ class ManifestPlanningStateService:
         if not title.strip() or not body.strip() or not acceptance_criteria:
             raise ValueError("task title, body, and acceptance criteria are required")
         group = self._group_entry()
-        tasks = [] if group.get("planning_decision") is None else self._task_entries(group)
+        tasks: List[dict[str, object]] = (
+            [] if group.get("planning_decision") is None else self._task_entries(group)
+        )
         next_order = order or self._next_order(tasks)
         atomic_task_id = task_id or _task_id(str(group["group_id"]), next_order, title)
         task = self._build_task_entry(
@@ -170,11 +188,11 @@ class ManifestPlanningStateService:
         title: str | None = None,
         body: str | None = None,
         rationale: str | None = None,
-        acceptance_criteria: list[str] | None = None,
+        acceptance_criteria: List[str] | None = None,
         order: int | None = None,
     ) -> dict[str, object]:
         tasks = self._task_entries(self._group_entry())
-        updated: list[dict[str, object]] = []
+        updated: List[dict[str, object]] = []
         result: dict[str, object] | None = None
         for task in tasks:
             if task.get("atomic_task_id") != task_id:
@@ -191,7 +209,7 @@ class ManifestPlanningStateService:
                 else _issue_acceptance_items(self._read_task_body(task))
             )
             next_task = self._build_task_entry(
-                order=order or int(task.get("order") or 1),
+                order=order or _int_value(task.get("order"), 1),
                 title=next_title,
                 body=next_body,
                 rationale=next_rationale,
@@ -213,6 +231,8 @@ class ManifestPlanningStateService:
         dropped = len(kept) != len(tasks)
         if not dropped:
             raise ValueError(f"planned task not found: {task_id}")
+        if not kept:
+            raise ValueError("cannot drop the last planned task")
         self._manifest.replace_issue_group_atomic_tasks(self._issue_index, kept)
         return {"dropped": task_id, "remaining": len(kept)}
 
@@ -225,20 +245,23 @@ class ManifestPlanningStateService:
         if not isinstance(group, dict):
             self._manifest.issue_group_model(self._issue_index)
             group = issue_entry.get("issue_group")
+        elif group.get("atomic_tasks") is None or group.get("atomic_tasks") == []:
+            self._manifest.issue_group_model(self._issue_index)
+            group = issue_entry.get("issue_group")
         if not isinstance(group, dict):
             raise TypeError("manifest selected issue is missing issue group")
         return group
 
     @staticmethod
-    def _task_entries(group: dict[str, object]) -> list[dict[str, object]]:
+    def _task_entries(group: dict[str, object]) -> List[dict[str, object]]:
         tasks = group.get("atomic_tasks")
         if not isinstance(tasks, list):
             return []
         return [task for task in tasks if isinstance(task, dict)]
 
     @staticmethod
-    def _next_order(tasks: list[dict[str, object]]) -> int:
-        orders = [int(task.get("order") or 0) for task in tasks]
+    def _next_order(tasks: List[dict[str, object]]) -> int:
+        orders = [_int_value(task.get("order"), 0) for task in tasks]
         return max(orders, default=0) + 1
 
     def _parent_workfile_path(self, issue_entry: dict[str, object]) -> Path:
@@ -307,7 +330,7 @@ class ManifestPlanningStateService:
                 ),
                 "current_issue_cycle": 1,
                 "remaining_issue_cycles": max(
-                    int(issue_entry.get("max_issue_cycles") or 1) - 1,
+                    _int_value(issue_entry.get("max_issue_cycles"), 1) - 1,
                     0,
                 ),
                 "post_review_action": None,
@@ -340,7 +363,9 @@ class ManifestPlanningStateService:
         return self._manifest.artifact_dir / path
 
     def _read_task_body(self, task: dict[str, object]) -> str:
-        path = self._resolve_workfile_path(Path(str(task.get("body_workfile_path") or "")))
+        path = self._resolve_workfile_path(
+            Path(str(task.get("body_workfile_path") or ""))
+        )
         if path.exists():
             return path.read_text(encoding="utf-8")
         return ""

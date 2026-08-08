@@ -255,6 +255,9 @@ class RunManifest:
         if not isinstance(group_entry, dict):
             group_entry = self._migrate_issue_entry_to_group(issue_entry)
         atomic_tasks = group_entry.get("atomic_tasks")
+        if atomic_tasks is None or atomic_tasks == []:
+            group_entry = self._restore_empty_issue_group(issue_entry, group_entry)
+            atomic_tasks = group_entry.get("atomic_tasks")
         if not isinstance(atomic_tasks, list) or not atomic_tasks:
             raise TypeError("manifest issue group must contain atomic tasks")
         current_atomic_task_id = group_entry.get("current_atomic_task_id")
@@ -281,6 +284,31 @@ class RunManifest:
                 str(issue_entry.get("issue_title") or "legacy selected issue"),
             )
             issue_entry["issue_id"] = issue_id
+        task_entry = self._atomic_task_entry_from_issue_entry(issue_entry, issue_id)
+        group_entry: dict[str, object] = {
+            "group_id": issue_id,
+            "parent_issue_id": issue_id,
+            "parent_issue_file": issue_entry.get("original_issue_file")
+            or issue_entry.get("issue_file"),
+            "parent_issue_title": issue_entry.get("issue_title"),
+            "parent_provider_type": issue_entry.get("issue_provider_type"),
+            "parent_issue_source_ref": issue_entry.get("issue_source_ref"),
+            "parent_provider_ref": issue_entry.get("provider_ref"),
+            "parent_display_ref": issue_entry.get("display_ref"),
+            "parent_provider_name": issue_entry.get("provider_name"),
+            "parent_provider_issue_id": issue_entry.get("provider_issue_id"),
+            "parent_provider_issue_ref": issue_entry.get("provider_issue_ref"),
+            "parent_source_url": issue_entry.get("source_url"),
+            "current_atomic_task_id": issue_id,
+            "atomic_tasks": [task_entry],
+        }
+        issue_entry["issue_group"] = group_entry
+        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        return group_entry
+
+    def _atomic_task_entry_from_issue_entry(
+        self, issue_entry: dict[str, object], issue_id: str
+    ) -> dict[str, object]:
         task_entry = {
             field_name: issue_entry.get(field_name)
             for field_name in TASK_OWNED_FIELDS
@@ -313,24 +341,35 @@ class RunManifest:
             "commit_message": task_entry.get("commit_message"),
             "commit_artifact_paths": task_entry.get("commit_artifact_paths", {}),
         }
-        group_entry: dict[str, object] = {
-            "group_id": issue_id,
-            "parent_issue_id": issue_id,
-            "parent_issue_file": issue_entry.get("original_issue_file")
-            or issue_entry.get("issue_file"),
-            "parent_issue_title": issue_entry.get("issue_title"),
-            "parent_provider_type": issue_entry.get("issue_provider_type"),
-            "parent_issue_source_ref": issue_entry.get("issue_source_ref"),
-            "parent_provider_ref": issue_entry.get("provider_ref"),
-            "parent_display_ref": issue_entry.get("display_ref"),
-            "parent_provider_name": issue_entry.get("provider_name"),
-            "parent_provider_issue_id": issue_entry.get("provider_issue_id"),
-            "parent_provider_issue_ref": issue_entry.get("provider_issue_ref"),
-            "parent_source_url": issue_entry.get("source_url"),
-            "current_atomic_task_id": issue_id,
-            "atomic_tasks": [task_entry],
-        }
-        issue_entry["issue_group"] = group_entry
+        return task_entry
+
+    def _restore_empty_issue_group(
+        self, issue_entry: dict[str, object], group_entry: dict[str, object]
+    ) -> dict[str, object]:
+        issue_id = str(
+            group_entry.get("parent_issue_id") or issue_entry.get("issue_id") or ""
+        )
+        if not issue_id:
+            issue_id = issue_identity_key(
+                Path(str(issue_entry.get("issue_file") or "legacy-selected-issue")),
+                str(issue_entry.get("issue_title") or "legacy selected issue"),
+            )
+            issue_entry["issue_id"] = issue_id
+        if not issue_entry.get("issue_id"):
+            issue_entry["issue_id"] = issue_id
+        task_entry = self._atomic_task_entry_from_issue_entry(issue_entry, issue_id)
+        if not group_entry.get("group_id"):
+            group_entry["group_id"] = issue_id
+        if not group_entry.get("parent_issue_id"):
+            group_entry["parent_issue_id"] = issue_id
+        if group_entry.get("parent_issue_file") is None:
+            group_entry["parent_issue_file"] = (
+                issue_entry.get("original_issue_file") or issue_entry.get("issue_file")
+            )
+        if group_entry.get("parent_issue_title") is None:
+            group_entry["parent_issue_title"] = issue_entry.get("issue_title")
+        group_entry["current_atomic_task_id"] = issue_id
+        group_entry["atomic_tasks"] = [task_entry]
         self._sync_issue_entry_from_task(issue_entry, task_entry)
         return group_entry
 
@@ -351,6 +390,9 @@ class RunManifest:
         if not isinstance(group_entry, dict):
             group_entry = self._migrate_issue_entry_to_group(issue_entry)
         atomic_tasks = group_entry.get("atomic_tasks")
+        if atomic_tasks is None or atomic_tasks == []:
+            group_entry = self._restore_empty_issue_group(issue_entry, group_entry)
+            atomic_tasks = group_entry.get("atomic_tasks")
         if not isinstance(atomic_tasks, list):
             raise TypeError("manifest issue group atomic_tasks must be a list")
         task_models: list[AtomicIssueManifest] = []
@@ -405,13 +447,26 @@ class RunManifest:
     def replace_issue_group_atomic_tasks(
         self, issue_index: int, atomic_tasks: list[dict[str, object]]
     ) -> None:
+        if not atomic_tasks:
+            raise ValueError("issue group must contain at least one atomic task")
+
+        def task_order(task: dict[str, object]) -> int:
+            value = task.get("order")
+            if value is None:
+                return 0
+            if isinstance(value, bool):
+                return int(value)
+            if isinstance(value, (int, float, str)):
+                return int(value)
+            return 0
+
         issue_entry = self._issue_entry(issue_index)
         group_entry = issue_entry.get("issue_group")
         if not isinstance(group_entry, dict):
             group_entry = self._migrate_issue_entry_to_group(issue_entry)
         ordered_tasks = sorted(
             atomic_tasks,
-            key=lambda task: int(task.get("order") or 0),
+            key=task_order,
         )
         group_entry["atomic_tasks"] = ordered_tasks
         current_id = group_entry.get("current_atomic_task_id")
