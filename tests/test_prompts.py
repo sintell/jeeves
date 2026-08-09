@@ -9,6 +9,7 @@ from jeeves_core.execution.prompts import (
     build_prompt,
     build_review_prompt,
 )
+from jeeves_core.execution.stages import StageArtifactReference, StageRecoveryContext
 
 
 def test_build_prompt_includes_instruction_text_issue_path_section_and_report_contract(
@@ -328,3 +329,39 @@ def test_build_review_prompt_for_remote_provider_prohibits_remote_issue_updates(
         "status, comments, or description." in prompt
     )
     assert "Do not add labels to the remote issue; the harness owns labels." in prompt
+
+
+def test_build_prompt_recovery_context_prioritizes_recovery_summary_over_raw_output(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "issues.md"
+    prompt = build_prompt(
+        "Line one\nImplemented issue: <selected issue title>\n",
+        local_issue_work_context(issue_file),
+        "# Issue 7: Prompt split\n",
+        recovery_context=StageRecoveryContext(
+            stage_name="implementation",
+            prior_status="failed",
+            prior_attempt_number=2,
+            artifact_paths=(
+                StageArtifactReference(
+                    name="recovery_summary_md", path="iteration-001/recovery-summary.md"
+                ),
+                StageArtifactReference(
+                    name="recovery_summary_json",
+                    path="iteration-001/recovery-summary.json",
+                ),
+                StageArtifactReference(
+                    name="output", path="iteration-001/iteration-001-implement.output"
+                ),
+            ),
+            base_git_branch="main",
+            base_git_commit="abc123",
+            current_git_branch="issue-7",
+            current_git_commit="def456",
+        ),
+    )
+
+    assert "recovery_summary_md: iteration-001/recovery-summary.md" in prompt
+    assert "Do not read raw `*.output` wholesale" in prompt
+    assert prompt.index("recovery_summary_md") < prompt.index("output: iteration-001/")

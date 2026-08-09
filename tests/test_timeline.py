@@ -121,6 +121,8 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "validation",
         "artifact",
         "artifact",
+        "artifact",
+        "artifact",
         "validation",
         "artifact",
         "artifact",
@@ -205,6 +207,14 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
         "path": "iteration-003-quality-gate-01.stderr",
     }
     assert timeline[8]["payload"] == {
+        "artifact_type": "recovery_summary_json",
+        "path": "recovery-summary.json",
+    }
+    assert timeline[9]["payload"] == {
+        "artifact_type": "recovery_summary_md",
+        "path": "recovery-summary.md",
+    }
+    assert timeline[10]["payload"] == {
         "validator": "postcondition",
         "status": "passed",
         "category": "note",
@@ -212,23 +222,23 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "timeline payload line 1\nAuthorization: Bearer [REDACTED]\n[REDACTED]"
         ),
     }
-    assert timeline[9]["payload"] == {
+    assert timeline[11]["payload"] == {
         "artifact_type": "final_report",
         "path": "final-report.txt",
     }
-    assert timeline[10]["payload"] == {
+    assert timeline[12]["payload"] == {
         "artifact_type": "result",
         "path": "result.json",
     }
-    assert timeline[11]["payload"] == {
+    assert timeline[13]["payload"] == {
         "artifact_type": "usage_summary_json",
         "path": "usage-summary.json",
     }
-    assert timeline[12]["payload"] == {
+    assert timeline[14]["payload"] == {
         "artifact_type": "usage_summary_md",
         "path": "usage-summary.md",
     }
-    assert timeline[13]["payload"] == {
+    assert timeline[15]["payload"] == {
         "status": "completed",
         "returncode": 0,
         "elapsed_time_seconds": 2.5,
@@ -243,7 +253,7 @@ def test_run_manifest_records_timeline_path_and_redacted_jsonl_events(
             "cache_read_tokens": 0,
         },
     }
-    assert timeline[14]["payload"] == {
+    assert timeline[16]["payload"] == {
         "scope": "issue",
         "failure_category": "validation_failed",
         "failure_message": "Authorization: Bearer [REDACTED]",

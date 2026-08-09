@@ -1,13 +1,14 @@
 # Issue 150: Compact recovery context before model reruns
 
 - **Type**: Harness efficiency
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Blocked by**: Issue 146, Issue 149
 - **Problem**: Recovery prompts currently list prior artifacts and instruct the model to inspect them before changing anything. The prior `*.output` artifact is raw OpenCode JSON containing full tool outputs. If a model reads that raw transcript, it can re-inject a very large previous conversation into the next model context. This is risky after expensive or failed stages because recovery is exactly when raw transcripts are largest.
 - **What to build**: Add compact recovery summaries for model stages and make recovery prompts point to summaries first. The recovery summary should capture prior status, attempt number, final report if present, token diagnostics, changed artifact paths, quality-gate summaries, and a bounded list of notable failures or interrupted commands. Raw output should remain available but should no longer be the default recovery input.
 - **Observed evidence**: The preserved implementation raw output was about 1.7 MB while the prompt was about 8.7 KB. Existing `_stage_recovery.md.j2` lists artifact paths generically and tells the model to inspect prior artifacts; it does not distinguish compact summaries from raw transcript artifacts.
-- **Action plan**: Generate `recovery-summary.json` and `recovery-summary.md` for every model stage attempt using usage diagnostics, final report, stage status, token totals, top tool-output contributors, and relevant gate summaries. Update `_stage_recovery.md.j2` to say: read recovery summary first; inspect raw output only with targeted search or line windows when the summary is insufficient. Record summary artifacts in the manifest and update resume tests.
+- **Action plan**: Add stage-attempt `recovery-summary.json` and `recovery-summary.md` artifacts from manifest state, usage diagnostics, final report, failure details, notable interrupted or failed tool commands, and key artifact paths. Refresh same-cycle implementation summaries when quality-gate summaries land so recovery keeps gate links. Update recovery prompt rendering to list summary artifacts before raw output and warn against wholesale `*.output` reads. Extend manifest and resume tests, then run `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added persisted model-stage `recovery-summary.json` and `recovery-summary.md` artifacts, refreshed them after quality-gate results to link gate summaries, reordered recovery artifacts so summaries lead raw output, and tightened recovery prompt guidance against wholesale `*.output` reads. Updated manifest, prompt, timeline, and recovery tests for completed, failed, interrupted, and resume flows. Passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [ ] Failed, interrupted, and completed model attempts have compact recovery summary artifacts.
   - [ ] Recovery prompt lists the recovery summary before raw output and explicitly discourages reading raw `*.output` wholesale.

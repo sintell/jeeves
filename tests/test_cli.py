@@ -6091,6 +6091,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             1, "implement", "issue_workfile.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
+        "recovery_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.json"
+        ),
+        "recovery_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.md"
+        ),
         "usage_summary_json": relative_stage_attempt_artifact(
             1, "implement", "usage-summary.json"
         ),
@@ -6144,6 +6150,12 @@ def test_run_iteration_uses_backend_interface_for_implementation_and_review(
             1, "review", "issue_workfile.md"
         ),
         "result": relative_stage_attempt_artifact(1, "review", "result.json"),
+        "recovery_summary_json": relative_stage_attempt_artifact(
+            1, "review", "recovery-summary.json"
+        ),
+        "recovery_summary_md": relative_stage_attempt_artifact(
+            1, "review", "recovery-summary.md"
+        ),
         "usage_summary_json": relative_stage_attempt_artifact(
             1, "review", "usage-summary.json"
         ),
@@ -6966,10 +6978,7 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     assert "feedback.md" in second_prompt
     assert "failed_gate_summary_markdown" in second_prompt
     assert "failed_gate_stdout" in second_prompt
-    assert (
-        "Inspect prior summary artifacts first before raw logs or raw model output."
-        in second_prompt
-    )
+    assert "Do not read raw `*.output` wholesale" in second_prompt
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
@@ -8846,6 +8855,12 @@ def test_run_iteration_logs_interrupt_context_and_preserves_partial_artifacts(
         "recovery": relative_stage_attempt_artifact(
             1, "implement", "recovery.md"
         ),
+        "recovery_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.json"
+        ),
+        "recovery_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.md"
+        ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
         "usage_summary_json": relative_stage_attempt_artifact(
             1, "implement", "usage-summary.json"
@@ -9533,6 +9548,12 @@ def test_run_iteration_marks_interrupted_when_pre_backend_stage_work_is_interrup
         ),
         "recovery": relative_stage_attempt_artifact(
             1, "implement", "recovery.md"
+        ),
+        "recovery_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.json"
+        ),
+        "recovery_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
         "usage_summary_json": relative_stage_attempt_artifact(
@@ -15454,6 +15475,7 @@ def test_run_loop_resumes_interrupted_review_with_versioned_artifacts(
     assert "Recovery context for rerun:" in requests[0].prompt
     assert "Previous status: interrupted" in requests[0].prompt
     assert "Prior artifacts:" in requests[0].prompt
+    assert "recovery_summary_md" in requests[0].prompt
     assert "review.output" in requests[0].prompt
     resumed_manifest = read_manifest(tmp_path)
     assert resumed_manifest["selected_issues"][0]["stages"][1]["artifacts"][
@@ -15888,6 +15910,12 @@ def test_run_iteration_marks_failed_when_implementation_stage_fails(
         ),
         "recovery": relative_stage_attempt_artifact(
             1, "implement", "recovery.md"
+        ),
+        "recovery_summary_json": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.json"
+        ),
+        "recovery_summary_md": relative_stage_attempt_artifact(
+            1, "implement", "recovery-summary.md"
         ),
         "result": relative_stage_attempt_artifact(1, "implement", "result.json"),
         "usage_summary_json": relative_stage_attempt_artifact(

@@ -790,6 +790,7 @@ def _stage_recovery_context(
         for name, path in artifacts.items():
             if isinstance(name, str) and isinstance(path, str):
                 artifact_paths.append(StageArtifactReference(name=name, path=path))
+    artifact_paths.sort(key=_recovery_artifact_sort_key)
     current_branch, current_commit = cast(Any, git).read_current_context(
         manifest.execution_cwd
     )
@@ -852,6 +853,8 @@ def _quality_gate_feedback_recovery_context(
     artifacts = quality_gate_entry.get("artifacts")
     if isinstance(artifacts, dict):
         for name in (
+            "recovery_summary_md",
+            "recovery_summary_json",
             "feedback",
             "checkpoints",
             "gate_01_summary_md",
@@ -885,6 +888,24 @@ def _quality_gate_feedback_recovery_context(
         current_git_branch=current_branch or None,
         current_git_commit=current_commit or None,
     )
+
+
+def _recovery_artifact_sort_key(
+    artifact: StageArtifactReference,
+) -> tuple[int, str, str]:
+    if artifact.name in {"recovery_summary_md", "recovery_summary_json"}:
+        return (0, artifact.name, artifact.path)
+    if artifact.name == "output":
+        return (3, artifact.name, artifact.path)
+    if "summary" in artifact.name or artifact.name in {
+        "final_report",
+        "parsed_report",
+        "result",
+        "feedback",
+        "checkpoints",
+    }:
+        return (1, artifact.name, artifact.path)
+    return (2, artifact.name, artifact.path)
 
 
 def _stages_for_backend(config: Config, backend: object) -> tuple[PipelineStage, ...]:

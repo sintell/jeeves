@@ -38,6 +38,10 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_opencode_config,
 )
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
+from jeeves_core.persistence.stage_recovery_summary import (
+    build_stage_recovery_summary,
+    write_stage_recovery_summary,
+)
 from jeeves_core.persistence.stage_usage_summary import write_stage_usage_summary
 from jeeves_core.persistence.timeline import TimelineWriter
 
@@ -798,6 +802,28 @@ class RunManifest:
             artifact_path
         )
 
+    def _record_stage_artifact_if_changed(
+        self,
+        *,
+        issue_index: int,
+        stage_name: str,
+        stage_entry: dict[str, object],
+        artifact_name: str,
+        artifact_type: str,
+        artifact_path: Path,
+    ) -> None:
+        relative_path = self._relative_path(artifact_path)
+        artifacts = self._stage_artifacts(stage_entry)
+        if artifacts.get(artifact_name) == relative_path:
+            return
+        artifacts[artifact_name] = relative_path
+        self._emit_artifact_event(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            artifact_type=artifact_type,
+            path=artifact_path,
+        )
+
     def _write_model_stage_usage_summary(
         self,
         *,
@@ -821,28 +847,91 @@ class RunManifest:
             prompt_path=prompt_path,
             output_path=output_path,
         )
-        self._record_stage_artifact(
+        self._record_stage_artifact_if_changed(
+            issue_index=issue_index,
+            stage_name=stage_name,
             stage_entry=stage_entry,
             artifact_name="usage_summary_json",
+            artifact_type="usage_summary_json",
             artifact_path=json_path,
         )
-        self._emit_artifact_event(
+        self._record_stage_artifact_if_changed(
             issue_index=issue_index,
             stage_name=stage_name,
-            artifact_type="usage_summary_json",
-            path=json_path,
-        )
-        self._record_stage_artifact(
             stage_entry=stage_entry,
             artifact_name="usage_summary_md",
+            artifact_type="usage_summary_md",
             artifact_path=markdown_path,
         )
-        self._emit_artifact_event(
+
+    def _write_model_stage_recovery_summary(
+        self,
+        *,
+        issue_index: int,
+        stage_name: str,
+        stage_entry: dict[str, object],
+    ) -> None:
+        if stage_entry.get("stage_kind") != "model":
+            return
+        attempt_dir = self._resolve_recorded_path(stage_entry.get("attempt_dir"))
+        if attempt_dir is None:
+            return
+        artifacts = stage_entry.get("artifacts")
+        if not isinstance(artifacts, dict):
+            return
+        usage_summary_path = self._resolve_recorded_path(
+            artifacts.get("usage_summary_json")
+        )
+        output_path = self._resolve_recorded_path(artifacts.get("output"))
+        cycle_number = stage_entry.get("cycle_number")
+        related_quality_gate_results = tuple(
+            result
+            for result in self.quality_gate_results(issue_index)
+            if result.get("cycle_number") == cycle_number
+        )
+        summary = build_stage_recovery_summary(
+            stage_name=stage_name,
+            stage_entry=stage_entry,
+            usage_summary_path=usage_summary_path,
+            output_path=output_path,
+            related_quality_gate_results=related_quality_gate_results,
+        )
+        json_path, markdown_path = write_stage_recovery_summary(
+            store=StageArtifactStore(attempt_dir),
+            summary=summary,
+        )
+        self._record_stage_artifact_if_changed(
             issue_index=issue_index,
             stage_name=stage_name,
-            artifact_type="usage_summary_md",
-            path=markdown_path,
+            stage_entry=stage_entry,
+            artifact_name="recovery_summary_json",
+            artifact_type="recovery_summary_json",
+            artifact_path=json_path,
         )
+        self._record_stage_artifact_if_changed(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            stage_entry=stage_entry,
+            artifact_name="recovery_summary_md",
+            artifact_type="recovery_summary_md",
+            artifact_path=markdown_path,
+        )
+
+    def _refresh_cycle_model_recovery_summaries(
+        self, issue_index: int, cycle_number: int
+    ) -> None:
+        for stage_entry in self._stage_entries(issue_index):
+            if (
+                stage_entry.get("stage_kind") == "model"
+                and stage_entry.get("cycle_number") == cycle_number
+            ):
+                stage_name = stage_entry.get("stage_name")
+                if isinstance(stage_name, str):
+                    self._write_model_stage_recovery_summary(
+                        issue_index=issue_index,
+                        stage_name=stage_name,
+                        stage_entry=stage_entry,
+                    )
 
     def stage_artifact_path(
         self, issue_index: int, stage_name: str, artifact_name: str
@@ -1618,6 +1707,7 @@ class RunManifest:
                         artifact_name=f"gate_{len(self.quality_gate_results(issue_index)):02d}_summary_md",
                         artifact_path=summary_markdown_path,
                     )
+        self._refresh_cycle_model_recovery_summaries(issue_index, cycle_number)
         self._write()
 
     def record_stage_start(
@@ -1805,6 +1895,11 @@ class RunManifest:
                 stage_name=stage_name,
                 stage_entry=stage_entry,
             )
+            self._write_model_stage_recovery_summary(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                stage_entry=stage_entry,
+            )
 
         issue_entry = self._issue_entry(issue_index)
         task_entry = self._task_entry_from_issue_entry(issue_entry)
@@ -1965,6 +2060,16 @@ class RunManifest:
                 artifact_type="final_report",
                 path=final_report_path,
             )
+        self._write_model_stage_usage_summary(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            stage_entry=stage_entry,
+        )
+        self._write_model_stage_recovery_summary(
+            issue_index=issue_index,
+            stage_name=stage_name,
+            stage_entry=stage_entry,
+        )
         self.emit_timeline_event(
             event_type="stage_backend_result",
             payload={
@@ -2106,6 +2211,11 @@ class RunManifest:
                 path=result_path,
             )
             self._write_model_stage_usage_summary(
+                issue_index=issue_index,
+                stage_name=stage_name,
+                stage_entry=stage_entry,
+            )
+            self._write_model_stage_recovery_summary(
                 issue_index=issue_index,
                 stage_name=stage_name,
                 stage_entry=stage_entry,

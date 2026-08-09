@@ -35,6 +35,7 @@ Prior planning attempt:
 {% for artifact in recovery_context.artifact_paths %}
 - {{ artifact.name }}: {{ artifact.path }}
 {% endfor %}
+Read `recovery_summary_md` or `recovery_summary_json` first when present. Do not read raw `*.output` wholesale; use targeted search or narrow line windows only when summaries are insufficient.
 {% endif %}
 
 Issue section:
