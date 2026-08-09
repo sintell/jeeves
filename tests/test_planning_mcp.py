@@ -292,6 +292,44 @@ def test_planning_register_task_ignores_parent_issue_workfile_path(
     assert issue_file.read_text(encoding="utf-8") == text
 
 
+def test_planning_register_task_preserves_split_workfile_path_and_acceptance_criteria(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+
+    registered = service.register_task(
+        title="Add manifest model",
+        body="Persist task group.",
+        rationale="Needed first.",
+        acceptance_criteria=["Group exists.", "Group is persisted."],
+        order=1,
+        workfile_path="issue-workfiles/plan-me/001-add-manifest-model.md",
+    )
+
+    workfile = Path(str(registered["workfile"]))
+    group = manifest.issue_group_model(issue_index)
+
+    assert workfile == Path("issue-workfiles/plan-me/001-add-manifest-model.md")
+    assert (manifest.artifact_dir / workfile).exists()
+    assert registered["acceptance"] == [
+        {"text": "Group exists.", "checked": False},
+        {"text": "Group is persisted.", "checked": False},
+    ]
+    assert group.atomic_tasks[0].body_workfile_path == workfile
+    assert [item["text"] for item in group.atomic_tasks[0].acceptance_state] == [
+        "Group exists.",
+        "Group is persisted.",
+    ]
+    assert [item["origin"] for item in group.atomic_tasks[0].acceptance_state] == [
+        "model_update",
+        "model_update",
+    ]
+    rendered_workfile = (manifest.artifact_dir / workfile).read_text(encoding="utf-8")
+    assert "Group exists." in rendered_workfile
+    assert "Group is persisted." in rendered_workfile
+
+
 def test_parent_planning_stage_survives_task_split_before_finish(
     tmp_path: Path,
 ) -> None:
@@ -765,6 +803,36 @@ def test_small_issue_keep_single_remains_allowed(tmp_path: Path) -> None:
     )
 
     assert cast(dict[str, object], result.parsed_report)["decision"] == "single"
+
+
+def test_planning_resume_re_registers_equivalent_task_without_duplication(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+
+    first = service.register_task(
+        title="Wire planning stage",
+        body="Run planner before implementation.",
+        rationale="Resume existing task.",
+        acceptance_criteria=["Stage uses planning model."],
+        order=1,
+    )
+    second = service.register_task(
+        title="Wire planning stage",
+        body="Run planner before implementation.",
+        rationale="Resume existing task with same shape.",
+        acceptance_criteria=["Stage uses planning model."],
+        order=1,
+    )
+
+    tasks = cast(list[dict[str, object]], service.list()["tasks"])
+
+    assert len(tasks) == 1
+    assert tasks[0]["id"] == second["id"]
+    assert tasks[0]["title"] == "Wire planning stage"
+    assert tasks[0]["rationale"] == "Resume existing task with same shape."
+    assert first["workfile"] == second["workfile"]
 
 
 def test_retry_attempt_risky_keep_single_uses_recovery_diagnostics(
