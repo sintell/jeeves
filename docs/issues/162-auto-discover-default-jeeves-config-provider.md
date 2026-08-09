@@ -1,0 +1,21 @@
+# Issue 162: Auto-discover default Jeeves config provider
+
+- **Type**: CLI usability
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Builds on JSON provider config from Issue 102, provider-aware resume safety from Issue 95, and pull-request provider config from Issue 134.
+- **Problem**: Running Jeeves against a project with a checked-in `jeeves.json` still requires explicitly passing `--config jeeves.json --provider <name>`. For the common single-provider case, that extra CLI ceremony is noisy and makes the recommended autonomous loop command harder to remember. The current project now has a root `jeeves.json` with exactly one issue provider, so Jeeves should be able to use it by default.
+- **What to build**: When no issue source or config is explicitly provided, Jeeves should look for `jeeves.json` in the repository root or current project root. If that config contains exactly one provider, Jeeves should use that config and provider automatically. If the config has multiple providers, Jeeves should fail with a clear message asking for `--provider`. Explicit CLI/config/provider arguments must keep current precedence.
+- **Nuances**: Resume must keep using stored manifest provider/config payloads and must not be affected by current default discovery. Default discovery should not guess among multiple providers. Missing `jeeves.json` should preserve existing local-positional/flag behavior. Config errors in discovered `jeeves.json` should be reported as config errors rather than silently ignored, because the user intentionally placed a Jeeves config in the project root.
+- **Action plan**: Add startup config discovery after repository-root resolution and before issue-source validation. Detect root `jeeves.json` only when the user did not pass explicit issue source flags, positional paths, `--config`, or `--provider`. Load the config, select the sole provider when exactly one exists, apply its `opencode` settings, and preserve existing explicit argument precedence. Add diagnostics for multiple providers and invalid discovered config. Cover plain run, TUI run, dry-run, resume, missing config, single-provider config, multiple-provider config, and explicit override behavior.
+- **Acceptance criteria**:
+  - [ ] Running `./jeeves.py` from a project with root `jeeves.json` and one provider uses that provider automatically.
+  - [ ] Discovered config also applies top-level `opencode` model settings.
+  - [ ] A root `jeeves.json` with multiple providers requires explicit `--provider` and lists available names.
+  - [ ] Explicit `--config`, `--provider`, `--issues-file`, `--issues-dir`, provider flags, or positional issue paths override or bypass default discovery as appropriate.
+  - [ ] `--resume` keeps using manifest-stored config/provider payloads and does not reselect from current root `jeeves.json`.
+  - [ ] `--dry-run` and TUI startup use the same default discovery behavior as plain runs.
+  - [ ] Missing root `jeeves.json` preserves current behavior.
+  - [ ] Invalid discovered config fails clearly instead of being ignored.
+  - [ ] Tests cover single-provider discovery, multiple-provider refusal, explicit override, dry-run/TUI paths, resume isolation, missing config, and invalid config.
+- **Non-goals**: Do not search parent directories beyond the resolved project/repository root. Do not infer a provider when multiple providers are configured. Do not change remote provider authentication rules. Do not change pull-request provider selection defaults in this issue.
