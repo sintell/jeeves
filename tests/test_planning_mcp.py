@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -71,6 +72,69 @@ def _manifest(tmp_path: Path) -> tuple[RunManifest, int, Path, str]:
         ),
     )
     return manifest, issue_index, issue_file, text
+
+
+def _risky_issue_text() -> str:
+    return "\n".join(
+        [
+            "# Issue 7: Cross-domain planning",
+            "",
+            "- **Status**: Open",
+            "- **Problem**: Update provider, config, tests, and docs.",
+            (
+                "- **What to build**: Coordinate github provider behavior, "
+                "config wiring, pytest coverage, and README updates."
+            ),
+            "- **Acceptance criteria**:",
+            "  - [ ] Provider path works.",
+            "  - [ ] Config path works.",
+            "  - [ ] Test path works.",
+            "  - [ ] Doc path works.",
+            "  - [ ] Another provider slice works.",
+            "  - [ ] Another config slice works.",
+            "  - [ ] Another test slice works.",
+            "  - [ ] Another doc slice works.",
+        ]
+    )
+
+
+def _planning_stage_context(
+    *,
+    manifest: RunManifest,
+    issue_index: int,
+    issue_file: Path,
+    issue_text: str,
+    issue_title: str,
+    issue_heading: str,
+    branch: str,
+) -> StageRunContext:
+    def invoke_git_reader(
+        reader: Callable[..., str | Path], cwd: Path | None = None
+    ) -> str | Path:
+        return reader(cwd)
+
+    return StageRunContext(
+        config=Config(
+            issue_source=IssueSourceConfig(issues_file=issue_file, issues_dir=None),
+            runtime=RuntimeConfig(iterations=1),
+            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+        ),
+        issue_work_context=local_issue_work_context(issue_file),
+        issue_title=issue_title,
+        issue_heading=issue_heading,
+        issue_file=issue_file,
+        issue_text=issue_text,
+        manifest=manifest,
+        issue_index=issue_index,
+        resolve_commit=lambda _candidate: None,
+        current_git_branch=lambda *_args: branch,
+        current_git_commit=lambda *_args: "abc123",
+        invoke_git_reader=invoke_git_reader,
+        pre_stage_branch=branch,
+        pre_stage_commit="abc123",
+        post_stage_branch=branch,
+        post_stage_commit="abc123",
+    )
 
 
 class PlanningCapableBackend:
@@ -626,6 +690,160 @@ def test_planning_prompt_marks_large_multi_domain_issue_high_risk(
     assert "matched signals: provider, config, test, doc" in prompt
     assert "tokens total=230 input=120 output=80 reasoning=30" in prompt
     assert "largest_tool_output=read" in prompt
+    assert "Elevated or high risk should bias toward ordered atomic splits." in prompt
+    assert (
+        "Only use `planning_keep_single` for risky issues when the rationale names "
+        "a concrete low-risk signal." in prompt
+    )
+
+
+def test_risky_keep_single_without_low_risk_rationale_is_rejected(
+    tmp_path: Path,
+) -> None:
+    risky_text = _risky_issue_text()
+    issue_file = tmp_path / "007-cross-domain-planning.md"
+    issue_file.write_text(risky_text, encoding="utf-8")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Cross-domain planning",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-7",
+        selected_commit="abc123",
+    )
+    ManifestPlanningStateService(manifest, issue_index, risky_text).keep_single()
+
+    planning_stage = next(
+        stage
+        for stage in pipeline_stages(include_planning=True)
+        if stage.name == "planning"
+    )
+
+    with pytest.raises(
+        ReportValidationError,
+        match="keep_single rationale is convincingly low-risk",
+    ):
+        planning_stage.runner.evaluate_report(
+            "Planned issue: Cross-domain planning\nTasks: 1\nDecision: single",
+            _planning_stage_context(
+                manifest=manifest,
+                issue_index=issue_index,
+                issue_file=issue_file,
+                issue_text=risky_text,
+                issue_title="Cross-domain planning",
+                issue_heading="# Issue 7: Cross-domain planning",
+                branch="issue-7",
+            ),
+        )
+
+
+def test_small_issue_keep_single_remains_allowed(tmp_path: Path) -> None:
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    ManifestPlanningStateService(manifest, issue_index, text).keep_single(
+        rationale="Already atomic."
+    )
+    planning_stage = next(
+        stage
+        for stage in pipeline_stages(include_planning=True)
+        if stage.name == "planning"
+    )
+
+    result = planning_stage.runner.evaluate_report(
+        "Planned issue: Plan me\nTasks: 1\nDecision: single",
+        _planning_stage_context(
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_file=issue_file,
+            issue_text=text,
+            issue_title="Plan me",
+            issue_heading="# Issue 9: Plan me",
+            branch="issue-9",
+        ),
+    )
+
+    assert cast(dict[str, object], result.parsed_report)["decision"] == "single"
+
+
+def test_retry_attempt_risky_keep_single_uses_recovery_diagnostics(
+    tmp_path: Path,
+) -> None:
+    issue_text = "\n".join(
+        [
+            "# Issue 9: Retry me",
+            "",
+            "- **Status**: Open",
+            "- **Problem**: Keep work small.",
+            "- **Acceptance criteria**:",
+            "  - [ ] First criterion.",
+            "  - [ ] Second criterion.",
+            "  - [ ] Third criterion.",
+        ]
+    )
+    issue_file = tmp_path / "009-retry-me.md"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Retry me",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-9",
+        selected_commit="abc123",
+    )
+    ManifestPlanningStateService(manifest, issue_index, issue_text).keep_single(
+        rationale="Already atomic."
+    )
+
+    planning_stage = next(
+        stage
+        for stage in pipeline_stages(include_planning=True)
+        if stage.name == "planning"
+    )
+    planning_context = _planning_stage_context(
+        manifest=manifest,
+        issue_index=issue_index,
+        issue_file=issue_file,
+        issue_text=issue_text,
+        issue_title="Retry me",
+        issue_heading="# Issue 9: Retry me",
+        branch="issue-9",
+    )
+    planning_context = replace(
+        planning_context,
+        recovery_context=StageRecoveryContext(
+            stage_name="planning",
+            prior_status="failed",
+            prior_attempt_number=2,
+            artifact_paths=(),
+            base_git_branch="main",
+            base_git_commit="abc123",
+            current_git_branch="issue-9",
+            current_git_commit="def456",
+            token_usage={
+                "input_tokens": 120,
+                "output_tokens": 80,
+                "reasoning_tokens": 30,
+                "total_tokens": 230,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+            },
+            largest_tool_output_source="read",
+        ),
+    )
+
+    with pytest.raises(
+        ReportValidationError,
+        match="keep_single rationale is convincingly low-risk",
+    ):
+        planning_stage.runner.evaluate_report(
+            "Planned issue: Retry me\nTasks: 1\nDecision: single",
+            planning_context,
+        )
 
 
 def test_resume_after_planning_restarts_interrupted_implementation(

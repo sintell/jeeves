@@ -605,6 +605,7 @@ def run_stage(
                 pre_stage_commit=pre_stage_commit,
                 post_stage_branch=post_stage_branch,
                 post_stage_commit=post_stage_commit,
+                recovery_context=recovery_context,
             )
             stage_result = stage.runner.evaluate_report(
                 result.report,

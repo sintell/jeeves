@@ -56,6 +56,7 @@ from jeeves_core.execution.prompts import (
     IMPLEMENTATION_REPORT_PREFIXES,
     PLANNING_REPORT_PREFIXES,
     REVIEW_REPORT_PREFIXES,
+    _planning_risk_context,
     build_planning_prompt,
     build_prompt,
     build_review_prompt,
@@ -155,6 +156,7 @@ class StageRunContext:
     pre_stage_commit: str
     post_stage_branch: str
     post_stage_commit: str
+    recovery_context: StageRecoveryContext | None = None
 
 
 @dataclass(frozen=True)
@@ -617,13 +619,18 @@ class PlanningStageRunner(ModelStageRunner):
         self, report_text: str, context: StageRunContext
     ) -> StageRunResult:
         result = super().evaluate_report(report_text, context)
-        group = context.manifest.issue_group_model(context.issue_index)
         group_entry = context.manifest.selected_issues[context.issue_index].get(
             "issue_group"
         )
-        planned = isinstance(group_entry, dict) and group_entry.get(
-            "planning_decision"
-        ) in {"single", "split"}
+        if not isinstance(group_entry, dict):
+            raise ReportValidationError(
+                "planning",
+                "tasks",
+                "persisted atomic tasks",
+                "missing issue group",
+            )
+        group = context.manifest.issue_group_model(context.issue_index)
+        planned = group_entry.get("planning_decision") in {"single", "split"}
         if not planned or not group.atomic_tasks:
             raise ReportValidationError(
                 "planning",
@@ -631,6 +638,31 @@ class PlanningStageRunner(ModelStageRunner):
                 "at least one persisted atomic task",
                 "empty or unplanned",
             )
+        if group_entry.get("planning_decision") == "single":
+            planning_risk = _planning_risk_context(
+                context.issue_text,
+                recovery_context=context.recovery_context,
+            )
+            if planning_risk.level != "low":
+                atomic_tasks = group_entry.get("atomic_tasks")
+                rationale = ""
+                if isinstance(atomic_tasks, list) and atomic_tasks:
+                    first_task = atomic_tasks[0]
+                    if isinstance(first_task, dict):
+                        rationale = str(first_task.get("planning_rationale") or "")
+                if not _planning_keep_single_rationale_is_convincing(
+                    rationale=rationale,
+                    risk_level=planning_risk.level,
+                ):
+                    raise ReportValidationError(
+                        "planning",
+                        "Decision",
+                        "split unless keep_single rationale is convincingly low-risk",
+                        (
+                            f"single (risk={planning_risk.level}; "
+                            f"rationale={rationale or 'missing'})"
+                        ),
+                    )
         planning_report = cast(dict[str, object], result.parsed_report)
         raw_task_count = str(planning_report.get("tasks") or "").strip()
         if int(raw_task_count) != len(group.atomic_tasks):
@@ -641,6 +673,53 @@ class PlanningStageRunner(ModelStageRunner):
                 raw_task_count,
             )
         return result
+
+
+_PLANNING_KEEP_SINGLE_LOW_RISK_PHRASES = (
+    "already atomic",
+    "already small",
+    "small cohesive",
+    "single cohesive",
+    "one cohesive",
+    "small slice",
+    "narrow slice",
+    "focused slice",
+    "one task",
+    "low risk",
+    "low-risk",
+)
+
+_PLANNING_KEEP_SINGLE_STRUCTURAL_PHRASES = (
+    "one criterion",
+    "one acceptance criterion",
+    "single file",
+    "one file",
+    "single surface",
+    "one surface",
+    "single concern",
+    "one concern",
+)
+
+
+def _planning_keep_single_rationale_is_convincing(
+    *, rationale: str, risk_level: str
+) -> bool:
+    normalized = " ".join(rationale.lower().split())
+    if not normalized:
+        return False
+    low_risk_hits = sum(
+        1 for phrase in _PLANNING_KEEP_SINGLE_LOW_RISK_PHRASES if phrase in normalized
+    )
+    structural_hits = sum(
+        1
+        for phrase in _PLANNING_KEEP_SINGLE_STRUCTURAL_PHRASES
+        if phrase in normalized
+    )
+    if risk_level == "low":
+        return True
+    if risk_level == "elevated":
+        return low_risk_hits >= 1 and structural_hits >= 1
+    return low_risk_hits >= 1 and structural_hits >= 2
 
 
 @dataclass(frozen=True)
