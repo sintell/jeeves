@@ -543,3 +543,75 @@ def test_planned_issue_snapshot_keeps_issue_locked_by_same_run(tmp_path: Path) -
     assert planned[0].ref.issue_file == issues_file.resolve()
     assert planned[0].ref.heading == "# Issue 30: Resume locked issue"
     assert planned[0].ref.title == "Resume locked issue"
+
+
+def test_planned_issue_snapshot_refreshes_new_directory_issue_during_active_run(
+    tmp_path: Path,
+) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    active_issue = write_issue(
+        issues_dir / "030-active.md",
+        """
+        # Issue 30: Active task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Active task
+        """,
+    )
+    manager = IssueLockManager(tmp_path / "locks")
+    owner = IssueLockOwner.for_run(
+        run_id="run-1",
+        artifact_path=tmp_path / "run-1-manifest.json",
+    )
+    manager.acquire(
+        issue_file=active_issue,
+        issue_title="Active task",
+        owner=owner,
+    )
+
+    initial_planned = planned_issue_snapshot(
+        IssueSourceConfig(None, issues_dir),
+        limit=5,
+        lock_manager=manager,
+        owner=owner,
+    )
+
+    assert [entry.heading for entry in initial_planned] == ["# Issue 30: Active task"]
+
+    new_issue = write_issue(
+        issues_dir / "031-new.md",
+        """
+        # Issue 31: New backlog task
+
+        - **Status**: Open
+        - **Acceptance criteria**:
+          - [ ] Pick me without restart
+        """,
+    )
+
+    refreshed_planned = planned_issue_snapshot(
+        IssueSourceConfig(None, issues_dir),
+        limit=5,
+        lock_manager=manager,
+        owner=owner,
+    )
+    selection = find_next_issue_with_lock(
+        IssueSourceConfig(None, issues_dir),
+        lock_manager=manager,
+        owner=IssueLockOwner.for_run(
+            run_id="run-2",
+            artifact_path=tmp_path / "run-2-manifest.json",
+        ),
+    )
+
+    assert [entry.heading for entry in refreshed_planned] == [
+        "# Issue 30: Active task",
+        "# Issue 31: New backlog task",
+    ]
+    assert selection is not None
+    assert selection.issue_file == new_issue
+    assert selection.text.startswith("# Issue 31: New backlog task\n")
+    assert selection.lock is not None
+    manager.release(selection.lock)

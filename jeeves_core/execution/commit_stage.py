@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 from jeeves_core.core.errors import die
 from jeeves_core.execution.finalization import issue_open_acceptance_count
 from jeeves_core.execution.git_safety import (
+    allowed_dirty_issue_paths,
+    background_issue_source_paths,
     changed_files_since_commit,
     ensure_changed_files_match,
     ensure_clean_worktree,
@@ -158,7 +160,11 @@ def build_commit_prompt(
 
 
 def _status_fingerprint(
-    repository_root: Path, cwd: Path, *, base_commit: str
+    repository_root: Path,
+    cwd: Path,
+    *,
+    base_commit: str,
+    ignored_paths: tuple[str, ...] = (),
 ) -> dict[str, object]:
     state = read_worktree_git_state(repository_root, cwd)
     return {
@@ -166,7 +172,12 @@ def _status_fingerprint(
         "head": state.commit,
         "status_entries": list(state.status_entries),
         "changed_files": list(
-            changed_files_since_commit(repository_root, cwd, base_commit=base_commit)
+            changed_files_since_commit(
+                repository_root,
+                cwd,
+                base_commit=base_commit,
+                ignored_paths=ignored_paths,
+            )
         ),
     }
 
@@ -179,6 +190,15 @@ def _write_commit_intent(
     message: str,
 ) -> Path:
     store = StageArtifactStore(dispatch_context.output_file.parent)
+    issue_entry = dispatch_context.manifest.selected_issues[
+        dispatch_context.issue_index
+    ]
+    background_issue_paths = background_issue_source_paths(
+        dispatch_context.config.issue_source,
+        repository_root=dispatch_context.manifest.repository_root,
+        cwd=dispatch_context.manifest.execution_cwd,
+        selected_paths=allowed_dirty_issue_paths(issue_entry),
+    )
     intent_path = store.write_json(
         "commit-intent.json",
         {
@@ -193,6 +213,7 @@ def _write_commit_intent(
                 dispatch_context.manifest.repository_root,
                 dispatch_context.manifest.execution_cwd,
                 base_commit=base_commit,
+                ignored_paths=background_issue_paths,
             ),
         },
         atomic=True,
@@ -245,10 +266,16 @@ def _resume_matching_head(
     message_path: Path,
 ) -> str | None:
     cwd = dispatch_context.manifest.execution_cwd
-    head = _current_commit(cwd)
     issue_entry = dispatch_context.manifest.selected_issues[
         dispatch_context.issue_index
     ]
+    background_issue_paths = background_issue_source_paths(
+        dispatch_context.config.issue_source,
+        repository_root=dispatch_context.manifest.repository_root,
+        cwd=cwd,
+        selected_paths=allowed_dirty_issue_paths(issue_entry),
+    )
+    head = _current_commit(cwd)
     task_id = str(issue_entry.get("issue_id") or dispatch_context.issue_title)
     if _head_parent(cwd) != base_commit:
         return None
@@ -272,6 +299,7 @@ def _resume_matching_head(
         dispatch_context.manifest.repository_root,
         cwd,
         when="after commit resume detection",
+        allowed_dirty_paths=background_issue_paths,
     )
     return head
 
@@ -295,18 +323,26 @@ def run_commit_stage(dispatch_context: "StageDispatchContext") -> str:
             "manifest missing base commit for commit stage",
             classification="commit_failed",
         )
+    issue_entry = manifest.selected_issues[issue_index]
+    background_issue_paths = background_issue_source_paths(
+        dispatch_context.config.issue_source,
+        repository_root=manifest.repository_root,
+        cwd=manifest.execution_cwd,
+        selected_paths=allowed_dirty_issue_paths(issue_entry),
+    )
     ensure_changed_files_match(
         manifest.repository_root,
         manifest.execution_cwd,
         base_commit=base_commit,
         expected_files=expected_files,
         when="before commit",
+        ignored_paths=background_issue_paths,
     )
     ensure_clean_worktree(
         manifest.repository_root,
         manifest.execution_cwd,
         when="before commit",
-        allowed_dirty_paths=expected_files,
+        allowed_dirty_paths=(*expected_files, *background_issue_paths),
     )
     message = build_commit_message(dispatch_context, expected_files)
     message_path = StageArtifactStore(dispatch_context.output_file.parent).write_text(
@@ -356,7 +392,12 @@ def run_commit_stage(dispatch_context: "StageDispatchContext") -> str:
         intent_path=intent_path,
         message_path=message_path,
     )
-    ensure_clean_worktree(manifest.repository_root, cwd, when="after commit")
+    ensure_clean_worktree(
+        manifest.repository_root,
+        cwd,
+        when="after commit",
+        allowed_dirty_paths=background_issue_paths,
+    )
     return f"Procedural stage completed: commit {commit_hash}"
 
 

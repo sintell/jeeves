@@ -15,6 +15,8 @@ from jeeves_core.execution.finalization import (
     issue_open_acceptance_count,
 )
 from jeeves_core.execution.git_safety import (
+    allowed_dirty_issue_paths,
+    background_issue_source_paths,
     ensure_changed_files_match,
     ensure_clean_worktree,
     owned_dirty_issue_paths,
@@ -1030,10 +1032,21 @@ def validate_resume_plan(
     implementation_changed_files = manifest.issue_implementation_changed_files(
         issue_index
     )
+    background_issue_paths = background_issue_source_paths(
+        config.issue_source,
+        repository_root=manifest.repository_root,
+        cwd=manifest.execution_cwd,
+        selected_paths=allowed_dirty_issue_paths(issue_entry),
+    )
     allowed_resume_dirty_paths = (
-        (*implementation_changed_files, *owned_dirty_issue_paths(manifest, issue_index))
+        (
+            *allowed_dirty_issue_paths(issue_entry),
+            *implementation_changed_files,
+            *owned_dirty_issue_paths(manifest, issue_index),
+            *background_issue_paths,
+        )
         if resume_state != "selected"
-        else ()
+        else (*allowed_dirty_issue_paths(issue_entry), *background_issue_paths)
     )
     if effective_post_review_action == "advance_cycle":
         allowed_resume_dirty_paths = tuple(
@@ -1041,6 +1054,7 @@ def validate_resume_plan(
                 (
                     *allowed_resume_dirty_paths,
                     *owned_dirty_issue_paths(manifest, issue_index),
+                    *background_issue_paths,
                 )
             )
         )
@@ -1081,6 +1095,7 @@ def validate_resume_plan(
             base_commit=base_commit,
             expected_files=expected_files,
             when="before resume",
+            ignored_paths=background_issue_paths,
         )
 
     if resume_state == "selected":

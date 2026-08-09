@@ -44,6 +44,8 @@ from jeeves_core.execution.finalization import (
 )
 from jeeves_core.execution.git_safety import (
     ISSUE_WORKFILE_SNAPSHOT_ARTIFACT,
+    allowed_dirty_issue_paths,
+    background_issue_source_paths,
     changed_files_since_commit,
     ensure_changed_files_match,
     ensure_clean_worktree,
@@ -732,12 +734,19 @@ def run_stage(
         ):
             base_commit = manifest.issue_base_commit(issue_index)
             if base_commit is not None:
+                issue_entry = manifest.selected_issues[issue_index]
                 manifest.record_implementation_changed_files(
                     issue_index,
                     changed_files=changed_files_since_commit(
                         manifest.repository_root,
                         manifest.execution_cwd,
                         base_commit=base_commit,
+                        ignored_paths=background_issue_source_paths(
+                            config.issue_source,
+                            repository_root=manifest.repository_root,
+                            cwd=manifest.execution_cwd,
+                            selected_paths=allowed_dirty_issue_paths(issue_entry),
+                        ),
                     ),
                     base_commit=base_commit,
                 )
@@ -1176,8 +1185,15 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             runtime=stage_context.runtime,
                         )
                         if manifest.issue_git_safety_enforced(issue_index):
+                            issue_entry = manifest.selected_issues[issue_index]
                             implementation_changed_files = (
                                 manifest.issue_implementation_changed_files(issue_index)
+                            )
+                            background_issue_paths = background_issue_source_paths(
+                                config.issue_source,
+                                repository_root=manifest.repository_root,
+                                cwd=manifest.execution_cwd,
+                                selected_paths=allowed_dirty_issue_paths(issue_entry),
                             )
                             allowed_dirty_paths = owned_dirty_issue_paths(
                                 manifest, issue_index
@@ -1188,6 +1204,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                         (
                                             *implementation_changed_files,
                                             *allowed_dirty_paths,
+                                            *background_issue_paths,
                                         )
                                     )
                                 )
@@ -1197,6 +1214,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                         (
                                             *implementation_changed_files,
                                             *allowed_dirty_paths,
+                                            *background_issue_paths,
                                         )
                                     )
                                 )
@@ -1217,6 +1235,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                             issue_index
                                         ),
                                         when=f"before {stage.name}",
+                                        ignored_paths=background_issue_paths,
                                     )
                         if stage.before_run is not None:
                             stage.before_run(

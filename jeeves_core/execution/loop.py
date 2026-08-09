@@ -41,7 +41,10 @@ from jeeves_core.execution.finalization import (
     configured_local_issue_lifecycle,
     issue_open_acceptance_count,
 )
-from jeeves_core.execution.git_safety import ensure_clean_worktree
+from jeeves_core.execution.git_safety import (
+    background_issue_source_paths,
+    ensure_clean_worktree,
+)
 from jeeves_core.execution.issue_work import IssueWorkContext, local_issue_work_context
 from jeeves_core.execution.iteration import (
     run_selected_iteration,
@@ -965,10 +968,29 @@ def run_iteration(
     except ValueError:
         enforce_git_safety = False
     if enforce_git_safety:
+        selected_issue_paths = tuple(
+            str(path)
+            for path in (
+                issue_file,
+                selected_issue_work_context.source_issue_file,
+                selected_issue_work_context.editable_workfile,
+                selected_issue_work_context.workfile_path,
+            )
+            if path is not None
+        )
         base_git_state = ensure_clean_worktree(
             manifest.repository_root,
             manifest.cwd,
             when="before task start",
+            allowed_dirty_paths=(
+                *selected_issue_paths,
+                *background_issue_source_paths(
+                    config.issue_source,
+                    repository_root=manifest.repository_root,
+                    cwd=manifest.cwd,
+                    selected_paths=selected_issue_paths,
+                ),
+            ),
         )
     else:
         base_git_state = None
@@ -1046,6 +1068,15 @@ def run_iteration(
             manifest.repository_root,
             worktree_execution.execution_cwd,
             when="before implementation start",
+            allowed_dirty_paths=(
+                *selected_issue_paths,
+                *background_issue_source_paths(
+                    config.issue_source,
+                    repository_root=manifest.repository_root,
+                    cwd=worktree_execution.execution_cwd,
+                    selected_paths=selected_issue_paths,
+                ),
+            ),
         )
     selected_branch = cast(
         str,

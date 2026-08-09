@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from jeeves_core.core.config import IssueSourceConfig
 from jeeves_core.core.errors import die
 from jeeves_core.persistence.run_manifest import RunManifest
 
@@ -89,6 +91,80 @@ def _normalize_allowed_dirty_paths(
         else:
             normalized.add(path.as_posix())
     return frozenset(normalized)
+
+
+def _resolve_path_candidates(
+    path: Path,
+    *,
+    repository_root: Path,
+    cwd: Path,
+) -> tuple[Path, ...]:
+    if path.is_absolute():
+        return (path.resolve(),)
+    candidates: list[Path] = []
+    for root in (cwd.resolve(), repository_root.resolve()):
+        candidate = (root / path).resolve()
+        if candidate not in candidates:
+            candidates.append(candidate)
+    return tuple(candidates)
+
+
+def _filter_normalized_paths(
+    paths: Iterable[str],
+    *,
+    ignored_paths: Iterable[str],
+    repository_root: Path,
+    cwd: Path,
+) -> tuple[str, ...]:
+    normalized_ignored_paths = _normalize_allowed_dirty_paths(
+        ignored_paths,
+        repository_root=repository_root,
+        cwd=cwd,
+    )
+    if not normalized_ignored_paths:
+        return tuple(paths)
+    return tuple(path for path in paths if path not in normalized_ignored_paths)
+
+
+def background_issue_source_paths(
+    issue_source: IssueSourceConfig,
+    *,
+    repository_root: Path,
+    cwd: Path,
+    selected_paths: Iterable[str | Path] = (),
+) -> tuple[str, ...]:
+    if issue_source.provider_kind != "local_dir" or issue_source.issues_dir is None:
+        return ()
+    selected_normalized_paths = _normalize_allowed_dirty_paths(
+        [str(path) for path in selected_paths],
+        repository_root=repository_root,
+        cwd=cwd,
+    )
+    visible_paths: list[str] = []
+    seen: set[str] = set()
+    for issue_dir in _resolve_path_candidates(
+        issue_source.issues_dir,
+        repository_root=repository_root,
+        cwd=cwd,
+    ):
+        if not issue_dir.is_dir():
+            continue
+        for issue_path in sorted(issue_dir.iterdir()):
+            if not issue_path.is_file() or not os.access(issue_path, os.R_OK):
+                continue
+            normalized_issue_path = _normalize_allowed_dirty_paths(
+                (str(issue_path),),
+                repository_root=repository_root,
+                cwd=cwd,
+            )
+            if normalized_issue_path & selected_normalized_paths:
+                continue
+            resolved_path = str(issue_path.resolve())
+            if resolved_path in seen:
+                continue
+            seen.add(resolved_path)
+            visible_paths.append(resolved_path)
+    return tuple(visible_paths)
 
 
 def allowed_dirty_issue_paths(issue_entry: Mapping[str, object]) -> tuple[str, ...]:
@@ -206,6 +282,7 @@ def changed_files_since_commit(
     cwd: Path,
     *,
     base_commit: str,
+    ignored_paths: Iterable[str] = (),
 ) -> tuple[str, ...]:
     if not base_commit:
         return ()
@@ -233,7 +310,18 @@ def changed_files_since_commit(
         if untracked_result.returncode == 0
         else ()
     )
-    return tuple(sorted(set((*_normalize_lines(result.stdout), *untracked_files))))
+    return tuple(
+        sorted(
+            set(
+                _filter_normalized_paths(
+                    (*_normalize_lines(result.stdout), *untracked_files),
+                    ignored_paths=ignored_paths,
+                    repository_root=repository_root,
+                    cwd=cwd,
+                )
+            )
+        )
+    )
 
 
 def ensure_changed_files_match(
@@ -243,11 +331,13 @@ def ensure_changed_files_match(
     base_commit: str,
     expected_files: tuple[str, ...],
     when: str,
+    ignored_paths: Iterable[str] = (),
 ) -> tuple[str, ...]:
     current_files = changed_files_since_commit(
         repository_root,
         cwd,
         base_commit=base_commit,
+        ignored_paths=ignored_paths,
     )
     if current_files != expected_files:
         expected_text = "\n".join(expected_files) if expected_files else "(none)"

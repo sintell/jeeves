@@ -15,7 +15,7 @@ from jeeves_core.core.config import (
 )
 from jeeves_core.core.errors import JeevesExit
 from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER
-from jeeves_core.core.reports import UsageTotals
+from jeeves_core.core.reports import ImplementationReport, UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.contexts import (
     IssueExecutionContext,
@@ -32,6 +32,7 @@ from jeeves_core.execution.loop import (
     issue_lock_manager,
     resolve_issue_work_context,
     run_iteration,
+    validate_resume_plan,
 )
 from jeeves_core.execution.resume import stage_index_by_name
 from jeeves_core.execution.worktree import (
@@ -182,6 +183,151 @@ def test_run_iteration_commits_dirty_owned_implementation_changes(
     assert issue_entry["commit_changed_files"] == ["README.md"]
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "rev-list", "--count", f"{base_commit}..HEAD") == "1"
+
+
+def test_run_iteration_ignores_background_issue_docs_keeps_selected_owned(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issues_dir = repo / "docs" / "issues"
+    issues_dir.mkdir(parents=True)
+    issue_file = issues_dir / "130-active-task.md"
+    issue_text = (
+        "# Issue 130: Keep active issue doc task-owned\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Base task complete\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    base_commit = git(repo, "rev-parse", "HEAD")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    config = Config(
+        issue_source=IssueSourceConfig(issues_file=None, issues_dir=issues_dir),
+        runtime=RuntimeConfig(iterations=1, debug=False, keep_temp=True),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+    background_issue = issues_dir / "131-background-task.md"
+
+    class BackgroundIssueBackend:
+        def __init__(self) -> None:
+            self.requests: list[AgentRequest] = []
+
+        def run(self, request: AgentRequest) -> AgentResult:
+            self.requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                (request.cwd / "README.md").write_text(
+                    "# repo\n\nactive task\n", encoding="utf-8"
+                )
+                issue_file.write_text(
+                    issue_text + "- **Results**: Active task updated own issue doc.\n",
+                    encoding="utf-8",
+                )
+                background_issue.write_text(
+                    "# Issue 131: Fresh backlog task\n"
+                    "- **Status**: Open\n"
+                    "- **Acceptance criteria**:\n"
+                    "  - [ ] Pick me next\n",
+                    encoding="utf-8",
+                )
+                report = "\n".join(
+                    [
+                        "Implemented issue: Keep active issue doc task-owned",
+                        "Branch: main",
+                        "Changed files: README.md, docs/issues/130-active-task.md",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Keep active issue doc task-owned",
+                        f"Base commit: {base_commit}",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=5),
+                elapsed_seconds=0.1,
+            )
+
+    backend = BackgroundIssueBackend()
+    previous_cwd = Path.cwd()
+    try:
+        import os
+
+        os.chdir(repo)
+        with LogWriter(tmp_path / "jeeves.log") as log:
+            assert run_iteration(
+                config,
+                log,
+                artifact_dir,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+                manifest,
+                issue_lifecycle=IssueLifecycle(),
+            )
+    finally:
+        import os
+
+        os.chdir(previous_cwd)
+
+    issue_entry = json.loads(manifest.path.read_text(encoding="utf-8"))[
+        "selected_issues"
+    ][0]
+    assert [request.report_prefixes for request in backend.requests] == [
+        ("Implemented issue",),
+        ("Reviewed issue",),
+    ]
+    assert issue_entry["implementation_changed_files"] == [
+        "README.md",
+        "docs/issues/130-active-task.md",
+    ]
+    assert issue_entry["commit_changed_files"] == [
+        "README.md",
+        "docs/issues/130-active-task.md",
+    ]
+    assert git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD") == (
+        "README.md\ndocs/issues/130-active-task.md"
+    )
+    assert git(repo, "status", "--porcelain").splitlines() == [
+        "?? docs/issues/131-background-task.md"
+    ]
+
+    manager = issue_lock_manager(repo)
+    owner = IssueLockOwner.for_run(
+        run_id="run-select-next",
+        artifact_path=tmp_path / "next-manifest.json",
+    )
+    selection = find_next_issue_for_execution(
+        config,
+        lock_manager=manager,
+        lock_owner=owner,
+        repository_root=repo,
+        manifest=manifest,
+    )
+
+    assert selection is not None
+    assert selection.issue_file == background_issue
+    assert selection.text.startswith("# Issue 131: Fresh backlog task\n")
+    assert selection.lock is not None
+    manager.release(selection.lock)
 
 
 def test_find_next_issue_for_execution_skips_manifest_completed_issue(
@@ -611,6 +757,105 @@ def test_run_iteration_refuses_dirty_worktree_before_task_start(tmp_path: Path) 
     assert "README.md" in exc_info.value.details.message
     assert " M README.md" in exc_info.value.details.message
     assert backend.called is False
+
+
+def test_validate_resume_plan_tolerates_background_issue_doc_churn(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issues_dir = repo / "docs" / "issues"
+    issues_dir.mkdir(parents=True)
+    issue_file = issues_dir / "130-resume.md"
+    issue_text = (
+        "# Issue 130: Resume with background issue docs\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Base task complete\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    base_commit = git(repo, "rev-parse", "HEAD")
+    (repo / "README.md").write_text("# repo\n\nresume change\n", encoding="utf-8")
+    background_issue = issues_dir / "131-resume-background.md"
+    background_issue.write_text(
+        "# Issue 131: Resume backlog\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Resume should tolerate me\n",
+        encoding="utf-8",
+    )
+
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Resume with background issue docs",
+        issue_heading="# Issue 130: Resume with background issue docs",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=base_commit,
+        base_branch="main",
+        base_commit=base_commit,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    manifest.selected_issues[issue_index]["implementation_branch"] = "main"
+    manifest.selected_issues[issue_index]["implementation_commit"] = base_commit
+    implementation_prompt = artifact_dir / "implementation.prompt.md"
+    implementation_output = artifact_dir / "implementation.output"
+    implementation_prompt.write_text("prompt", encoding="utf-8")
+    implementation_output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=implementation_prompt,
+        raw_output=implementation_output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text="implemented",
+        parsed_report=ImplementationReport(
+            issue_title="Resume with background issue docs",
+            branch="main",
+            changed_files="README.md",
+            quality_gates="none",
+            assumptions="none",
+            follow_up="none",
+        ),
+        usage=UsageTotals(),
+        elapsed_seconds=0.0,
+    )
+    manifest.record_issue_state(issue_index, "implementation_done")
+    manifest.record_implementation_changed_files(
+        issue_index,
+        changed_files=("README.md",),
+        base_commit=base_commit,
+    )
+
+    plan = validate_resume_plan(
+        Config(
+            issue_source=IssueSourceConfig(issues_file=None, issues_dir=issues_dir),
+            runtime=RuntimeConfig(iterations=1, debug=False, keep_temp=True),
+            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+        ),
+        manifest,
+    )
+
+    assert plan.issue_file == issue_file
+    assert plan.resume_state == "implementation_done"
 
 
 def test_advance_cycle_allows_owned_issue_file_dirty_before_next_implementation(
