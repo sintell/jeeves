@@ -574,6 +574,36 @@ def test_planning_resume_lists_updates_and_drops_existing_tasks(tmp_path: Path) 
     assert [task.title for task in group.atomic_tasks] == ["Kept title"]
 
 
+def test_planning_register_task_replaces_stale_single_task_on_split(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+
+    service.keep_single(rationale="Already atomic.")
+    registered = service.register_task(
+        title="First atomic task",
+        body="Implement first part.",
+        rationale="Split out first part.",
+        acceptance_criteria=["First part complete."],
+        order=1,
+    )
+
+    tasks = cast(list[dict[str, object]], service.list()["tasks"])
+    group = manifest.issue_group_model(issue_index)
+
+    assert [task["title"] for task in tasks] == ["First atomic task"]
+    assert tasks[0]["workfile"] == registered["workfile"]
+    assert tasks[0]["issue_file"] == registered["issue_file"]
+    assert tasks[0]["acceptance"] == [
+        {"text": "First part complete.", "checked": False}
+    ]
+    assert Path(str(registered["workfile"])).name.startswith("001-")
+    assert Path(str(registered["workfile"])) != issue_file
+    assert [task.title for task in group.atomic_tasks] == ["First atomic task"]
+    assert group.atomic_tasks[0].body_workfile_path == Path(str(registered["workfile"]))
+
+
 def test_planning_drop_task_refuses_last_task(tmp_path: Path) -> None:
     manifest, issue_index, _issue_file, text = _manifest(tmp_path)
     service = ManifestPlanningStateService(manifest, issue_index, text)

@@ -43,6 +43,14 @@ def _task_payload(task_entry: dict[str, object]) -> dict[str, object]:
         "order": task_entry.get("order"),
         "title": task_entry.get("issue_title"),
         "body": body,
+        "issue_file": task_entry.get("issue_file"),
+        "original_issue_file": task_entry.get("original_issue_file"),
+        "execution_issue_file": task_entry.get("execution_issue_file"),
+        "issue_source_ref": task_entry.get("issue_source_ref"),
+        "provider_name": task_entry.get("provider_name"),
+        "provider_issue_id": task_entry.get("provider_issue_id"),
+        "provider_issue_ref": task_entry.get("provider_issue_ref"),
+        "source_label": task_entry.get("source_label"),
         "workfile": task_entry.get("body_workfile_path"),
         "rationale": task_entry.get("planning_rationale"),
         "acceptance": task_entry.get("acceptance_criteria_items", []),
@@ -157,6 +165,7 @@ class ManifestPlanningStateService:
     ) -> dict[str, object]:
         if not title.strip() or not body.strip() or not acceptance_criteria:
             raise ValueError("task title, body, and acceptance criteria are required")
+        issue_entry = self._issue_entry()
         group = self._group_entry()
         tasks: List[dict[str, object]] = (
             [] if group.get("planning_decision") is None else self._task_entries(group)
@@ -186,6 +195,13 @@ class ManifestPlanningStateService:
                 and existing.get("issue_title") == title
             )
         ]
+        parent_task_id = str(group.get("parent_issue_id") or issue_entry["issue_id"])
+        if atomic_task_id != parent_task_id:
+            kept = [
+                existing
+                for existing in kept
+                if existing.get("atomic_task_id") != parent_task_id
+            ]
         kept.append(task)
         group["planning_decision"] = "split"
         self._manifest.replace_issue_group_atomic_tasks(self._issue_index, kept)
