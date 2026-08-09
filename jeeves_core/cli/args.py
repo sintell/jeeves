@@ -16,15 +16,18 @@ from jeeves_core.core.config import (
     JeevesConfigError,
     JiraIssueSourceConfig,
     OpenCodeConfig,
+    PullRequestProviderConfig,
     RuntimeConfig,
     WorktreeConfig,
     load_issue_source_from_json_config,
     load_opencode_from_json_config,
+    load_pull_request_provider_from_json_config,
 )
 from jeeves_core.core.errors import die
 from jeeves_core.persistence.manifest_codec import (
     deserialize_issue_source_config,
     deserialize_opencode_config,
+    deserialize_pull_request_provider_config,
 )
 from jeeves_core.persistence.run_manifest import RunManifest
 
@@ -97,6 +100,7 @@ def _stored_resume_parser(
     parser.add_argument("--issues-dir", type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--provider")
+    parser.add_argument("--pr-provider")
     parser.add_argument("--github-repo")
     parser.add_argument("--github-label", action="append", default=[])
     parser.add_argument("--github-claim-label")
@@ -305,6 +309,28 @@ def _build_issue_source_config(
     raise argparse.ArgumentError(None, "expected ISSUES_FILE")
 
 
+def _build_pull_request_provider_config(
+    args: argparse.Namespace,
+    *,
+    base_dir: Path | None,
+) -> PullRequestProviderConfig | None:
+    pr_provider_name = getattr(args, "pr_provider", None)
+    if pr_provider_name is None:
+        return None
+    config_path = args.config
+    if config_path is None:
+        raise argparse.ArgumentError(None, "--pr-provider requires --config")
+    if base_dir is not None:
+        config_path = _resolve_path_arg(str(config_path), base_dir=base_dir)
+    try:
+        return load_pull_request_provider_from_json_config(
+            config_path,
+            pr_provider_name,
+        )
+    except JeevesConfigError as error:
+        raise argparse.ArgumentError(None, str(error)) from error
+
+
 def load_quality_gate_commands(path: Path) -> tuple[str, ...]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -421,8 +447,17 @@ def _parse_config_args(
     base_dir: Path | None = None,
 ) -> Config:
     issue_source = _build_issue_source_config(args, base_dir=base_dir)
+    pull_request_provider = _build_pull_request_provider_config(
+        args,
+        base_dir=base_dir,
+    )
     runtime, opencode = _runtime_and_opencode_from_args(args, base_dir=base_dir)
-    return Config(issue_source=issue_source, runtime=runtime, opencode=opencode)
+    return Config(
+        issue_source=issue_source,
+        runtime=runtime,
+        opencode=opencode,
+        pull_request_provider=pull_request_provider,
+    )
 
 
 def load_resume_manifest(path: Path) -> RunManifest:
@@ -495,7 +530,30 @@ def config_from_resume_manifest(
     except argparse.ArgumentError as error:
         on_error(str(error))
         raise AssertionError("unreachable") from error
-    return Config(issue_source=issue_source, runtime=runtime, opencode=opencode)
+    pull_request_provider: PullRequestProviderConfig | None = None
+    if manifest.pull_request_provider_payload is not None:
+        try:
+            pull_request_provider = deserialize_pull_request_provider_config(
+                manifest.pull_request_provider_payload
+            )
+        except (AttributeError, ImportError, TypeError, ValueError) as error:
+            on_error(f"stored pull request provider cannot be restored: {error}")
+            raise AssertionError("unreachable") from error
+    elif getattr(resume_args, "pr_provider", None) is not None:
+        try:
+            pull_request_provider = _build_pull_request_provider_config(
+                resume_args,
+                base_dir=manifest.cwd,
+            )
+        except argparse.ArgumentError as error:
+            on_error(str(error))
+            raise AssertionError("unreachable") from error
+    return Config(
+        issue_source=issue_source,
+        runtime=runtime,
+        opencode=opencode,
+        pull_request_provider=pull_request_provider,
+    )
 
 
 def parse_args(argv: list[str] | None = None) -> Config:
@@ -504,7 +562,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
         usage=(
             "%(prog)s [--issues-file ISSUES_FILE] [--issues-dir ISSUES_DIR] "
             "\n"
-            "       %(prog)s --config JEEVES_JSON --provider NAME\n"
+            "       %(prog)s --config JEEVES_JSON --provider NAME "
+            "[--pr-provider NAME]\n"
             "       %(prog)s ISSUES_FILE\n"
             "       %(prog)s --resume MANIFEST_PATH"
         ),
@@ -533,6 +592,10 @@ def parse_args(argv: list[str] | None = None) -> Config:
         help="read named provider definitions from JSON config file",
     )
     parser.add_argument("--provider", help="provider name from JSON config file")
+    parser.add_argument(
+        "--pr-provider",
+        help="pull request provider name from JSON config file",
+    )
     parser.add_argument("--debug", action="store_true")
     parser.add_argument(
         "--keep-temp",
@@ -633,6 +696,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
             or args.issues_dir is not None
             or args.config is not None
             or args.provider is not None
+            or args.pr_provider is not None
             or args.paths
         ):
             parser.error(

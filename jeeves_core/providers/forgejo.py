@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.core.config import IssueSourceConfig, PullRequestProviderConfig
 from jeeves_core.issues.acceptance import AcceptanceCriterionItem
 from jeeves_core.issues.identity import IssueProviderRef
 from jeeves_core.issues.models import (
@@ -19,6 +19,11 @@ from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,
     ProviderHttpError,
+)
+from jeeves_core.providers.pull_requests import (
+    PullRequestCreateRequest,
+    PullRequestCreateResult,
+    PullRequestProviderError,
 )
 
 SYNTHETIC_ACCEPTANCE_CRITERION = "Resolve issue described by source ticket."
@@ -61,6 +66,16 @@ class SupportsForgejoJsonClient(Protocol):
     def delete_json(
         self,
         *path_segments: str,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse: ...
+
+
+class SupportsForgejoPullRequestClient(Protocol):
+    def post_json(
+        self,
+        *path_segments: str,
+        body: Any | None = None,
         bearer_token: str | None = None,
         require_auth: bool = False,
     ) -> JsonResponse: ...
@@ -449,6 +464,74 @@ class ForgejoIssueProvider:
             return ""
         body = payload.get("body")
         return body if isinstance(body, str) else ""
+
+
+class ForgejoPullRequestProvider:
+    def __init__(
+        self,
+        config: PullRequestProviderConfig,
+        *,
+        client: SupportsForgejoPullRequestClient | None = None,
+        transport: SupportsForgejoPullRequestClient | None = None,
+    ) -> None:
+        if config.kind != "forgejo" or config.repo is None or config.base_url is None:
+            raise ValueError("Forgejo pull request provider config is required")
+        self._config = config
+        self._repo = config.repo
+        self._repo_owner, self._repo_name = self._repo.split("/", 1)
+        self._token = os.environ.get(config.token_env or "FORGEJO_TOKEN")
+        self._instance_url = _normalize_instance_url(config.base_url)
+        self._client = (
+            client
+            or transport
+            or ProviderHttpClient(
+                base_url=_api_base_url(self._instance_url),
+                default_headers={
+                    "Accept": "application/json",
+                    "User-Agent": "jeeves",
+                },
+            )
+        )
+
+    def create_pull_request(
+        self, request: PullRequestCreateRequest
+    ) -> PullRequestCreateResult:
+        payload = self._client.post_json(
+            "repos",
+            self._repo_owner,
+            self._repo_name,
+            "pulls",
+            body={
+                "title": request.title,
+                "body": request.body,
+                "head": request.head_branch,
+                "base": self._config.base_branch,
+                "draft": request.draft,
+            },
+            bearer_token=self._token,
+            require_auth=True,
+        ).data
+        if not isinstance(payload, dict):
+            raise PullRequestProviderError(
+                classification="forgejo_invalid_response",
+                message="Forgejo pull request API returned non-object payload",
+            )
+        number = payload.get("number")
+        if not isinstance(number, int):
+            index = payload.get("index")
+            number = index if isinstance(index, int) else None
+        url = payload.get("html_url")
+        if not isinstance(number, int) or not isinstance(url, str) or not url:
+            raise PullRequestProviderError(
+                classification="forgejo_invalid_response",
+                message="Forgejo pull request API response is missing PR number or URL",
+            )
+        return PullRequestCreateResult(
+            number=number,
+            url=url,
+            base_branch=self._config.base_branch,
+            head_branch=request.head_branch,
+        )
 
 
 def forgejo_provider_error_message(error: ProviderHttpError) -> str:

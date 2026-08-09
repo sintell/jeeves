@@ -8,7 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jeeves_core.core.config_schema import IssueSourceConfig, OpenCodeConfig
+from jeeves_core.core.config_schema import (
+    IssueSourceConfig,
+    OpenCodeConfig,
+    PullRequestProviderConfig,
+)
 from jeeves_core.core.redaction import Redactor, build_redactor
 from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.issues.acceptance import (
@@ -36,6 +40,7 @@ from jeeves_core.persistence.manifest_codec import (
     serialize_acceptance_records,
     serialize_issue_source_config,
     serialize_opencode_config,
+    serialize_pull_request_provider_config,
 )
 from jeeves_core.persistence.stage_artifacts import StageArtifactStore
 from jeeves_core.persistence.stage_recovery_summary import (
@@ -669,6 +674,10 @@ class RunManifest:
     @property
     def opencode_payload(self) -> object | None:
         return self._data.get("opencode")
+
+    @property
+    def pull_request_provider_payload(self) -> object | None:
+        return self._data.get("pull_request_provider")
 
     @property
     def run_id(self) -> str:
@@ -1354,6 +1363,15 @@ class RunManifest:
 
     def record_issue_source_config(self, issue_source: IssueSourceConfig) -> None:
         self._data["issue_source"] = serialize_issue_source_config(issue_source)
+        self._write()
+
+    def record_pull_request_provider_config(
+        self,
+        pull_request_provider: PullRequestProviderConfig | None,
+    ) -> None:
+        self._data["pull_request_provider"] = serialize_pull_request_provider_config(
+            pull_request_provider
+        )
         self._write()
 
     def record_opencode_config(self, opencode: OpenCodeConfig) -> None:

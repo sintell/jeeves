@@ -449,6 +449,7 @@ def _run_configured_main(
         manifest.set_redactor(redactor)
         if resume_manifest is None:
             manifest.record_issue_source_config(config.issue_source)
+            manifest.record_pull_request_provider_config(config.pull_request_provider)
             manifest.record_opencode_config(config.opencode)
         issue_lifecycle = (
             _resume_issue_lifecycle(config, manifest)

@@ -5,7 +5,11 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from jeeves_core.core.config_schema import IssueSourceConfig, OpenCodeConfig
+from jeeves_core.core.config_schema import (
+    IssueSourceConfig,
+    OpenCodeConfig,
+    PullRequestProviderConfig,
+)
 from jeeves_core.issues.acceptance import (
     AcceptanceCriterionItem,
     AcceptanceCriterionRecord,
@@ -140,6 +144,64 @@ def deserialize_issue_source_config(payload: object) -> IssueSourceConfig:
     }
     issue_source_factory = cast(Any, issue_source_class)
     return cast(IssueSourceConfig, issue_source_factory(**restored_fields))
+
+
+def serialize_pull_request_provider_config(
+    pull_request_provider: PullRequestProviderConfig | None,
+) -> dict[str, object] | None:
+    if pull_request_provider is None:
+        return None
+    if not is_dataclass(pull_request_provider):
+        raise TypeError("pull request provider must be a dataclass instance")
+    return {
+        "module": type(pull_request_provider).__module__,
+        "qualname": type(pull_request_provider).__qualname__,
+        "fields": {
+            field.name: _json_safe_value(getattr(pull_request_provider, field.name))
+            for field in fields(pull_request_provider)
+        },
+    }
+
+
+def deserialize_pull_request_provider_config(
+    payload: object,
+) -> PullRequestProviderConfig | None:
+    if payload is None:
+        return None
+    if not isinstance(payload, dict):
+        raise TypeError("manifest pull request provider entry must be an object")
+    module_name = payload.get("module")
+    qualname = payload.get("qualname")
+    raw_fields = payload.get("fields")
+    if not isinstance(module_name, str) or not module_name:
+        raise TypeError(
+            "manifest pull request provider module must be a non-empty string"
+        )
+    if not isinstance(qualname, str) or not qualname:
+        raise TypeError(
+            "manifest pull request provider qualname must be a non-empty string"
+        )
+    if not isinstance(raw_fields, dict):
+        raise TypeError("manifest pull request provider fields must be an object")
+    provider_class: Any = importlib.import_module(module_name)
+    for attribute in qualname.split("."):
+        if attribute == "<locals>":
+            raise TypeError(
+                "manifest pull request provider qualname cannot contain <locals>"
+            )
+        provider_class = getattr(provider_class, attribute)
+    if not isinstance(provider_class, type) or not issubclass(
+        provider_class, PullRequestProviderConfig
+    ):
+        raise TypeError(
+            "manifest pull request provider class must be PullRequestProviderConfig"
+        )
+    restored_fields = {
+        str(field_name): _restore_json_safe_value(field_value)
+        for field_name, field_value in raw_fields.items()
+    }
+    provider_factory = cast(Any, provider_class)
+    return cast(PullRequestProviderConfig, provider_factory(**restored_fields))
 
 
 def serialize_opencode_config(opencode: OpenCodeConfig) -> dict[str, object]:

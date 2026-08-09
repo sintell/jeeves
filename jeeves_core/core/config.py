@@ -5,10 +5,12 @@ from jeeves_core.core.config_loader import (
     load_issue_source_from_json_config,
     load_jeeves_json_config,
     load_opencode_from_json_config,
+    load_pull_request_provider_from_json_config,
 )
 from jeeves_core.core.config_schema import (
     ISSUE_SOURCE_POLL_SECONDS,
     PROVIDER_REGISTRY,
+    PULL_REQUEST_PROVIDER_REGISTRY,
     BudgetConfig,
     Config,
     DisplayMode,
@@ -21,9 +23,13 @@ from jeeves_core.core.config_schema import (
     OpenCodeConfig,
     OpenCodeModelOverrides,
     ProviderKind,
+    PullRequestProviderConfig,
+    PullRequestProviderDefinition,
+    PullRequestProviderKind,
     RuntimeConfig,
     WorktreeConfig,
     provider_registry,
+    pull_request_provider_registry,
 )
 from jeeves_core.core.config_validation import (
     VALID_DISPLAY_MODES,
@@ -44,6 +50,10 @@ __all__ = [
     "JiraIssueSourceConfig",
     "OpenCodeConfig",
     "PROVIDER_REGISTRY",
+    "PULL_REQUEST_PROVIDER_REGISTRY",
+    "PullRequestProviderConfig",
+    "PullRequestProviderDefinition",
+    "PullRequestProviderKind",
     "ProviderKind",
     "RuntimeConfig",
     "VALID_DISPLAY_MODES",
@@ -51,7 +61,9 @@ __all__ = [
     "load_issue_source_from_json_config",
     "load_jeeves_json_config",
     "load_opencode_from_json_config",
+    "load_pull_request_provider_from_json_config",
     "OpenCodeModelOverrides",
+    "pull_request_provider_registry",
     "provider_registry",
     "validate_display_mode",
 ]

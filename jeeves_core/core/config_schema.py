@@ -9,6 +9,13 @@ from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
 
 DisplayMode = Literal["auto", "plain", "tui"]
 ProviderKind = Literal["local_file", "local_dir", "github", "forgejo", "jira"]
+PullRequestProviderKind = Literal[
+    "local_file",
+    "local_dir",
+    "github",
+    "forgejo",
+    "jira",
+]
 ISSUE_SOURCE_POLL_SECONDS = 1.0
 
 
@@ -60,6 +67,73 @@ class JiraIssueSourceConfig:
     bearer_token_env: str = "JIRA_BEARER_TOKEN"
     username_env: str = "JIRA_EMAIL"
     token_env: str = "JIRA_TOKEN"
+
+
+@dataclass(frozen=True)
+class PullRequestProviderDefinition:
+    kind: PullRequestProviderKind
+    label: str
+    supported: bool
+
+
+PULL_REQUEST_PROVIDER_REGISTRY: dict[
+    PullRequestProviderKind, PullRequestProviderDefinition
+] = {
+    "github": PullRequestProviderDefinition(
+        kind="github",
+        label="GitHub pull requests",
+        supported=True,
+    ),
+    "forgejo": PullRequestProviderDefinition(
+        kind="forgejo",
+        label="Forgejo pull requests",
+        supported=True,
+    ),
+    "jira": PullRequestProviderDefinition(
+        kind="jira",
+        label="JIRA",
+        supported=False,
+    ),
+    "local_file": PullRequestProviderDefinition(
+        kind="local_file",
+        label="local issue file",
+        supported=False,
+    ),
+    "local_dir": PullRequestProviderDefinition(
+        kind="local_dir",
+        label="local issue directory",
+        supported=False,
+    ),
+}
+
+
+def pull_request_provider_registry() -> (
+    dict[PullRequestProviderKind, PullRequestProviderDefinition]
+):
+    return dict(PULL_REQUEST_PROVIDER_REGISTRY)
+
+
+@dataclass(frozen=True)
+class PullRequestProviderConfig:
+    kind: PullRequestProviderKind
+    base_branch: str
+    repo: str | None = None
+    source: str | None = None
+    token_env: str | None = None
+    api_base_url: str | None = None
+    base_url: str | None = None
+
+    @property
+    def provider_definition(self) -> PullRequestProviderDefinition:
+        return PULL_REQUEST_PROVIDER_REGISTRY[self.kind]
+
+    def description(self) -> str:
+        if self.kind == "github":
+            return f"GitHub repo {self.repo} base {self.base_branch}"
+        if self.kind == "forgejo":
+            return f"Forgejo repo {self.repo} base {self.base_branch}"
+        location = self.source or self.repo or "unknown source"
+        return f"{self.provider_definition.label} base {self.base_branch} at {location}"
 
 
 @dataclass(frozen=True)
@@ -187,6 +261,9 @@ class IssueSourceConfig:
 @dataclass(frozen=True)
 class JeevesJsonConfig:
     providers: dict[str, IssueSourceConfig]
+    pull_request_providers: dict[str, PullRequestProviderConfig] = field(
+        default_factory=dict
+    )
     opencode: "OpenCodeConfig" = field(default_factory=lambda: OpenCodeConfig())
 
 
@@ -269,6 +346,7 @@ class Config:
     issue_source: IssueSourceConfig
     runtime: RuntimeConfig
     opencode: OpenCodeConfig
+    pull_request_provider: PullRequestProviderConfig | None
 
     def __init__(
         self,
@@ -297,6 +375,7 @@ class Config:
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
         opencode: OpenCodeConfig | None = None,
+        pull_request_provider: PullRequestProviderConfig | None = None,
     ) -> None:
         if issue_source is not None or runtime is not None or opencode is not None:
             if issue_source is None or runtime is None or opencode is None:
@@ -362,6 +441,7 @@ class Config:
         object.__setattr__(self, "issue_source", issue_source)
         object.__setattr__(self, "runtime", runtime)
         object.__setattr__(self, "opencode", opencode)
+        object.__setattr__(self, "pull_request_provider", pull_request_provider)
 
     @property
     def issues_file(self) -> Path | None:

@@ -1,13 +1,15 @@
 # Issue 134: Add separate pull request provider capability
 
 - **Type**: Provider architecture
-- **Status**: Open
+- **Status**: Done
 - **Blocked by**: Issue 122
 - **Problem**: Pull request creation should be decoupled from issue providers because the issue source and PR destination can be different systems, for example JIRA issues with GitHub pull requests. PR creation also must not be automatic during the normal issue loop.
 - **What to build**: Add a separate pull-request provider configuration and provider protocol that can create PRs independently of the issue provider. GitHub and Forgejo provider modules may implement the capability; providers without PR support should fail with a clear unsupported classification.
 - **Decomposition check**: This issue adds provider capability and configuration only. The explicit CLI command that generates title/body and creates a PR is a separate issue.
 - **Configuration**: Add explicit PR provider config with provider kind, repository/source, base branch, and authentication settings as needed. The config must allow `issue_provider = jira` with `pr_provider = github` or equivalent separation.
 - **Nuances**: Do not couple PR provider selection to the selected issue provider. Reuse provider HTTP clients where appropriate, but keep issue lifecycle methods and PR lifecycle methods separate. Unsupported providers should throw a typed, user-readable error rather than silently skipping PR creation.
+- **Action plan**: Restore stored pull-request provider payload from resume manifests before any current config reparse, add regression coverage for changed `jeeves.json` PR-provider entries during `--resume`, then rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added separate `pull_request_providers` config loading plus `--pr-provider` CLI selection and manifest persistence, introduced provider-neutral PR create protocol and typed unsupported errors with GitHub/Forgejo adapters, documented independent issue/PR provider setup in `README.md`, added coverage for independent selection, unsupported providers, and no automatic PR creation, passed `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`, then fixed review-note follow-up by making `--resume` restore stored pull-request provider payloads before any `jeeves.json` reparse and adding regression coverage for changed PR-provider config entries. Review notes: none.
 - **Acceptance criteria**:
   - [ ] A `PullRequestProvider` protocol or equivalent capability interface exists with a typed create request and result.
   - [ ] Runtime configuration can select a PR provider independently from the issue provider.

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from jeeves_core.core.config import IssueSourceConfig
+from jeeves_core.core.config import IssueSourceConfig, PullRequestProviderConfig
 from jeeves_core.issues.acceptance import AcceptanceCriterionItem
 from jeeves_core.issues.identity import IssueProviderRef
 from jeeves_core.issues.models import (
@@ -18,6 +18,11 @@ from jeeves_core.providers.http import (
     JsonResponse,
     ProviderHttpClient,
     ProviderHttpError,
+)
+from jeeves_core.providers.pull_requests import (
+    PullRequestCreateRequest,
+    PullRequestCreateResult,
+    PullRequestProviderError,
 )
 
 SYNTHETIC_ACCEPTANCE_CRITERION = "Resolve issue described by source ticket."
@@ -60,6 +65,16 @@ class SupportsGitHubJsonClient(Protocol):
     def delete_json(
         self,
         *path_segments: str,
+        bearer_token: str | None = None,
+        require_auth: bool = False,
+    ) -> JsonResponse: ...
+
+
+class SupportsGitHubPullRequestClient(Protocol):
+    def post_json(
+        self,
+        *path_segments: str,
+        body: Any | None = None,
         bearer_token: str | None = None,
         require_auth: bool = False,
     ) -> JsonResponse: ...
@@ -371,6 +386,70 @@ class GitHubIssueProvider:
             return ""
         body = payload.get("body")
         return body if isinstance(body, str) else ""
+
+
+class GitHubPullRequestProvider:
+    def __init__(
+        self,
+        config: PullRequestProviderConfig,
+        *,
+        client: SupportsGitHubPullRequestClient | None = None,
+        transport: SupportsGitHubPullRequestClient | None = None,
+    ) -> None:
+        if config.kind != "github" or config.repo is None:
+            raise ValueError("GitHub pull request provider config is required")
+        self._config = config
+        self._repo = config.repo
+        self._repo_owner, self._repo_name = self._repo.split("/", 1)
+        self._token = os.environ.get(config.token_env or "GITHUB_TOKEN")
+        self._client = (
+            client
+            or transport
+            or ProviderHttpClient(
+                base_url=config.api_base_url or "https://api.github.com",
+                default_headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "jeeves",
+                },
+            )
+        )
+
+    def create_pull_request(
+        self, request: PullRequestCreateRequest
+    ) -> PullRequestCreateResult:
+        payload = self._client.post_json(
+            "repos",
+            self._repo_owner,
+            self._repo_name,
+            "pulls",
+            body={
+                "title": request.title,
+                "body": request.body,
+                "head": request.head_branch,
+                "base": self._config.base_branch,
+                "draft": request.draft,
+            },
+            bearer_token=self._token,
+            require_auth=True,
+        ).data
+        if not isinstance(payload, dict):
+            raise PullRequestProviderError(
+                classification="github_invalid_response",
+                message="GitHub pull request API returned non-object payload",
+            )
+        number = payload.get("number")
+        url = payload.get("html_url")
+        if not isinstance(number, int) or not isinstance(url, str) or not url:
+            raise PullRequestProviderError(
+                classification="github_invalid_response",
+                message="GitHub pull request API response is missing PR number or URL",
+            )
+        return PullRequestCreateResult(
+            number=number,
+            url=url,
+            base_branch=self._config.base_branch,
+            head_branch=request.head_branch,
+        )
 
 
 def github_provider_error_message(error: ProviderHttpError) -> str:

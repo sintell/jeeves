@@ -5,6 +5,7 @@ from pathlib import Path
 
 from jeeves_core.core.config_schema import (
     PROVIDER_REGISTRY,
+    PULL_REQUEST_PROVIDER_REGISTRY,
     ForgejoIssueSourceConfig,
     GitHubIssueSourceConfig,
     IssueSourceConfig,
@@ -12,6 +13,7 @@ from jeeves_core.core.config_schema import (
     JiraIssueSourceConfig,
     OpenCodeConfig,
     OpenCodeModelOverrides,
+    PullRequestProviderConfig,
 )
 
 
@@ -62,6 +64,27 @@ def _optional_string(
     default: str,
 ) -> str:
     value = data.get(field_name, default)
+    if not isinstance(value, str) or not value:
+        raise _config_error(
+            path,
+            (
+                f"provider {provider_name!r} field {field_name!r} must be "
+                "a non-empty string"
+            ),
+        )
+    return value
+
+
+def _optional_nullable_string(
+    provider_name: str,
+    data: dict[str, object],
+    field_name: str,
+    *,
+    path: Path,
+) -> str | None:
+    if field_name not in data or data[field_name] is None:
+        return None
+    value = data[field_name]
     if not isinstance(value, str) or not value:
         raise _config_error(
             path,
@@ -382,6 +405,111 @@ def _issue_source_from_provider_entry(
     )
 
 
+def _pull_request_provider_from_provider_entry(
+    provider_name: str,
+    data: dict[str, object],
+    *,
+    path: Path,
+) -> PullRequestProviderConfig:
+    kind = _require_string(provider_name, data, "kind", path=path)
+    if kind == "github":
+        return PullRequestProviderConfig(
+            kind="github",
+            repo=_require_string(provider_name, data, "repo", path=path),
+            base_branch=_require_string(provider_name, data, "base_branch", path=path),
+            token_env=_optional_string(
+                provider_name,
+                data,
+                "token_env",
+                path=path,
+                default="GITHUB_TOKEN",
+            ),
+            api_base_url=_optional_string(
+                provider_name,
+                data,
+                "api_base_url",
+                path=path,
+                default="https://api.github.com",
+            ),
+        )
+    if kind == "forgejo":
+        return PullRequestProviderConfig(
+            kind="forgejo",
+            repo=_require_string(provider_name, data, "repo", path=path),
+            base_url=_require_string(provider_name, data, "base_url", path=path),
+            base_branch=_require_string(provider_name, data, "base_branch", path=path),
+            token_env=_optional_string(
+                provider_name,
+                data,
+                "token_env",
+                path=path,
+                default="FORGEJO_TOKEN",
+            ),
+        )
+    if kind == "jira":
+        return PullRequestProviderConfig(
+            kind="jira",
+            source=_require_string(provider_name, data, "source", path=path),
+            base_branch=_require_string(provider_name, data, "base_branch", path=path),
+            token_env=_optional_nullable_string(
+                provider_name,
+                data,
+                "token_env",
+                path=path,
+            ),
+            base_url=_optional_nullable_string(
+                provider_name,
+                data,
+                "base_url",
+                path=path,
+            ),
+        )
+    if kind == "local_file":
+        return PullRequestProviderConfig(
+            kind="local_file",
+            source=_require_string(provider_name, data, "source", path=path),
+            base_branch=_require_string(provider_name, data, "base_branch", path=path),
+            token_env=_optional_nullable_string(
+                provider_name,
+                data,
+                "token_env",
+                path=path,
+            ),
+            base_url=_optional_nullable_string(
+                provider_name,
+                data,
+                "base_url",
+                path=path,
+            ),
+        )
+    if kind == "local_dir":
+        return PullRequestProviderConfig(
+            kind="local_dir",
+            source=_require_string(provider_name, data, "source", path=path),
+            base_branch=_require_string(provider_name, data, "base_branch", path=path),
+            token_env=_optional_nullable_string(
+                provider_name,
+                data,
+                "token_env",
+                path=path,
+            ),
+            base_url=_optional_nullable_string(
+                provider_name,
+                data,
+                "base_url",
+                path=path,
+            ),
+        )
+    expected = ", ".join(sorted(PULL_REQUEST_PROVIDER_REGISTRY))
+    raise _config_error(
+        path,
+        (
+            f"pull_request_provider {provider_name!r} kind {kind!r} is invalid; "
+            f"expected one of {expected}"
+        ),
+    )
+
+
 def load_jeeves_json_config(path: Path) -> JeevesJsonConfig:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -407,6 +535,11 @@ def load_jeeves_json_config(path: Path) -> JeevesJsonConfig:
     )
     if not providers:
         raise _config_error(path, "config field 'providers' must not be empty")
+    pull_request_providers = _require_object(
+        data.get("pull_request_providers", {}),
+        path=path,
+        context="config field 'pull_request_providers'",
+    )
 
     resolved: dict[str, IssueSourceConfig] = {}
     for provider_name, provider_value in providers.items():
@@ -422,8 +555,28 @@ def load_jeeves_json_config(path: Path) -> JeevesJsonConfig:
             provider_data,
             path=path,
         )
+    resolved_pull_request_providers: dict[str, PullRequestProviderConfig] = {}
+    for provider_name, provider_value in pull_request_providers.items():
+        if not provider_name:
+            raise _config_error(
+                path,
+                "pull request provider names must be non-empty strings",
+            )
+        provider_data = _require_object(
+            provider_value,
+            path=path,
+            context=f"pull_request_provider {provider_name!r}",
+        )
+        resolved_pull_request_providers[provider_name] = (
+            _pull_request_provider_from_provider_entry(
+                provider_name,
+                provider_data,
+                path=path,
+            )
+        )
     return JeevesJsonConfig(
         providers=resolved,
+        pull_request_providers=resolved_pull_request_providers,
         opencode=_load_opencode_config(data, path=path),
     )
 
@@ -445,3 +598,19 @@ def load_issue_source_from_json_config(
 
 def load_opencode_from_json_config(config_path: Path) -> OpenCodeConfig:
     return load_jeeves_json_config(config_path).opencode
+
+
+def load_pull_request_provider_from_json_config(
+    config_path: Path,
+    provider_name: str,
+) -> PullRequestProviderConfig:
+    config = load_jeeves_json_config(config_path)
+    try:
+        return config.pull_request_providers[provider_name]
+    except KeyError as error:
+        available = ", ".join(sorted(config.pull_request_providers)) or "none"
+        raise _config_error(
+            config_path,
+            "unknown pull request provider "
+            f"{provider_name!r}; available pull request providers: {available}",
+        ) from error

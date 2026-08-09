@@ -53,7 +53,7 @@ Named providers from `jeeves.json`:
 ./jeeves.py --config jeeves.json --provider local-docs
 ./jeeves.py --config jeeves.json --provider github-ready
 ./jeeves.py --config jeeves.json --provider forgejo-ready
-./jeeves.py --config jeeves.json --provider jira-ready
+./jeeves.py --config jeeves.json --provider jira-ready --pr-provider github-prs
 ```
 
 Example config:
@@ -89,12 +89,29 @@ Example config:
       "publish_result": true,
       "bearer_token_env": "JIRA_BEARER_TOKEN"
     }
+  },
+  "pull_request_providers": {
+    "github-prs": {
+      "kind": "github",
+      "repo": "owner/repo",
+      "base_branch": "main",
+      "token_env": "GITHUB_TOKEN"
+    },
+    "forgejo-prs": {
+      "kind": "forgejo",
+      "base_url": "https://forgejo.example.com",
+      "repo": "owner/repo",
+      "base_branch": "main",
+      "token_env": "FORGEJO_TOKEN"
+    }
   }
 }
 ```
 
 Provider config controls issue selection, optional final result publication,
 and remote label lifecycle. It does not imply editing remote issue bodies.
+Pull request provider config is separate and optional. Normal issue loop never
+creates PRs automatically.
 
 Provider notes:
 
@@ -112,6 +129,7 @@ Common options:
 
 - `--model MODEL` to choose opencode model.
 - `--config PATH --provider NAME` to select one named provider definition.
+- `--config PATH --provider NAME --pr-provider NAME` to also select independent pull request destination config.
 - `--max-issue-cycles N` to cap full implementation/review passes for one issue. First pass is cycle `1`.
 - `--no-planning` to skip the planning stage and start each issue at implementation. Jeeves now refuses large risky issues in this mode unless you also pass `--allow-large-no-planning`.
 - Recommended token-safer shape for bigger work: leave planning enabled and run repo checks with `./jeeves.py --issues-file docs/issues/... --quality-gate "poetry run ruff check ." --quality-gate "poetry run mypy" --quality-gate "poetry run pytest"`.

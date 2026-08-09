@@ -39,6 +39,7 @@ from jeeves_core.core.config import (
     JiraIssueSourceConfig,
     OpenCodeConfig,
     OpenCodeModelOverrides,
+    PullRequestProviderConfig,
     RuntimeConfig,
 )
 from jeeves_core.core.errors import (
@@ -906,6 +907,59 @@ def test_parse_args_supports_config_provider_form(tmp_path: Path) -> None:
         model_overrides=OpenCodeModelOverrides(
             implementation="openai/gpt-5.4-mini"
         ),
+    )
+    assert config.pull_request_provider is None
+
+
+def test_parse_args_supports_independent_pull_request_provider_from_config(
+    tmp_path: Path,
+) -> None:
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "jira-main": {
+                    "kind": "jira",
+                    "base_url": "https://jira.example.com",
+                    "jql": "project = APP AND status = 'Ready'",
+                }
+            },
+            "pull_request_providers": {
+                "github-prs": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "base_branch": "main",
+                    "token_env": "ACME_GITHUB_TOKEN",
+                }
+            },
+        },
+    )
+
+    config = parse_args(
+        [
+            "--config",
+            str(config_path),
+            "--provider",
+            "jira-main",
+            "--pr-provider",
+            "github-prs",
+        ]
+    )
+
+    assert config.issue_source == IssueSourceConfig(
+        issues_file=None,
+        issues_dir=None,
+        jira=JiraIssueSourceConfig(
+            base_url="https://jira.example.com",
+            jql="project = APP AND status = 'Ready'",
+        ),
+    )
+    assert config.pull_request_provider == PullRequestProviderConfig(
+        kind="github",
+        repo="acme/widgets",
+        base_branch="main",
+        token_env="ACME_GITHUB_TOKEN",
+        api_base_url="https://api.github.com",
     )
 
 
@@ -13332,6 +13386,96 @@ def test_resume_manifest_keeps_issue_source_auth_unredacted_for_resume(
 
     assert isinstance(restored_config.issue_source, ResumableIssueSourceConfig)
     assert restored_config.issue_source.provider_token == "TOPSECRET-42"
+
+
+def test_resume_manifest_restores_stored_pull_request_provider_before_reparsing_config(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "089-issue.md"
+    issue_file.write_text(
+        "# Issue 89: Add remote label claim lifecycle\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    config_path = write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "jira-source": {
+                    "kind": "jira",
+                    "base_url": "https://jira.example.com",
+                    "jql": "project = JEEVES",
+                }
+            },
+            "pull_request_providers": {
+                "github-pr": {
+                    "kind": "github",
+                    "repo": "acme/widgets",
+                    "base_branch": "main",
+                    "token_env": "GITHUB_TOKEN",
+                }
+            },
+            "opencode": {"model": "openai/gpt-5.4"},
+        },
+    )
+    manifest = RunManifest(
+        tmp_path,
+        cwd=tmp_path,
+        command_line_inputs=[
+            "--config",
+            str(config_path),
+            "--provider",
+            "jira-source",
+            "--pr-provider",
+            "github-pr",
+        ],
+        repository_root=tmp_path,
+    )
+    manifest.record_issue_source_config(
+        ResumableIssueSourceConfig(
+            issues_file=issue_file,
+            issues_dir=None,
+            provider_token="TOPSECRET-42",
+        )
+    )
+    manifest.record_pull_request_provider_config(
+        PullRequestProviderConfig(
+            kind="github",
+            repo="acme/widgets",
+            base_branch="main",
+            token_env="GITHUB_TOKEN",
+        )
+    )
+    write_provider_config(
+        tmp_path,
+        {
+            "providers": {
+                "jira-source": {
+                    "kind": "jira",
+                    "base_url": "https://jira.example.com",
+                    "jql": "project = JEEVES",
+                }
+            },
+            "pull_request_providers": {},
+            "opencode": {"model": "openai/gpt-5.4"},
+        },
+    )
+
+    restored_config = cli_module._config_from_resume_manifest(
+        RunManifest.load(manifest.path),
+        resume_manifest=manifest.path,
+        dry_run=False,
+        dry_run_artifact_dir=None,
+        on_error=lambda message: pytest.fail(message),
+    )
+
+    assert isinstance(restored_config.issue_source, ResumableIssueSourceConfig)
+    assert restored_config.issue_source.provider_token == "TOPSECRET-42"
+    assert restored_config.pull_request_provider == PullRequestProviderConfig(
+        kind="github",
+        repo="acme/widgets",
+        base_branch="main",
+        token_env="GITHUB_TOKEN",
+    )
 
 
 def test_main_resume_keeps_issue_source_auth_when_rehydrating_lifecycle(
