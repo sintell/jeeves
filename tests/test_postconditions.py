@@ -15,6 +15,7 @@ from jeeves_core.core.config import (
     RuntimeConfig,
 )
 from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
+from jeeves_core.core.errors import JeevesExit
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.loop import run_iteration
 from jeeves_core.execution.postconditions import (
@@ -106,6 +107,41 @@ def test_validate_implementation_postconditions_allows_detached_head_branch_look
         "passed",
     ]
     assert results[0].category == "reported_branch_exists"
+
+
+def test_validate_implementation_postconditions_normalizes_reported_branch_wrappers(
+    tmp_path: Path,
+) -> None:
+    repo = init_repo(tmp_path)
+    issue_file = repo / "029-issue.md"
+    issue_text = "# Issue 29: Normalize report branch\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "029-issue.md")
+    git(repo, "commit", "-m", "chore: seed issue")
+
+    current_branch = git(repo, "branch", "--show-current")
+    results = validate_implementation_postconditions(
+        ImplementationReport(
+            issue_title="Normalize report branch",
+            branch=f"`{current_branch}`",
+            changed_files="029-issue.md",
+            quality_gates="none",
+            assumptions="none",
+            follow_up="none",
+        ),
+        repository_root=repo,
+        issue_file=issue_file,
+        issue_heading="# Issue 29: Normalize report branch",
+        original_issue_text=issue_text,
+        current_branch=f"`{current_branch}`",
+    )
+
+    assert [result.status for result in results] == [
+        "passed",
+        "passed",
+        "observed",
+    ]
+    assert results[0].category == "reported_branch_matches_current_branch"
 
 
 def test_validate_review_postconditions_rejects_review_commit_mismatch(
@@ -225,6 +261,7 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
     config = make_config(issue_file)
+    expected_branch = git(repo, "branch", "--show-current")
 
     base_commit = git(repo, "rev-parse", "HEAD")
 
@@ -294,6 +331,76 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
     assert "Postcondition validation: stage=implementation status=passed" in log_text
     assert "Postcondition validation: stage=review status=passed" in log_text
+
+
+def test_run_iteration_records_parsed_report_on_postcondition_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = init_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    issue_file = repo / "029-issue.md"
+    issue_text = "# Issue 29: Keep parsed report on failure\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "029-issue.md")
+    git(repo, "commit", "-m", "chore: seed issue")
+    config = make_config(issue_file)
+    expected_branch = git(repo, "branch", "--show-current")
+
+    class InvalidBranchBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            if request.report_prefixes == ("Implemented issue",):
+                issue_file.write_text("No matching issue section remains.\n", encoding="utf-8")
+                report = "\n".join(
+                    [
+                        "Implemented issue: Keep parsed report on failure",
+                        f"Branch: {expected_branch}",
+                        "Changed files: docs touched",
+                        "Quality gates: none",
+                        "Assumptions: none",
+                        "Follow-up: none",
+                    ]
+                )
+            else:
+                report = "\n".join(
+                    [
+                        "Reviewed issue: Keep parsed report on failure",
+                        "Base commit: definitely-not-real",
+                        "Findings: none",
+                        "Review notes: none",
+                    ]
+                )
+            return AgentResult(
+                returncode=0,
+                report=report,
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+
+    with pytest.raises(JeevesExit):
+        with LogWriter(tmp_path / "jeeves.log") as log:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                InvalidBranchBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    implementation_stage = issue_entry["stages"][0]
+
+    assert issue_entry["failure_category"] == "validation_failed"
+    assert implementation_stage["status"] == "failed"
+    assert implementation_stage["parsed_report"]["issue_title"] == (
+        "Keep parsed report on failure"
+    )
+    assert implementation_stage["parsed_report"]["branch"] == (
+        expected_branch
+    )
 
 
 def test_run_iteration_allows_implementation_without_issue_section_changes(

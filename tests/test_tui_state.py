@@ -997,6 +997,7 @@ def test_hydrate_from_manifest_restores_resumed_task_without_duplicate_cards() -
     assert task.acceptance_completed == 5
     assert task.acceptance_total == 15
     assert task.implementation_report_text is not None
+    assert task.current_llm_response_text == task.implementation_report_text
     assert task.usage_totals.total_tokens == 7
     assert task.stages[0].artifact_paths == (
         artifact_dir / "iteration-001-implement.prompt.md",

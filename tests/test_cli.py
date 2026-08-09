@@ -4301,7 +4301,7 @@ def test_validate_resume_plan_refuses_manual_issue_file_dirty_for_review_follow_
     with pytest.raises(JeevesExit) as excinfo:
         loop_module.validate_resume_plan(config, manifest)
 
-    assert excinfo.value.details.classification == "dirty_worktree"
+    assert excinfo.value.details.classification == "unexpected_worktree_changes"
     assert issue_file.name in excinfo.value.details.message
 
 

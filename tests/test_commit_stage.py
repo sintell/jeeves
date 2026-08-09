@@ -175,10 +175,15 @@ def start_commit_stage(
 
 
 def dispatch_context(
-    manifest: RunManifest, issue_index: int, issue_file: Path, output_file: Path
+    manifest: RunManifest,
+    issue_index: int,
+    issue_file: Path,
+    output_file: Path,
+    *,
+    config: Config | None = None,
 ) -> StageDispatchContext:
     return StageDispatchContext(
-        config=make_config(issue_file),
+        config=make_config(issue_file) if config is None else config,
         log=LogWriter(output_file.parent / "jeeves.log"),
         tmp_dir=manifest.artifact_dir,
         issue_work_context=local_issue_work_context(issue_file),
@@ -288,6 +293,91 @@ def test_commit_stage_refuses_unrelated_dirty_change(tmp_path: Path) -> None:
     assert exc_info.value.details.classification == "unexpected_worktree_changes"
     assert "UNRELATED.md" in exc_info.value.details.message
     assert git(repo, "rev-parse", "HEAD") == base_commit
+
+
+def test_commit_stage_ignores_background_issue_doc_changes(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    issues_dir = repo / "docs" / "issues"
+    issues_dir.mkdir(parents=True)
+    issue_file = issues_dir / "130-commit.md"
+    issue_text = (
+        "# Issue 130: Add automatic commit stage after clean review\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Base task complete\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    git(repo, "add", "docs/issues")
+    git(repo, "commit", "-m", "add issue")
+    base_commit = git(repo, "rev-parse", "HEAD")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(
+        artifact_dir,
+        cwd=repo,
+        execution_cwd=repo,
+        command_line_inputs=[],
+        repository_root=repo,
+    )
+    parsed_issue = parse_issue_text(issue_text)
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Add automatic commit stage after clean review",
+        issue_heading="# Issue 130: Add automatic commit stage after clean review",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="main",
+        selected_commit=base_commit,
+        base_branch="main",
+        base_commit=base_commit,
+        acceptance_criteria_items=parsed_issue.acceptance_criteria_items,
+        acceptance_issue_status=parsed_issue.status,
+    )
+    record_completed_prior_stages(manifest, issue_index, artifact_dir, base_commit)
+
+    background_issue = issues_dir / "131-background-task.md"
+    background_issue.write_text(
+        "# Issue 131: Backlog task\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    (repo / "README.md").write_text(
+        "# repo\n\ncommit stage with background\n", encoding="utf-8"
+    )
+    output_file = start_commit_stage(manifest, issue_index, artifact_dir)
+    stage_config = Config(
+        issue_source=IssueSourceConfig(issues_file=None, issues_dir=issues_dir),
+        runtime=RuntimeConfig(iterations=1, keep_temp=True),
+        opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+    )
+
+    report = run_commit_stage(
+        dispatch_context(
+            manifest,
+            issue_index,
+            issue_file,
+            output_file,
+            config=stage_config,
+        )
+    )
+
+    commit_hash = git(repo, "rev-parse", "HEAD")
+    assert report.startswith("Procedural stage completed: commit ")
+    assert report.endswith(commit_hash)
+    assert (
+        git(repo, "status", "--porcelain").strip()
+        == "?? docs/issues/131-background-task.md"
+    )
+    assert (
+        git(
+            repo,
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "HEAD",
+        )
+        == "README.md"
+    )
 
 
 def test_commit_stage_resume_records_existing_head_commit(tmp_path: Path) -> None:

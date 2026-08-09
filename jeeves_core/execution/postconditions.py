@@ -44,6 +44,10 @@ def git_branch_exists(repository_root: Path, branch: str) -> bool:
     return result.returncode == 0
 
 
+def _normalize_branch_name(branch: str) -> str:
+    return branch.strip().strip("`")
+
+
 def validate_implementation_postconditions(
     report: ImplementationReport,
     *,
@@ -55,8 +59,11 @@ def validate_implementation_postconditions(
 ) -> list[PostconditionResult]:
     results: list[PostconditionResult] = []
 
-    if current_branch.strip():
-        if report.branch.strip() == current_branch.strip():
+    reported_branch = _normalize_branch_name(report.branch)
+    normalized_current_branch = _normalize_branch_name(current_branch)
+
+    if normalized_current_branch:
+        if reported_branch == normalized_current_branch:
             results.append(
                 _result(
                     stage="implementation",
@@ -64,7 +71,7 @@ def validate_implementation_postconditions(
                     category="reported_branch_matches_current_branch",
                     message=(
                         "reported branch matches current branch: "
-                        f"{report.branch.strip()}"
+                        f"{reported_branch}"
                     ),
                 )
             )
@@ -76,18 +83,18 @@ def validate_implementation_postconditions(
                     category="reported_branch_mismatch",
                     message=(
                         "reported branch does not match current branch: "
-                        f"reported {report.branch.strip()!r}, current "
-                        f"{current_branch.strip()!r}"
+                        f"reported {reported_branch!r}, current "
+                        f"{normalized_current_branch!r}"
                     ),
                 )
             )
-    elif git_branch_exists(repository_root, report.branch.strip()):
+    elif git_branch_exists(repository_root, reported_branch):
         results.append(
             _result(
                 stage="implementation",
                 status="passed",
                 category="reported_branch_exists",
-                message=f"reported branch exists: {report.branch.strip()}",
+                message=f"reported branch exists: {reported_branch}",
             )
         )
     else:
@@ -98,7 +105,7 @@ def validate_implementation_postconditions(
                 category="reported_branch_missing",
                 message=(
                     "reported branch does not exist while HEAD is detached: "
-                    f"{report.branch.strip()!r}"
+                    f"{reported_branch!r}"
                 ),
             )
         )

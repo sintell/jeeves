@@ -868,6 +868,7 @@ class TuiSessionStateStore:
         ]
 
     def _capture_report_text(self, task: TuiTaskState, message: str) -> None:
+        task.current_llm_response_text = message
         implementation_report = extract_report_block(
             message, IMPLEMENTATION_REPORT_PREFIXES
         )

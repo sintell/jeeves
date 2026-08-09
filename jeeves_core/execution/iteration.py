@@ -464,6 +464,7 @@ def run_stage(
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
             )
+        parsed_report: object | None = None
         if result.returncode != 0:
             details = failure_details(
                 classification="backend_run_failed",
@@ -482,7 +483,7 @@ def run_stage(
                 status="failed",
                 returncode=result.returncode,
                 final_report_text=result.report,
-                parsed_report=None,
+                parsed_report=parsed_report,
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
                 failure_category=details.classification,
@@ -670,7 +671,7 @@ def run_stage(
                 status="failed",
                 returncode=result.returncode,
                 final_report_text=result.report,
-                parsed_report=None,
+                parsed_report=parsed_report,
                 usage=result.usage,
                 elapsed_seconds=result.elapsed_seconds,
                 failure_category=details.classification,
