@@ -298,6 +298,50 @@ class RunManifest:
             group_entry = self._migrate_issue_entry_to_group(issue_entry)
         return group_entry
 
+    @staticmethod
+    def _stage_is_parent_scoped(stage_name: str) -> bool:
+        return stage_name == "planning"
+
+    def current_issue_is_atomic_task(self, issue_index: int) -> bool:
+        group_entry = self._issue_group_entry(issue_index)
+        current_atomic_task_id = group_entry.get("current_atomic_task_id")
+        parent_issue_id = group_entry.get("parent_issue_id")
+        return (
+            isinstance(current_atomic_task_id, str)
+            and isinstance(parent_issue_id, str)
+            and bool(current_atomic_task_id)
+            and bool(parent_issue_id)
+            and current_atomic_task_id != parent_issue_id
+        )
+
+    def _parent_stage_entries(self, issue_index: int) -> list[dict[str, object]]:
+        group_entry = self._issue_group_entry(issue_index)
+        parent_stages = group_entry.setdefault("parent_stages", [])
+        if not isinstance(parent_stages, list):
+            raise TypeError("manifest issue group parent_stages must be a list")
+        return parent_stages  # type: ignore[return-value]
+
+    def _stage_entries_for_stage(
+        self, issue_index: int, stage_name: str
+    ) -> list[dict[str, object]]:
+        if self._stage_is_parent_scoped(stage_name):
+            return self._parent_stage_entries(issue_index)
+        return self._stage_entries(issue_index)
+
+    def _parent_budget_checks(self, issue_index: int) -> list[dict[str, object]]:
+        group_entry = self._issue_group_entry(issue_index)
+        budget_checks = group_entry.setdefault("parent_budget_checks", [])
+        if not isinstance(budget_checks, list):
+            raise TypeError("manifest issue group parent_budget_checks must be a list")
+        return budget_checks  # type: ignore[return-value]
+
+    def _parent_status_history(self, issue_index: int) -> list[dict[str, object]]:
+        group_entry = self._issue_group_entry(issue_index)
+        status_history = group_entry.setdefault("parent_status_history", [])
+        if not isinstance(status_history, list):
+            raise TypeError("manifest issue group parent_status_history must be a list")
+        return status_history  # type: ignore[return-value]
+
     def _group_task_entries(self, issue_index: int) -> list[dict[str, object]]:
         group_entry = self._issue_group_entry(issue_index)
         atomic_tasks = group_entry.get("atomic_tasks")
@@ -605,13 +649,23 @@ class RunManifest:
         self._write()
         return str(next_task.get("issue_title") or next_task_id)
 
-    def _issue_context(self, issue_index: int | None) -> tuple[int | None, str | None]:
+    def _issue_context(
+        self, issue_index: int | None, stage_name: str | None = None
+    ) -> tuple[int | None, str | None]:
         if issue_index is None:
             return None, None
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
+        if self._stage_is_parent_scoped(stage_name or ""):
+            group_entry = self._issue_group_entry(issue_index)
+            issue_title = group_entry.get("parent_issue_title") or issue_entry.get(
+                "issue_title"
+            )
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            issue_title = task_entry.get("issue_title") or issue_entry.get(
+                "issue_title"
+            )
         iteration_number = issue_entry.get("iteration_number")
-        issue_title = task_entry.get("issue_title") or issue_entry.get("issue_title")
         return (
             iteration_number if isinstance(iteration_number, int) else None,
             issue_title if isinstance(issue_title, str) else None,
@@ -690,7 +744,22 @@ class RunManifest:
         return self._issues()[issue_index]
 
     def pipeline_cursor(self, issue_index: int) -> PersistedPipelineCursor | None:
-        payload = self._task_entry(issue_index).get("pipeline_cursor")
+        task_payload = self._task_entry(issue_index).get("pipeline_cursor")
+        group_entry = self._issue_group_entry(issue_index)
+        parent_payload = group_entry.get("parent_pipeline_cursor")
+        payload = task_payload
+        parent_planning_cursor = (
+            isinstance(parent_payload, dict)
+            and parent_payload.get("stage_name") == "planning"
+        )
+        if parent_planning_cursor and (
+            not isinstance(payload, dict)
+            or (
+                payload.get("stage_name") == "selection"
+                and not self.current_issue_is_atomic_task(issue_index)
+            )
+        ):
+            payload = parent_payload
         if not isinstance(payload, dict):
             return None
         issue_id = payload.get("issue_id")
@@ -734,14 +803,21 @@ class RunManifest:
         cycle_number: int,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
         issue_group = issue_entry.get("issue_group")
         if not isinstance(issue_group, dict):
             raise TypeError("manifest selected issue is missing issue group metadata")
         issue_id = issue_entry.get("issue_id")
         group_id = issue_group.get("group_id")
-        atomic_task_id = task_entry.get("atomic_task_id")
-        issue_file = task_entry.get("issue_file")
+        parent_scoped = self._stage_is_parent_scoped(stage_name)
+        if parent_scoped:
+            atomic_task_id = issue_group.get("parent_issue_id") or issue_id
+            issue_file = issue_group.get("parent_issue_file") or issue_entry.get(
+                "issue_file"
+            )
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            atomic_task_id = task_entry.get("atomic_task_id")
+            issue_file = task_entry.get("issue_file")
         if not isinstance(issue_id, str) or not issue_id:
             raise TypeError(
                 "manifest selected issue is missing issue identity metadata"
@@ -752,7 +828,7 @@ class RunManifest:
             )
         if not isinstance(atomic_task_id, str) or not atomic_task_id:
             raise TypeError("manifest selected issue is missing task identity metadata")
-        task_entry["pipeline_cursor"] = {
+        cursor_payload = {
             "issue_id": issue_id,
             "group_id": group_id,
             "atomic_task_id": atomic_task_id,
@@ -764,7 +840,11 @@ class RunManifest:
             "status": status,
             "attempt_number": attempt_number,
         }
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        if parent_scoped:
+            issue_group["parent_pipeline_cursor"] = cursor_payload
+        else:
+            task_entry["pipeline_cursor"] = cursor_payload
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
         self._write()
 
     def _stage_entries(self, issue_index: int) -> list[dict[str, object]]:
@@ -778,7 +858,8 @@ class RunManifest:
         return quality_gates
 
     def _stage_entry(self, issue_index: int, stage_name: str) -> dict[str, object]:
-        for stage_entry in reversed(self._stage_entries(issue_index)):
+        stage_entries = self._stage_entries_for_stage(issue_index, stage_name)
+        for stage_entry in reversed(stage_entries):
             if stage_entry["stage_name"] == stage_name:
                 return stage_entry
         raise KeyError(stage_name)
@@ -786,7 +867,8 @@ class RunManifest:
     def latest_stage_entry_for_cycle(
         self, issue_index: int, stage_name: str, cycle_number: int
     ) -> dict[str, object] | None:
-        for stage_entry in reversed(self._stage_entries(issue_index)):
+        stage_entries = self._stage_entries_for_stage(issue_index, stage_name)
+        for stage_entry in reversed(stage_entries):
             if (
                 stage_entry["stage_name"] == stage_name
                 and stage_entry.get("cycle_number") == cycle_number
@@ -957,7 +1039,7 @@ class RunManifest:
     def stage_attempt_count(self, issue_index: int, stage_name: str) -> int:
         return sum(
             1
-            for stage_entry in self._stage_entries(issue_index)
+            for stage_entry in self._stage_entries_for_stage(issue_index, stage_name)
             if stage_entry["stage_name"] == stage_name
         )
 
@@ -1129,6 +1211,21 @@ class RunManifest:
             "parent_provider_issue_id": provider_issue_id,
             "parent_provider_issue_ref": provider_issue_ref,
             "parent_source_url": source_url,
+            "parent_current_state": initial_state,
+            "parent_final_state": None,
+            "parent_status_history": list(status_history),
+            "parent_pipeline_cursor": {
+                "issue_id": issue_id,
+                "group_id": issue_id,
+                "atomic_task_id": issue_id,
+                "issue_file": self._relative_path(issue_file),
+                "cycle_number": 1,
+                "stage_name": "selection",
+                "status": "selected",
+                "attempt_number": 0,
+            },
+            "parent_budget_checks": [],
+            "parent_stages": [],
             "current_atomic_task_id": issue_id,
             "atomic_tasks": [atomic_task_entry],
         }
@@ -1325,7 +1422,7 @@ class RunManifest:
         issue_index: int | None = None,
         stage_name: str | None = None,
     ) -> None:
-        iteration_number, issue_title = self._issue_context(issue_index)
+        iteration_number, issue_title = self._issue_context(issue_index, stage_name)
         self._timeline.write_event(
             run_id=self.run_id,
             event_type=event_type,
@@ -1405,13 +1502,22 @@ class RunManifest:
         )
         self._write()
 
-    def record_issue_state(self, issue_index: int, state: str) -> None:
+    def record_issue_state(
+        self, issue_index: int, state: str, *, stage_name: str | None = None
+    ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
-        task_entry["current_state"] = state
-        status_history = task_entry.setdefault("status_history", [])
-        if not isinstance(status_history, list):
-            raise TypeError("manifest issue status_history must be a list")
+        parent_scoped = stage_name == "planning" or state.startswith("planning_")
+        if parent_scoped:
+            group_entry = self._issue_group_entry(issue_index)
+            group_entry["parent_current_state"] = state
+            status_history = self._parent_status_history(issue_index)
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            task_entry["current_state"] = state
+            status_history_value = task_entry.setdefault("status_history", [])
+            if not isinstance(status_history_value, list):
+                raise TypeError("manifest issue status_history must be a list")
+            status_history = cast(list[dict[str, object]], status_history_value)
         status_history.append(
             {
                 "state": state,
@@ -1419,21 +1525,26 @@ class RunManifest:
                 "recorded_at": _utc_now(),
             }
         )
-        if state in {
+        final_state = state if state in {
             "review_skipped",
             "review_done",
             "commit_done",
             "failed",
             "interrupted",
-        }:
-            task_entry["final_state"] = state
+        } else None
+        if parent_scoped:
+            group_entry["parent_final_state"] = final_state
+            issue_entry["current_state"] = state
+            issue_entry["final_state"] = final_state
+            issue_entry["status_history"] = list(status_history)
         else:
-            task_entry["final_state"] = None
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+            task_entry["final_state"] = final_state
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="issue_state",
             payload={"state": state},
             issue_index=issue_index,
+            stage_name=stage_name,
         )
         self._write()
 
@@ -1537,12 +1648,20 @@ class RunManifest:
         *,
         failure_category: str | None,
         failure_message: str | None,
+        stage_name: str | None = None,
     ) -> None:
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
-        task_entry["failure_category"] = failure_category
-        task_entry["failure_message"] = failure_message
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        if self._stage_is_parent_scoped(stage_name or ""):
+            group_entry = self._issue_group_entry(issue_index)
+            group_entry["parent_failure_category"] = failure_category
+            group_entry["parent_failure_message"] = failure_message
+            issue_entry["failure_category"] = failure_category
+            issue_entry["failure_message"] = failure_message
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            task_entry["failure_category"] = failure_category
+            task_entry["failure_message"] = failure_message
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="failure",
             payload={
@@ -1551,16 +1670,21 @@ class RunManifest:
                 "failure_message": failure_message,
             },
             issue_index=issue_index,
+            stage_name=stage_name,
         )
         self._write()
 
     def record_budget_check(self, issue_index: int, decision: BudgetDecision) -> None:
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
-        budget_checks_value = task_entry.setdefault("budget_checks", [])
-        if not isinstance(budget_checks_value, list):
-            raise TypeError("manifest issue budget_checks must be a list")
-        budget_checks = budget_checks_value
+        parent_scoped = self._stage_is_parent_scoped(decision.stage_name)
+        if parent_scoped:
+            budget_checks = self._parent_budget_checks(issue_index)
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            budget_checks_value = task_entry.setdefault("budget_checks", [])
+            if not isinstance(budget_checks_value, list):
+                raise TypeError("manifest issue budget_checks must be a list")
+            budget_checks = budget_checks_value
         budget_checks.append(
             {
                 "timing": decision.timing,
@@ -1573,7 +1697,8 @@ class RunManifest:
                 "message": decision.message,
             }
         )
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        if not parent_scoped:
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="budget_check",
             payload={
@@ -1778,8 +1903,9 @@ class RunManifest:
             "finished_at": None,
             "status": "running",
         }
-        self._stage_entries(issue_index).append(stage_entry)
-        self._sync_issue_entry_from_task(self._issue_entry(issue_index))
+        self._stage_entries_for_stage(issue_index, stage_name).append(stage_entry)
+        if not self._stage_is_parent_scoped(stage_name):
+            self._sync_issue_entry_from_task(self._issue_entry(issue_index))
         self.emit_timeline_event(
             event_type="stage_start",
             payload={
@@ -1831,7 +1957,8 @@ class RunManifest:
             artifact_type=artifact_name,
             path=artifact_path,
         )
-        self._sync_issue_entry_from_task(self._issue_entry(issue_index))
+        if not self._stage_is_parent_scoped(stage_name):
+            self._sync_issue_entry_from_task(self._issue_entry(issue_index))
         self._write()
 
     def record_stage_finish(
@@ -1920,18 +2047,25 @@ class RunManifest:
             )
 
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
-        task_entry["failure_category"] = failure_category
-        task_entry["failure_message"] = failure_message
-        if isinstance(parsed_report, ImplementationReport):
-            task_entry["implementation_branch"] = parsed_report.branch
-            task_entry["implementation_commit"] = canonical_commit
-            task_entry["implementation_work_summary"] = parsed_report.changed_files
-        elif isinstance(parsed_report, ReviewReport):
-            task_entry["review_status"] = "completed"
-            task_entry["review_skip_reason"] = None
-            task_entry["review_commit"] = parsed_report.base_commit
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        if self._stage_is_parent_scoped(stage_name):
+            group_entry = self._issue_group_entry(issue_index)
+            group_entry["parent_failure_category"] = failure_category
+            group_entry["parent_failure_message"] = failure_message
+            issue_entry["failure_category"] = failure_category
+            issue_entry["failure_message"] = failure_message
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            task_entry["failure_category"] = failure_category
+            task_entry["failure_message"] = failure_message
+            if isinstance(parsed_report, ImplementationReport):
+                task_entry["implementation_branch"] = parsed_report.branch
+                task_entry["implementation_commit"] = canonical_commit
+                task_entry["implementation_work_summary"] = parsed_report.changed_files
+            elif isinstance(parsed_report, ReviewReport):
+                task_entry["review_status"] = "completed"
+                task_entry["review_skip_reason"] = None
+                task_entry["review_commit"] = parsed_report.base_commit
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
 
         self.emit_timeline_event(
             event_type="stage_finish",
@@ -2198,10 +2332,17 @@ class RunManifest:
         stage_entry["finished_at"] = _utc_now()
 
         issue_entry = self._issue_entry(issue_index)
-        task_entry = self._task_entry_from_issue_entry(issue_entry)
-        task_entry["failure_category"] = "interrupted"
-        task_entry["failure_message"] = failure_message
-        self._sync_issue_entry_from_task(issue_entry, task_entry)
+        if self._stage_is_parent_scoped(stage_name):
+            group_entry = self._issue_group_entry(issue_index)
+            group_entry["parent_failure_category"] = "interrupted"
+            group_entry["parent_failure_message"] = failure_message
+            issue_entry["failure_category"] = "interrupted"
+            issue_entry["failure_message"] = failure_message
+        else:
+            task_entry = self._task_entry_from_issue_entry(issue_entry)
+            task_entry["failure_category"] = "interrupted"
+            task_entry["failure_message"] = failure_message
+            self._sync_issue_entry_from_task(issue_entry, task_entry)
         self.emit_timeline_event(
             event_type="failure",
             payload={

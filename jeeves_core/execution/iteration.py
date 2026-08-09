@@ -948,7 +948,22 @@ def _issue_uses_planning_pipeline(issue_entry: dict[str, object]) -> bool:
     if isinstance(cursor, dict) and cursor.get("stage_name") == "planning":
         return True
     group = issue_entry.get("issue_group")
-    return isinstance(group, dict) and group.get("planning_decision") is not None
+    if not isinstance(group, dict):
+        return False
+    parent_stages = group.get("parent_stages")
+    if isinstance(parent_stages, list) and any(
+        isinstance(stage_entry, dict)
+        and stage_entry.get("stage_name") == "planning"
+        for stage_entry in parent_stages
+    ):
+        return True
+    parent_cursor = group.get("parent_pipeline_cursor")
+    if (
+        isinstance(parent_cursor, dict)
+        and parent_cursor.get("stage_name") == "planning"
+    ):
+        return True
+    return group.get("planning_decision") is not None
 
 
 def _stage_name_at_index(
@@ -972,6 +987,25 @@ def _stage_index_for_backend(
     if requested_stage_name == "planning":
         return 0
     return len(stages)
+
+
+def _should_keep_planning_stage_for_atomic_task(
+    manifest: RunManifest, issue_index: int, context: SelectedIterationContext
+) -> bool:
+    cursor = manifest.pipeline_cursor(issue_index)
+    if (
+        cursor is not None
+        and cursor.stage_name == "planning"
+        and cursor.status in {"running", "interrupted"}
+    ):
+        return True
+    if context.state_before_resume is None:
+        return False
+    resume_stage = _stage_name_at_index(
+        _pipeline_stages(include_planning=True),
+        context.start_stage_index,
+    )
+    return resume_stage == "planning"
 
 
 @contextmanager
@@ -1003,6 +1037,12 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
     observer = stage_context.runtime.observer
     backend = stage_context.backend
     stages = _stages_for_backend(config, backend)
+    if manifest.current_issue_is_atomic_task(
+        issue_index
+    ) and not _should_keep_planning_stage_for_atomic_task(
+        manifest, issue_index, context
+    ):
+        stages = tuple(stage for stage in stages if stage.name != "planning")
     issue_text = context.issue_text
     issue_file = issue.issue_file
     issue_work_context = issue.issue_work_context
@@ -1274,12 +1314,13 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             context=active_stage_context,
                             issue_text=stage_issue_text,
                         )
-                        refresh_manifest_issue_acceptance_criteria(
-                            manifest,
-                            issue_index=issue_index,
-                            issue_work_context=active_issue.issue_work_context,
-                            issue_heading=active_issue.issue_heading,
-                        )
+                        if stage.name != "planning":
+                            refresh_manifest_issue_acceptance_criteria(
+                                manifest,
+                                issue_index=issue_index,
+                                issue_work_context=active_issue.issue_work_context,
+                                issue_heading=active_issue.issue_heading,
+                            )
                         state_machine.transition(
                             stage.completed_state, stage_name=stage.name
                         )
@@ -1363,6 +1404,8 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 failure_category=outcome.failure_category
                                 or "stage_failed",
                                 failure_message=message,
+                                stage_name=outcome.transition_stage_name
+                                or stage.name,
                             )
                             state_machine.transition(
                                 "failed",
@@ -1427,6 +1470,8 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                                 issue_index,
                                 failure_category="interrupted",
                                 failure_message=message,
+                                stage_name=outcome.transition_stage_name
+                                or stage.name,
                             )
                             state_machine.transition(
                                 "interrupted",
@@ -1519,6 +1564,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             issue_index,
                             failure_category="interrupted",
                             failure_message=f"interrupted during {stage.name}",
+                            stage_name=stage.name,
                         )
                         state_machine.transition("interrupted", stage_name=stage.name)
                         if callable(stage_context.runtime.emit_interruption_event):
@@ -1551,6 +1597,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             issue_index,
                             failure_category="interrupted",
                             failure_message=f"interrupted during {stage.name}",
+                            stage_name=stage.name,
                         )
                         state_machine.transition("interrupted", stage_name=stage.name)
                         if callable(stage_context.runtime.emit_interruption_event):
@@ -1574,6 +1621,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             failure_category=error.details.classification
                             or "internal_error",
                             failure_message=error.details.message,
+                            stage_name=stage.name,
                         )
                         state_machine.transition("failed", stage_name=stage.name)
                         if callable(stage_context.runtime.emit_failure_event):
@@ -1604,6 +1652,7 @@ def run_selected_iteration(*, context: SelectedIterationContext) -> None:
                             issue_index,
                             failure_category="internal_error",
                             failure_message=message,
+                            stage_name=stage.name,
                         )
                         state_machine.transition("failed", stage_name=stage.name)
                         if callable(stage_context.runtime.emit_failure_event):

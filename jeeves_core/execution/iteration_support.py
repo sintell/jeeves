@@ -123,11 +123,13 @@ def record_issue_failure(
     *,
     failure_category: str,
     failure_message: str,
+    stage_name: str | None = None,
 ) -> None:
     manifest.record_issue_failure(
         issue_index,
         failure_category=failure_category,
         failure_message=failure_message,
+        stage_name=stage_name,
     )
 
 

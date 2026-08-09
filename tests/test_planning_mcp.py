@@ -6,6 +6,7 @@ from typing import cast
 
 import pytest
 
+from jeeves_core.core.budgets import accumulated_usage
 from jeeves_core.core.config import (
     Config,
     IssueSourceConfig,
@@ -100,6 +101,42 @@ class PlanningCapableBackend:
         raise AssertionError(f"unexpected request: {request}")
 
 
+class AtomicTaskBackend:
+    def __init__(self, task_workfile: Path) -> None:
+        self.task_workfile = task_workfile
+        self.requests: list[AgentRequest] = []
+        self.planning_mcp_urls: list[str | None] = []
+
+    def set_planning_mcp_url(self, planning_mcp_url: str | None) -> None:
+        self.planning_mcp_urls.append(planning_mcp_url)
+
+    def run(self, request: AgentRequest) -> AgentResult:
+        self.requests.append(request)
+        if request.report_prefixes == ("Implemented issue",):
+            self.task_workfile.write_text(
+                "# Atomic task\n\nImplement atomic task.\n\n"
+                "- **Acceptance criteria**:\n"
+                "  - [x] Atomic task complete.\n",
+                encoding="utf-8",
+            )
+            return AgentResult(
+                returncode=0,
+                report=(
+                    "Implemented issue: Atomic task\n"
+                    "Branch: issue-9\n"
+                    "Changed files: docs/example.md\n"
+                    "Quality gates: none\n"
+                    "Assumptions: none\n"
+                    "Follow-up: none"
+                ),
+                usage=UsageTotals(total_tokens=1),
+                elapsed_seconds=0.1,
+            )
+        if request.report_prefixes == ("Reviewed issue",):
+            raise KeyboardInterrupt
+        raise AssertionError(f"unexpected request: {request}")
+
+
 def _git_runtime(tmp_path: Path) -> GitRuntimeContext:
     def read_current_context(_cwd: Path | None = None) -> tuple[str, str]:
         return "issue-9", "abc123"
@@ -167,6 +204,199 @@ def test_planning_registers_multiple_materialized_tasks(tmp_path: Path) -> None:
     assert (manifest.artifact_dir / Path(str(first["workfile"]))).exists()
     assert (manifest.artifact_dir / Path(str(second["workfile"]))).exists()
     assert group.atomic_tasks[0].acceptance_state[0]["text"] == "Group exists."
+
+
+def test_parent_planning_stage_survives_task_split_before_finish(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    prompt = tmp_path / "iteration-001-planning.prompt.md"
+    output = tmp_path / "iteration-001-planning.output"
+    manifest.record_issue_state(issue_index, "planning_running", stage_name="planning")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="planning",
+        prompt_snapshot=prompt,
+        raw_output=output,
+    )
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+
+    service.register_task(
+        title="First atomic task",
+        body="Implement first part.",
+        rationale="Runs first.",
+        acceptance_criteria=["First part complete."],
+        order=1,
+    )
+    service.register_task(
+        title="Second atomic task",
+        body="Implement second part.",
+        rationale="Runs second.",
+        acceptance_criteria=["Second part complete."],
+        order=2,
+    )
+    planning_report = "Planned issue: Plan me\nTasks: 2\nDecision: split"
+
+    manifest.record_stage_backend_result(
+        issue_index,
+        stage_name="planning",
+        returncode=0,
+        final_report_text=planning_report,
+        usage=UsageTotals(total_tokens=7),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="planning",
+        status="completed",
+        returncode=0,
+        final_report_text=planning_report,
+        parsed_report={"report": planning_report, "tasks": "2", "decision": "split"},
+        usage=UsageTotals(total_tokens=7),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "planning_done", stage_name="planning")
+
+    issue_entry = manifest.selected_issues[issue_index]
+    group_entry = cast(dict[str, object], issue_entry["issue_group"])
+    parent_stages = cast(list[dict[str, object]], group_entry["parent_stages"])
+    atomic_tasks = cast(list[dict[str, object]], group_entry["atomic_tasks"])
+
+    assert parent_stages[0]["stage_name"] == "planning"
+    assert parent_stages[0]["status"] == "completed"
+    assert parent_stages[0]["token_usage"] == {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 7,
+        "cache_write_tokens": 0,
+        "cache_read_tokens": 0,
+    }
+    assert [task["stages"] for task in atomic_tasks] == [[], []]
+    assert manifest.latest_stage_entry_for_cycle(issue_index, "planning", 1) is (
+        parent_stages[0]
+    )
+    assert accumulated_usage(manifest).total_tokens == 7
+
+
+def test_resume_after_split_parent_planning_starts_implementation(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, _issue_file, text = _manifest(tmp_path)
+    prompt = tmp_path / "iteration-001-planning.prompt.md"
+    output = tmp_path / "iteration-001-planning.output"
+    planning_report = "Planned issue: Plan me\nTasks: 1\nDecision: split"
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="planning",
+        prompt_snapshot=prompt,
+        raw_output=output,
+    )
+    ManifestPlanningStateService(manifest, issue_index, text).register_task(
+        title="Atomic task",
+        body="Implement atomic task.",
+        rationale="Ready for implementation.",
+        acceptance_criteria=["Atomic task complete."],
+        order=1,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="planning",
+        status="completed",
+        returncode=0,
+        final_report_text=planning_report,
+        parsed_report={"report": planning_report, "tasks": "1", "decision": "split"},
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    manifest.record_issue_state(issue_index, "planning_done", stage_name="planning")
+
+    resume_state, start_stage_index, _action, _target_cycle = infer_resume_target(
+        manifest,
+        issue_index,
+        manifest.selected_issues[issue_index],
+    )
+
+    assert resume_state == "planning_done"
+    assert (
+        pipeline_stages(include_planning=True)[start_stage_index].name
+        == "implementation"
+    )
+
+
+def test_atomic_task_iteration_does_not_run_planning_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.iteration.pipeline_stages", pipeline_stages
+    )
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    manifest.selected_issues[issue_index]["git_safety_enforced"] = False
+    planned_task = ManifestPlanningStateService(
+        manifest, issue_index, text
+    ).register_task(
+        title="Atomic task",
+        body="Implement atomic task.",
+        rationale="Already materialized by parent planning.",
+        acceptance_criteria=["Atomic task complete."],
+        order=1,
+    )
+    task_workfile = manifest.artifact_dir / Path(str(planned_task["workfile"]))
+    backend = AtomicTaskBackend(task_workfile)
+    work_context = local_issue_work_context(issue_file)
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(InterruptedRunError):
+            run_selected_iteration(
+                context=SelectedIterationContext(
+                    stage=StageExecutionContext(
+                        config=Config(
+                            issue_source=IssueSourceConfig(
+                                issues_file=issue_file,
+                                issues_dir=None,
+                            ),
+                            runtime=RuntimeConfig(iterations=1),
+                            opencode=OpenCodeConfig(model="openai/gpt-5.4"),
+                        ),
+                        log=log,
+                        tmp_dir=tmp_path,
+                        backend=backend,
+                        issue=IssueExecutionContext(
+                            iteration_number=1,
+                            manifest=manifest,
+                            issue_index=issue_index,
+                            issue=ObserverIssueContext(
+                                issue_file=issue_file,
+                                issue_work_context=work_context,
+                                issue_title="Plan me",
+                                issue_heading="# Issue 9: Plan me",
+                                original_issue_file=issue_file,
+                                execution_issue_file=issue_file,
+                            ),
+                        ),
+                        git=_git_runtime(tmp_path),
+                        runtime=ObserverRuntimeContext(
+                            observer=NO_OP_HARNESS_OBSERVER,
+                            emit_failure_event=lambda *_args, **_kwargs: None,
+                            emit_interruption_event=lambda *_args, **_kwargs: None,
+                        ),
+                    ),
+                    issue_text=text,
+                    start_stage_index=0,
+                    state_before_resume=None,
+                    issue_lifecycle=IssueLifecycle(),
+                    post_review_action=None,
+                    post_review_target_cycle=None,
+                    provider_request_error_message=lambda *_args: "provider error",
+                    stage_index_by_name=stage_index_by_name,
+                )
+            )
+
+    assert backend.requests
+    assert all(
+        request.report_prefixes != ("Planned issue",) for request in backend.requests
+    )
 
 
 def test_planning_resume_lists_updates_and_drops_existing_tasks(tmp_path: Path) -> None:

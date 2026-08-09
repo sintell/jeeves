@@ -34,10 +34,27 @@ def calculate_cost(usage: UsageTotals, price_per_million: float | None) -> float
 def accumulated_usage(manifest: RunManifest) -> UsageTotals:
     total = UsageTotals()
     for issue_entry in manifest.selected_issues:
-        stages = issue_entry.get("stages")
-        if not isinstance(stages, list):
-            continue
-        for stage_entry in stages:
+        stage_entries: list[object] = []
+        group_entry = issue_entry.get("issue_group")
+        if isinstance(group_entry, dict):
+            parent_stages = group_entry.get("parent_stages")
+            if isinstance(parent_stages, list):
+                stage_entries.extend(parent_stages)
+            atomic_tasks = group_entry.get("atomic_tasks")
+            if isinstance(atomic_tasks, list):
+                for task_entry in atomic_tasks:
+                    if not isinstance(task_entry, dict):
+                        continue
+                    task_stages = task_entry.get("stages")
+                    if isinstance(task_stages, list):
+                        stage_entries.extend(task_stages)
+        else:
+            stages = issue_entry.get("stages")
+            if isinstance(stages, list):
+                stage_entries.extend(stages)
+        for stage_entry in stage_entries:
+            if not isinstance(stage_entry, dict):
+                continue
             token_usage = stage_entry.get("token_usage")
             if isinstance(token_usage, dict):
                 total = total + UsageTotals.from_dict(token_usage)

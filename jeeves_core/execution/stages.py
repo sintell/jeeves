@@ -330,7 +330,11 @@ class IterationStateMachine:
             f"to={next_state}"
         )
         self.state = next_state
-        self.manifest.record_issue_state(self.issue_index, next_state)
+        self.manifest.record_issue_state(
+            self.issue_index,
+            next_state,
+            stage_name=stage_name,
+        )
         emit_observer_event(
             self.observer,
             HarnessEvent(

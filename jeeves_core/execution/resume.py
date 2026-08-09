@@ -118,7 +118,21 @@ def _issue_uses_planning_pipeline(issue_entry: dict[str, object]) -> bool:
     if isinstance(cursor, dict) and cursor.get("stage_name") == "planning":
         return True
     group = issue_entry.get("issue_group")
-    return isinstance(group, dict) and group.get("planning_decision") is not None
+    if not isinstance(group, dict):
+        return False
+    parent_stages = group.get("parent_stages")
+    if isinstance(parent_stages, list) and any(
+        isinstance(stage, dict) and stage.get("stage_name") == "planning"
+        for stage in parent_stages
+    ):
+        return True
+    parent_cursor = group.get("parent_pipeline_cursor")
+    if (
+        isinstance(parent_cursor, dict)
+        and parent_cursor.get("stage_name") == "planning"
+    ):
+        return True
+    return group.get("planning_decision") is not None
 
 
 def _pipeline_stages_for_issue(
@@ -189,10 +203,9 @@ def infer_resume_target(
             "resume_manifest_invalid",
             "manifest selected issue is missing stage records",
         )
-    if not stages:
-        return "selected", 0, None, None
-
     cursor = manifest.pipeline_cursor(issue_index)
+    if not stages and cursor is None:
+        return "selected", 0, None, None
     if cursor is None:
         raise ResumeValidationError(
             "resume_manifest_invalid",
@@ -277,6 +290,7 @@ def _validate_pipeline_cursor(
         )
     group_entry = issue_entry.get("issue_group")
     current_atomic_task_id = issue_id
+    parent_issue_id = issue_id
     if isinstance(group_entry, dict):
         group_id = group_entry.get("group_id")
         if isinstance(group_id, str) and cursor.group_id != group_id:
@@ -284,10 +298,18 @@ def _validate_pipeline_cursor(
                 "resume_manifest_invalid",
                 "manifest pipeline cursor identity does not match selected issue",
             )
+        group_parent = group_entry.get("parent_issue_id")
+        if isinstance(group_parent, str) and group_parent:
+            parent_issue_id = group_parent
         group_current = group_entry.get("current_atomic_task_id")
         if isinstance(group_current, str) and group_current:
             current_atomic_task_id = group_current
-    if cursor.issue_id != issue_id or cursor.atomic_task_id != current_atomic_task_id:
+    parent_planning_cursor = (
+        cursor.stage_name == "planning" and cursor.atomic_task_id == parent_issue_id
+    )
+    if cursor.issue_id != issue_id or (
+        cursor.atomic_task_id != current_atomic_task_id and not parent_planning_cursor
+    ):
         raise ResumeValidationError(
             "resume_manifest_invalid",
             "manifest pipeline cursor identity does not match selected issue",
