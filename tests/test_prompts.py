@@ -235,9 +235,41 @@ def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> N
     assert "Token discipline:" in DEFAULT_INSTRUCTIONS
     assert "Batch related tool calls in one turn when possible." in DEFAULT_INSTRUCTIONS
     assert (
-        "During implementation, run targeted checks only while diagnosing a\n"
-        "  specific failure. Leave full configured checks to the procedural\n"
-        "  `quality_gates` stage." in DEFAULT_INSTRUCTIONS
+        "During implementation, run targeted checks only while diagnosing or\n"
+        "  repairing a concrete failure." in DEFAULT_INSTRUCTIONS
+    )
+    assert (
+        "If `runtime.quality_gates` is configured, leave the full configured\n"
+        "  gates to the procedural `quality_gates` stage." in DEFAULT_INSTRUCTIONS
+    )
+    assert (
+        "If `runtime.quality_gates` is configured, do not run the full\n"
+        "configured gates here; leave them to the procedural `quality_gates`\n"
+        "stage." in DEFAULT_INSTRUCTIONS
+    )
+
+
+def test_implementation_prompt_has_quality_gate_targeted_check_wording(
+    tmp_path: Path,
+) -> None:
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
+
+    prompt = build_prompt(
+        DEFAULT_INSTRUCTIONS,
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Prompt split\n",
+    )
+
+    assert "runtime.quality_gates" in prompt
+    assert (
+        "do not run the full\nconfigured gates here; leave them to the procedural "
+        "`quality_gates`\nstage." in prompt
+    )
+    assert (
+        "diagnosing or\n  repairing a concrete failure." in prompt
+    )
+    assert (
+        "full configured\n  gates to the procedural `quality_gates` stage" in prompt
     )
 
 
@@ -396,8 +428,13 @@ def test_build_prompt_includes_token_economy_rules_for_narrow_reads_and_targeted
     )
     assert prompt.count("Token discipline:") == 1
     assert (
-        "specific failure. Leave full configured checks to the procedural\n"
-        "  `quality_gates` stage." in prompt
+        "diagnosing or\n"
+        "  repairing a concrete failure." in prompt
+    )
+    assert (
+        "If `runtime.quality_gates` is configured, do not run the full\n"
+        "configured gates here; leave them to the procedural `quality_gates`\n"
+        "stage." in prompt
     )
 
 

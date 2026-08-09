@@ -34,9 +34,10 @@ Token discipline:
   transcript reads.
 - Batch related tool calls in one turn when possible.
 - Keep issue updates short. Touch only fields required by the instructions.
-- During implementation, run targeted checks only while diagnosing a
-  specific failure. Leave full configured checks to the procedural
-  `quality_gates` stage.
+- During implementation, run targeted checks only while diagnosing or
+  repairing a concrete failure.
+- If `runtime.quality_gates` is configured, leave the full configured
+  gates to the procedural `quality_gates` stage.
 - Reuse earlier command output and summaries. Do not rerun the same
   broad search or gate command without a concrete reason.
 
@@ -88,8 +89,10 @@ Update related project surfaces when affected:
 - API or contract docs
 - operational or integration guides
 
-Run project quality routine. Use repo commands if defined. Else infer
-routine. Typical gates:
+Run targeted checks only when needed to diagnose or repair a concrete
+failure. If `runtime.quality_gates` is configured, do not run the full
+configured gates here; leave them to the procedural `quality_gates`
+stage. Typical targeted checks:
 
 - lint
 - format check
