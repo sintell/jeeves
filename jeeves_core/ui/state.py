@@ -255,6 +255,7 @@ class TuiSessionStateStore:
                 self._apply_planned_tasks(event.planned_tasks)
                 if (
                     self.state.status == "waiting"
+                    and self.state.status_category != "risky_no_planning"
                     and self.state.current_task_index is None
                     and (event.planned_tasks or not event.artifact_paths)
                 ):

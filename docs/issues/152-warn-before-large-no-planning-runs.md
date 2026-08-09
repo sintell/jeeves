@@ -1,13 +1,14 @@
 # Issue 152: Warn before large no-planning runs
 
 - **Type**: Harness safety
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Blocked by**: Issue 132, Issue 133
 - **Problem**: Running a large integration issue with `--no-planning` funnels all discovery, implementation, test failures, review fixes, and finalization into one long implementation conversation. The inspected expensive run used `--no-planning` on a 14-criterion integration issue, which helped create a huge per-stage conversation. Planning and atomic task materialization exist specifically to split this kind of work, but Jeeves currently allows the expensive path without warning.
 - **What to build**: Add a pre-run warning or refusal guard for large issues when planning is disabled. Jeeves should measure issue size and acceptance-count risk before starting implementation. For risky issues, plain mode should print a clear warning with suggested flags, and TUI should show the same risk before backend start. A force flag or explicit override should still allow advanced users to proceed.
 - **Observed evidence**: The expensive issue had many acceptance criteria and broad integration scope. Disabling planning made one implementation stage responsible for a full cross-module change and large test suite creation. Earlier planning work can create atomic task groups with separate implementation/review/commit cycles.
-- **Action plan**: Define large-issue heuristics using acceptance criterion count, issue text length, and possibly blocked-by/decomposition metadata. Add a runtime config flag such as `--allow-large-no-planning` if a hard refusal is chosen, or make the first iteration require explicit confirmation in TUI/plain interactive contexts. For non-interactive runs, fail fast with a helpful message unless override is provided. Document recommended command examples with planning and quality gates enabled.
+- **Action plan**: Finish review-fix pass by treating any existing manifest context as resume for large `--no-planning` preflight, keep risky TUI warning sticky until real work starts, add focused regression tests for both paths, and rerun `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`.
+- **Results**: Added review-note follow-up so large `--no-planning` preflight now skips stale-lock/TUI startup recovery runs with an existing manifest, and planned-task snapshot refresh no longer clears the risky waiting warning before user-visible work starts. Added regression coverage for manifest-backed preflight skip and sticky TUI warning state, then reran `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy`. Review notes: none.
 - **Acceptance criteria**:
   - [ ] Jeeves detects risky `--no-planning` runs before the first model stage using acceptance count and issue text size.
   - [ ] Plain mode reports why the run is risky and suggests enabling planning or using an explicit override.

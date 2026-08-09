@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -126,6 +127,7 @@ from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 from jeeves_core.providers.http import ProviderHttpError
 from jeeves_core.providers.selection import (
+    find_next_issue_for_planning,
     find_next_issue_with_lock,
     planned_issue_snapshot,
 )
@@ -200,6 +202,97 @@ def issue_lock_owner(manifest: RunManifest) -> IssueLockOwner:
 
 
 PLANNED_TASK_PREVIEW_LIMIT: int | None = None
+LARGE_NO_PLANNING_ACCEPTANCE_THRESHOLD = 8
+LARGE_NO_PLANNING_TEXT_THRESHOLD = 4000
+LARGE_NO_PLANNING_COMBINED_ACCEPTANCE_THRESHOLD = 5
+LARGE_NO_PLANNING_COMBINED_TEXT_THRESHOLD = 2000
+
+
+@dataclass(frozen=True)
+class LargeNoPlanningRisk:
+    issue_file: Path
+    issue_title: str
+    acceptance_count: int
+    issue_text_chars: int
+    warning_message: str
+
+
+def _large_no_planning_warning(
+    *, issue_title: str, acceptance_count: int, issue_text_chars: int
+) -> str:
+    return (
+        "refusing risky --no-planning run for "
+        f"{issue_title!r}: issue has {acceptance_count} acceptance criteria and "
+        f"{issue_text_chars} characters. Re-run with planning enabled (remove "
+        "--no-planning) so Jeeves can split the work, or pass "
+        "--allow-large-no-planning if you intentionally accept one large "
+        "implementation conversation."
+    )
+
+
+def _issue_is_risky_without_planning(issue_text: str) -> tuple[bool, int, int]:
+    parsed_issue = parse_issue_text(issue_text)
+    acceptance_count = parsed_issue.acceptance_total_count
+    issue_text_chars = len(issue_text)
+    too_many_acceptance_items = (
+        acceptance_count >= LARGE_NO_PLANNING_ACCEPTANCE_THRESHOLD
+    )
+    too_large_overall = issue_text_chars >= LARGE_NO_PLANNING_TEXT_THRESHOLD
+    combined_risk = (
+        acceptance_count >= LARGE_NO_PLANNING_COMBINED_ACCEPTANCE_THRESHOLD
+        and issue_text_chars >= LARGE_NO_PLANNING_COMBINED_TEXT_THRESHOLD
+    )
+    return (
+        too_many_acceptance_items or too_large_overall or combined_risk,
+        acceptance_count,
+        issue_text_chars,
+    )
+
+
+def preview_large_no_planning_risk(
+    config: Config,
+    *,
+    repository_root: Path,
+    manifest: RunManifest | None = None,
+) -> LargeNoPlanningRisk | None:
+    if (
+        config.runtime.planning_enabled
+        or config.runtime.allow_large_no_planning
+        or config.runtime.resume_manifest is not None
+        or manifest is not None
+    ):
+        return None
+    try:
+        selection = find_next_issue_for_planning(
+            config.issue_source,
+            lock_manager=issue_lock_manager(repository_root),
+            include_issue=worktree_issue_actionable_filter(
+                config=config,
+                repository_root=repository_root,
+                manifest=manifest,
+            ),
+        )
+    except ActionableIssueLocksError:
+        return None
+    if selection is None:
+        return None
+    is_risky, acceptance_count, issue_text_chars = _issue_is_risky_without_planning(
+        selection.text
+    )
+    if not is_risky:
+        return None
+    parsed_issue = parse_issue_text(selection.text)
+    return LargeNoPlanningRisk(
+        issue_file=selection.issue_file,
+        issue_title=parsed_issue.display_title,
+        acceptance_count=acceptance_count,
+        issue_text_chars=issue_text_chars,
+        warning_message=_large_no_planning_warning(
+            issue_title=parsed_issue.display_title,
+            acceptance_count=acceptance_count,
+            issue_text_chars=issue_text_chars,
+        ),
+    )
 
 
 def emit_planned_snapshot_event(

@@ -74,6 +74,7 @@ from jeeves_core.execution.loop import (
     issue_heading_title,
     issue_lock_manager,
     pipeline_stages,
+    preview_large_no_planning_risk,
     run_loop,
     validate_resume_plan,
     worktree_issue_actionable_filter,
@@ -406,6 +407,13 @@ def _run_configured_main(
         if config.runtime.resume_manifest is not None
         else None
     )
+    risk = preview_large_no_planning_risk(
+        config,
+        repository_root=repository_root,
+        manifest=resume_manifest,
+    )
+    if risk is not None:
+        die(risk.warning_message, classification="risky_no_planning")
 
     redactor = build_redactor(config.runtime.redaction_patterns)
     artifact_lifecycle = (

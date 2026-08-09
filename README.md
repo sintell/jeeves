@@ -113,7 +113,8 @@ Common options:
 - `--model MODEL` to choose opencode model.
 - `--config PATH --provider NAME` to select one named provider definition.
 - `--max-issue-cycles N` to cap full implementation/review passes for one issue. First pass is cycle `1`.
-- `--no-planning` to skip the planning stage and start each issue at implementation.
+- `--no-planning` to skip the planning stage and start each issue at implementation. Jeeves now refuses large risky issues in this mode unless you also pass `--allow-large-no-planning`.
+- Recommended token-safer shape for bigger work: leave planning enabled and run repo checks with `./jeeves.py --issues-file docs/issues/... --quality-gate "poetry run ruff check ." --quality-gate "poetry run mypy" --quality-gate "poetry run pytest"`.
 - `--quality-gate COMMAND` to run repo-owned checks before review.
 - `--dry-run` to preview selected issue and stage order without editing files.
 - Failed or interrupted live runs keep manifest, timeline, log, and stage artifacts under `.jeeves/runs/` for inspection and resume.

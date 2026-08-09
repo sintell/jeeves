@@ -195,6 +195,7 @@ class RuntimeConfig:
     iterations: int | None = None
     max_issue_cycles: int = 1
     planning_enabled: bool = True
+    allow_large_no_planning: bool = False
     debug: bool = False
     keep_temp: bool = False
     display_mode: DisplayMode = "auto"
@@ -291,6 +292,7 @@ class Config:
         cleanup_worktree: bool = False,
         max_issue_cycles: int = 1,
         planning_enabled: bool = True,
+        allow_large_no_planning: bool = False,
         *,
         issue_source: IssueSourceConfig | None = None,
         runtime: RuntimeConfig | None = None,
@@ -307,6 +309,7 @@ class Config:
                 or iterations is not None
                 or max_issue_cycles != 1
                 or planning_enabled is not True
+                or allow_large_no_planning
                 or model is not None
                 or debug
                 or keep_temp
@@ -334,6 +337,7 @@ class Config:
                 iterations=iterations,
                 max_issue_cycles=max_issue_cycles,
                 planning_enabled=planning_enabled,
+                allow_large_no_planning=allow_large_no_planning,
                 debug=debug,
                 keep_temp=keep_temp,
                 display_mode=display_mode,

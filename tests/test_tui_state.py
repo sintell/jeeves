@@ -336,6 +336,41 @@ def test_startup_empty_planned_snapshot_keeps_provider_poll_failure_visible() ->
     )
 
 
+def test_planned_snapshot_does_not_clear_risky_no_planning_warning() -> None:
+    store = TuiSessionStateStore()
+
+    store.on_event(
+        make_event(
+            "session_waiting",
+            status="waiting",
+            failure_category="risky_no_planning",
+            message="remove --no-planning or pass --allow-large-no-planning",
+        )
+    )
+    store.on_event(
+        make_event(
+            "planned_task_snapshot_available",
+            status="available",
+            planned_tasks=(
+                PlannedTaskObserverEntry(
+                    issue_file=Path("/tmp/issues/152.md"),
+                    issue_title="Warn before large no-planning runs",
+                    status="Open",
+                    source_order=1,
+                    acceptance_completed=0,
+                    acceptance_total=8,
+                ),
+            ),
+        )
+    )
+
+    assert store.state.status == "waiting"
+    assert store.state.status_category == "risky_no_planning"
+    assert store.state.status_message == (
+        "remove --no-planning or pass --allow-large-no-planning"
+    )
+
+
 def test_remote_poll_recovery_empty_snapshot_clears_provider_poll_failure() -> None:
     store = TuiSessionStateStore()
 

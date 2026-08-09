@@ -23,6 +23,7 @@ from jeeves_core.execution.loop import (
     PLANNED_TASK_PREVIEW_LIMIT,
     InterruptedRunError,
     planned_task_observer_entries,
+    preview_large_no_planning_risk,
     worktree_issue_actionable_filter,
 )
 from jeeves_core.persistence.run_manifest import RunManifest
@@ -404,6 +405,22 @@ def run_with_tui(
     if config.runtime.resume_manifest is not None:
         resume_manifest = load_resume_manifest(config.runtime.resume_manifest)
         hydrate_tui_state_from_manifest(state_store, resume_manifest)
+    repository_root = git_repository_root(Path.cwd())
+    risk = preview_large_no_planning_risk(
+        config,
+        repository_root=repository_root,
+        manifest=resume_manifest,
+    )
+    if risk is not None:
+        state_store.on_event(
+            HarnessEvent(
+                event_type="session_waiting",
+                timestamp=utc_timestamp(),
+                status="waiting",
+                failure_category="risky_no_planning",
+                message=risk.warning_message,
+            )
+        )
 
     cancellation_handle = BackendCancellationHandle()
     worker_result = TuiWorkerResult()
@@ -494,7 +511,6 @@ def run_with_tui(
             or config.issue_source.issues_dir is not None
             or not config.issue_source.is_local
         ):
-            repository_root = git_repository_root(Path.cwd())
             refresher = TuiPlannedTaskRefresher(
                 config=config,
                 state_store=state_store,

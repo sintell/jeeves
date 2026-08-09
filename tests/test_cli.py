@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -133,6 +133,8 @@ def make_config(
     dry_run: bool = False,
     dry_run_artifact_dir: Path | None = None,
     resume_manifest: Path | None = None,
+    planning_enabled: bool = True,
+    allow_large_no_planning: bool = False,
     publish_result: bool = False,
     budgets: BudgetConfig | None = None,
     quality_gates: tuple[str, ...] = (),
@@ -148,6 +150,8 @@ def make_config(
         runtime=RuntimeConfig(
             iterations=iterations,
             max_issue_cycles=max_issue_cycles,
+            planning_enabled=planning_enabled,
+            allow_large_no_planning=allow_large_no_planning,
             debug=debug,
             keep_temp=keep_temp,
             display_mode=cast(Any, display_mode),
@@ -787,6 +791,20 @@ def test_parse_args_supports_no_planning() -> None:
     assert config.runtime.planning_enabled is False
 
 
+def test_parse_args_supports_large_no_planning_override() -> None:
+    config = parse_args(
+        [
+            "--issues-file",
+            "docs/issues.md",
+            "--no-planning",
+            "--allow-large-no-planning",
+        ]
+    )
+
+    assert config.runtime.planning_enabled is False
+    assert config.runtime.allow_large_no_planning is True
+
+
 def test_public_config_supports_flat_constructor_without_iterations() -> None:
     config = Config(
         issues_file=Path("docs/issues.md"),
@@ -1156,6 +1174,242 @@ def test_auto_tui_falls_back_to_plain_when_textual_is_missing(
         "jeeves: Textual is not installed; falling back to plain output"
         in capsys.readouterr().err
     )
+
+
+def test_run_configured_main_refuses_large_no_planning_before_backend_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    issue_file = tmp_path / "152-large.md"
+    issue_file.write_text(
+        "# Issue 152: Large no-planning run\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        + "".join(f"  - [ ] Criterion {index}\n" for index in range(1, 9)),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        planning_enabled=False,
+    )
+
+    def fail_backend(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("backend must not start for blocked large --no-planning")
+
+    monkeypatch.setattr(cli_module, "OpenCodeBackend", fail_backend)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_module._run_configured_main(config, observer=CollectingObserver())
+
+    assert excinfo.value.code == 1
+    stderr = capsys.readouterr().err
+    assert "risky_no_planning" in stderr
+    assert "remove --no-planning" in stderr
+    assert "--allow-large-no-planning" in stderr
+
+
+def test_run_configured_main_allows_large_no_planning_with_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    issue_file = tmp_path / "152-large-override.md"
+    issue_file.write_text(
+        "# Issue 152: Large no-planning override\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        + "".join(f"  - [ ] Criterion {index}\n" for index in range(1, 9)),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        planning_enabled=False,
+        allow_large_no_planning=True,
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> Any:
+            return type("Backend", (), {})()
+
+        def __exit__(self, *_args: object) -> Literal[False]:
+            return False
+
+    monkeypatch.setattr(cli_module, "OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(cli_module, "run_loop", lambda *_args, **_kwargs: 0)
+
+    assert cli_module._run_configured_main(config, observer=CollectingObserver()) == 0
+
+
+def test_run_configured_main_allows_small_no_planning_without_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    issue_file = tmp_path / "152-small.md"
+    issue_file.write_text(
+        "# Issue 152: Small no-planning run\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] One small task\n",
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        planning_enabled=False,
+    )
+
+    class FakeBackendContext:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> Any:
+            return type("Backend", (), {})()
+
+        def __exit__(self, *_args: object) -> Literal[False]:
+            return False
+
+    monkeypatch.setattr(cli_module, "OpenCodeBackend", FakeBackendContext)
+    monkeypatch.setattr(cli_module, "run_loop", lambda *_args, **_kwargs: 0)
+
+    assert cli_module._run_configured_main(config, observer=CollectingObserver()) == 0
+    assert "risky_no_planning" not in capsys.readouterr().err
+
+
+def test_preview_large_no_planning_risk_skips_resume_runs(tmp_path: Path) -> None:
+    issue_file = tmp_path / "152-resume.md"
+    issue_file.write_text(
+        "# Issue 152: Resume large no-planning run\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        + "".join(f"  - [ ] Criterion {index}\n" for index in range(1, 9)),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        planning_enabled=False,
+        resume_manifest=tmp_path / "resume.json",
+    )
+
+    assert (
+        loop_module.preview_large_no_planning_risk(
+            config,
+            repository_root=tmp_path,
+        )
+        is None
+    )
+
+
+def test_preview_large_no_planning_risk_skips_existing_manifest_context(
+    tmp_path: Path,
+) -> None:
+    issue_file = tmp_path / "152-startup-recovery.md"
+    issue_file.write_text(
+        "# Issue 152: Startup recovery large no-planning run\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        + "".join(f"  - [ ] Criterion {index}\n" for index in range(1, 9)),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        planning_enabled=False,
+    )
+    manifest, _issue_index = create_resume_manifest(
+        tmp_path=tmp_path,
+        artifact_dir=tmp_path / "artifacts",
+        issue_file=issue_file,
+        issue_title="Startup recovery large no-planning run",
+    )
+
+    assert (
+        loop_module.preview_large_no_planning_risk(
+            config,
+            repository_root=tmp_path,
+            manifest=manifest,
+        )
+        is None
+    )
+
+
+def test_run_with_tui_shows_large_no_planning_risk_before_worker_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    issue_file = tmp_path / "152-tui.md"
+    issue_file.write_text(
+        "# Issue 152: TUI risky no-planning run\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        + "".join(f"  - [ ] Criterion {index}\n" for index in range(1, 9)),
+        encoding="utf-8",
+    )
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        display_mode="tui",
+        planning_enabled=False,
+    )
+    startup_message: str | None = None
+
+    def fake_build_harness_app(
+        state_store: TuiSessionStateStore | None = None,
+        *,
+        on_mount_callback: Callable[[FakeTuiApp], None] | None = None,
+        on_quit_requested: Callable[[], None] | None = None,
+    ) -> FakeTuiApp:
+        nonlocal startup_message
+        assert state_store is not None
+        startup_message = state_store.state.status_message
+
+        def run_once(app: FakeTuiApp) -> None:
+            if app._on_mount_callback is not None:
+                app._on_mount_callback(app)
+            app.request_quit()
+            assert app._exit_event.wait(timeout=5)
+
+        return FakeTuiApp(
+            on_mount_callback=on_mount_callback,
+            on_quit_requested=on_quit_requested,
+            run_callback=run_once,
+        )
+
+    monkeypatch.setattr(
+        "jeeves_core.cli.main.build_harness_app", fake_build_harness_app
+    )
+    monkeypatch.setattr(
+        "jeeves_core.cli.main._run_configured_main",
+        lambda *_args, **_kwargs: 0,
+    )
+
+    assert (
+        run_with_tui(
+            config,
+            observer=CollectingObserver(),
+            command_line_inputs=[],
+        )
+        == 0
+    )
+    assert startup_message is not None
+    assert "remove --no-planning" in startup_message
+    assert "--allow-large-no-planning" in startup_message
 
 
 def test_main_uses_isolated_repository_root_for_startup_recovery_by_default(
