@@ -470,18 +470,22 @@ def test_review_retry_stays_on_current_task_before_advancing(tmp_path: Path) -> 
         retry_task_one=True,
     )
 
-    run_group_iteration(
-        config=config,
-        manifest=manifest,
-        issue_index=issue_index,
-        issue_file=issue_file,
-        issue_text=issue_text,
-        backend=backend,
-        lifecycle=IssueLifecycle(),
-    )
+    with pytest.raises(JeevesExit) as exc_info:
+        run_group_iteration(
+            config=config,
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_file=issue_file,
+            issue_text=issue_text,
+            backend=backend,
+            lifecycle=IssueLifecycle(),
+        )
 
-    assert backend.implementation_order == ["task-one", "task-one", "task-two"]
-    assert git(repo, "rev-list", "--count", "HEAD~2..HEAD") == "2"
+    assert exc_info.value.details.classification == (
+        "acceptance_state_incomplete_before_review"
+    )
+    assert backend.implementation_order == ["task-one"]
+    assert git(repo, "rev-parse", "HEAD") == str(manifest.issue_base_commit(issue_index))
 
 
 def test_cycle_cap_stops_group_without_starting_later_task(tmp_path: Path) -> None:
@@ -508,7 +512,9 @@ def test_cycle_cap_stops_group_without_starting_later_task(tmp_path: Path) -> No
             lifecycle=IssueLifecycle(),
         )
 
-    assert exc_info.value.details.classification == "issue_cycle_limit_reached"
+    assert exc_info.value.details.classification == (
+        "acceptance_state_incomplete_before_review"
+    )
     assert backend.implementation_order == ["task-one"]
     assert git(repo, "rev-parse", "HEAD") == str(
         manifest.issue_base_commit(issue_index)

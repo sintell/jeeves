@@ -396,6 +396,7 @@ def test_resume_after_planning_executes_implementation_stage(
     )
     backend = PlanningCapableBackend()
     work_context = local_issue_work_context(issue_file)
+    issue_file.write_text(text.replace("- [ ] First criterion.", "- [x] First criterion."), encoding="utf-8")
 
     with LogWriter(tmp_path / "jeeves.log") as log:
         with pytest.raises(InterruptedRunError) as excinfo:

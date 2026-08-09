@@ -17,11 +17,12 @@ from jeeves_core.core.config import (
 )
 from jeeves_core.core.errors import FailureDetails, JeevesExit
 from jeeves_core.core.observer import NO_OP_HARNESS_OBSERVER, HarnessEvent
-from jeeves_core.core.reports import UsageTotals
+from jeeves_core.core.reports import UsageTotals, parse_implementation_report
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.issue_work import local_issue_work_context
 from jeeves_core.execution.iteration import _stages_for_backend
 from jeeves_core.execution.loop import run_iteration
+from jeeves_core.execution.stages import acceptance_preflight_failure_message
 from jeeves_core.execution.postconditions import PostconditionResult
 from jeeves_core.execution.quality_gates import InterruptedRunError
 from jeeves_core.execution.stages import (
@@ -34,6 +35,7 @@ from jeeves_core.execution.stages import (
     StageRunResult,
     pipeline_stages,
 )
+from jeeves_core.issues.acceptance import AcceptanceCriterionRecord
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
 
@@ -76,6 +78,63 @@ class PlanningCapableBackend:
         return None
 
 
+def prepare_acceptance_preflight_manifest(
+    tmp_path: Path,
+    *,
+    acceptance_records: tuple[AcceptanceCriterionRecord, ...],
+    follow_up: str = "none",
+) -> tuple[RunManifest, int]:
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    issue_file = tmp_path / "153-issue.md"
+    issue_file.write_text(
+        "# Issue 153: Acceptance preflight\n- **Status**: Open\n",
+        encoding="utf-8",
+    )
+    manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Acceptance preflight",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-153-acceptance-preflight",
+        selected_commit="abc123",
+    )
+    manifest.replace_issue_acceptance_records(issue_index, acceptance_records)
+    prompt = tmp_path / "implementation.prompt"
+    output = tmp_path / "implementation.output"
+    prompt.write_text("prompt", encoding="utf-8")
+    output.write_text("output", encoding="utf-8")
+    manifest.record_stage_start(
+        issue_index,
+        stage_name="implementation",
+        prompt_snapshot=prompt,
+        raw_output=output,
+    )
+    manifest.record_stage_finish(
+        issue_index,
+        stage_name="implementation",
+        status="completed",
+        returncode=0,
+        final_report_text=None,
+        parsed_report=parse_implementation_report(
+            "\n".join(
+                [
+                    "Implemented issue: Acceptance preflight",
+                    "Branch: issue-153-acceptance-preflight",
+                    "Changed files: docs/issues/153-add-acceptance-completion-preflight-before-review.md",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    f"Follow-up: {follow_up}",
+                ]
+            )
+        ),
+        usage=UsageTotals(total_tokens=1),
+        elapsed_seconds=0.1,
+    )
+    return manifest, issue_index
+
+
 def test_runtime_no_planning_skips_planning_stage(tmp_path: Path) -> None:
     issue_file = tmp_path / "126-issue.md"
     issue_file.write_text("# Issue 126: No planning\n", encoding="utf-8")
@@ -95,6 +154,81 @@ def test_runtime_no_planning_skips_planning_stage(tmp_path: Path) -> None:
         "review",
         "commit",
     ]
+
+
+def test_acceptance_preflight_blocks_open_implementation_criteria(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index = prepare_acceptance_preflight_manifest(
+        tmp_path,
+        acceptance_records=(
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="Implementation criterion still open",
+                checked=False,
+                kind="implementation",
+                origin="model_update",
+            ),
+        ),
+    )
+
+    message = acceptance_preflight_failure_message(manifest, issue_index)
+
+    assert message is not None
+    assert "ac-0001: Implementation criterion still open" in message
+    assert "Source of truth: acceptance MCP state via acceptance_list/acceptance_summary" in message
+
+
+def test_acceptance_preflight_allows_all_complete_path(tmp_path: Path) -> None:
+    manifest, issue_index = prepare_acceptance_preflight_manifest(
+        tmp_path,
+        acceptance_records=(
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="Implementation criterion complete",
+                checked=True,
+                kind="implementation",
+                origin="model_update",
+            ),
+        ),
+    )
+
+    assert acceptance_preflight_failure_message(manifest, issue_index) is None
+
+
+def test_acceptance_preflight_ignores_open_review_notes(tmp_path: Path) -> None:
+    manifest, issue_index = prepare_acceptance_preflight_manifest(
+        tmp_path,
+        acceptance_records=(
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="[Review note] Fix review finding",
+                checked=False,
+                kind="review_note",
+                origin="model_update",
+            ),
+        ),
+    )
+
+    assert acceptance_preflight_failure_message(manifest, issue_index) is None
+
+
+def test_acceptance_preflight_allows_blocked_follow_up(tmp_path: Path) -> None:
+    manifest, issue_index = prepare_acceptance_preflight_manifest(
+        tmp_path,
+        acceptance_records=(
+            AcceptanceCriterionRecord(
+                id="ac-0001",
+                text="Implementation criterion still open",
+                checked=False,
+                kind="implementation",
+                origin="model_update",
+            ),
+        ),
+        follow_up="blocked on missing API credentials",
+    )
+
+    assert acceptance_preflight_failure_message(manifest, issue_index) is None
 
 
 def test_model_stage_runner_prepares_and_executes_request(tmp_path: Path) -> None:

@@ -5221,6 +5221,70 @@ def add_open_review_note(issue_file: Path, text: str) -> None:
     issue_file.write_text(updated_text, encoding="utf-8")
 
 
+def test_run_iteration_fails_acceptance_preflight_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch", lambda *_args: "issue-153"
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda *_args: "abc123"
+    )
+    issue_file = tmp_path / "153-issue.md"
+    issue_text = (
+        "# Issue 153: Acceptance preflight\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [ ] Reconcile harness acceptance state\n"
+    )
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        keep_temp=True,
+    )
+    requests: list[AgentRequest] = []
+    backend = FakeBackend(
+        requests,
+        reports=[
+            "\n".join(
+                [
+                    "Implemented issue: Acceptance preflight",
+                    "Branch: issue-153",
+                    "Changed files: docs/issues/153-add-acceptance-completion-preflight-before-review.md",
+                    "Quality gates: none",
+                    "Assumptions: none",
+                    "Follow-up: none",
+                ]
+            )
+        ],
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(JeevesExit) as excinfo:
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                backend,
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert excinfo.value.details.classification == (
+        "acceptance_state_incomplete_before_review"
+    )
+    assert len(requests) == 1
+    assert requests[0].output_file.name == "iteration-001-implement.output"
+    assert "acceptance_list/acceptance_summary" in excinfo.value.details.message
+    assert "review" not in [request.output_file.name for request in requests]
+    log_text = (tmp_path / "jeeves.log").read_text(encoding="utf-8")
+    assert "Acceptance preflight blocked review" in log_text
+    assert "review_running" not in log_text
+
+
 def test_run_iteration_stops_acceptance_mcp_runtime_after_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6737,8 +6801,7 @@ def test_run_iteration_refreshes_existing_provider_workfile_before_execution(
 
         def run(self, request: AgentRequest) -> AgentResult:
             self.requests.append(request)
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(issue_file)
+            mark_first_acceptance_completed(issue_file)
             return AgentResult(
                 returncode=0,
                 report=self._reports.pop(0),
@@ -6977,8 +7040,7 @@ def test_run_iteration_runs_multiple_quality_gates_before_review(
             ]
 
         def run(self, request: AgentRequest) -> AgentResult:
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(issue_file)
+            mark_first_acceptance_completed(issue_file)
             events.append(
                 "implementation"
                 if request.report_prefixes == ("Implemented issue",)
@@ -7200,8 +7262,7 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     class TrackingBackend:
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes == ("Reviewed issue",):
-                mark_first_acceptance_completed(issue_file)
+            mark_first_acceptance_completed(issue_file)
             return AgentResult(
                 returncode=0,
                 report=reports.pop(0),
@@ -8055,7 +8116,9 @@ def test_run_iteration_fails_when_issue_cycle_cap_is_exhausted(
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
-    assert issue_entry["failure_category"] == "issue_cycle_limit_reached"
+    assert issue_entry["failure_category"] == (
+        "acceptance_state_incomplete_before_review"
+    )
     assert issue_entry["current_state"] == "failed"
     assert issue_entry["current_issue_cycle"] == 1
     assert issue_entry["remaining_issue_cycles"] == 0
@@ -12975,6 +13038,7 @@ def test_run_loop_resumes_review_after_completed_implementation(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(issue_file)
     requests: list[AgentRequest] = []
     backend = FakeBackend(
         requests,
@@ -13089,6 +13153,7 @@ def test_run_loop_resumed_review_preserves_provider_completion_lifecycle(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(issue_file)
     requests: list[AgentRequest] = []
     backend = FakeBackend(
         requests,
@@ -13831,6 +13896,7 @@ def test_run_loop_resumes_remote_review_pending_from_materialized_workfile(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(workfile)
     config = make_github_resume_config(
         resume_manifest=manifest.path,
     )
@@ -14275,8 +14341,7 @@ def test_run_loop_resumes_worktree_implementation_with_execution_issue_text(
 
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(worktree_issue_file)
+            mark_first_acceptance_completed(worktree_issue_file)
             return AgentResult(
                 returncode=0,
                 report=self._reports.pop(0),
@@ -14406,8 +14471,7 @@ def test_run_loop_resumes_selected_worktree_with_updated_source_issue_text(
 
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(worktree_issue_file)
+            mark_first_acceptance_completed(worktree_issue_file)
             return AgentResult(
                 returncode=0,
                 report=self._reports.pop(0),
@@ -14538,8 +14602,7 @@ def test_run_loop_resumes_selected_worktree_with_synced_review_issue_file(
 
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(worktree_issue_file)
+            mark_first_acceptance_completed(worktree_issue_file)
             return AgentResult(
                 returncode=0,
                 report=self._reports.pop(0),
@@ -14672,6 +14735,7 @@ def test_run_loop_resumes_provider_backed_review_after_source_title_change(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(worktree_issue_file)
     issue_file.write_text(
         "\n".join(
             [
@@ -14825,6 +14889,7 @@ def test_validate_resume_plan_allows_provider_backed_dry_run_review_after_title_
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(worktree_issue_file)
     issue_file.write_text(
         "\n".join(
             [
@@ -14956,6 +15021,7 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
         status="completed",
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(issue_file)
     requests: list[AgentRequest] = []
     backend = FakeBackend(
         requests,
@@ -15093,6 +15159,7 @@ def test_run_loop_records_failure_when_resumed_quality_gate_fails(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(issue_file)
     requests: list[AgentRequest] = []
     observer = CollectingObserver()
     backend = FakeBackend(
@@ -15236,6 +15303,7 @@ def test_run_loop_records_interrupt_when_resumed_quality_gate_is_interrupted(
         elapsed_seconds=0.1,
     )
     manifest.record_issue_state(issue_index, "implementation_done")
+    mark_first_acceptance_completed(issue_file)
     requests: list[AgentRequest] = []
     observer = CollectingObserver()
     backend = FakeBackend(
@@ -17433,8 +17501,7 @@ def test_run_iteration_uses_work_context_workfile_and_selected_issue_text(
     class Backend:
         def run(self, request: AgentRequest) -> AgentResult:
             requests.append(request)
-            if request.report_prefixes != ("Implemented issue",):
-                mark_first_acceptance_completed(workfile_path)
+            mark_first_acceptance_completed(workfile_path)
             report = (
                 "\n".join(
                     [

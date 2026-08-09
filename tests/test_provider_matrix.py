@@ -1163,6 +1163,7 @@ def test_remote_provider_matrix_resume_states(
             initial_case.selection.task.title,
             tmp_path,
         )
+        mark_first_acceptance_completed(workfile)
 
     resumed_case = build_provider_case(
         provider_name,

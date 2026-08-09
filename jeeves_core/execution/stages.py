@@ -61,6 +61,7 @@ from jeeves_core.execution.prompts import (
     build_review_prompt,
 )
 from jeeves_core.execution.quality_gates import run_quality_gates
+from jeeves_core.issues.acceptance import AcceptanceCriterionRecord
 from jeeves_core.issues.models import IssueLifecycle
 from jeeves_core.persistence.run_manifest import RunManifest
 from jeeves_core.persistence.runlog import LogWriter
@@ -1077,6 +1078,90 @@ def _quality_gate_failure_artifacts(
     return tuple(dict.fromkeys(paths))
 
 
+def _completed_stage_parsed_report(
+    manifest: RunManifest, issue_index: int, stage_name: str
+) -> dict[str, object] | None:
+    issue_entry = manifest.selected_issues[issue_index]
+    stages = issue_entry.get("stages")
+    if not isinstance(stages, list):
+        return None
+    for stage_entry in reversed(stages):
+        if not isinstance(stage_entry, dict):
+            continue
+        if stage_entry.get("stage_name") != stage_name:
+            continue
+        if stage_entry.get("status") != "completed":
+            continue
+        parsed_report = stage_entry.get("parsed_report")
+        if isinstance(parsed_report, dict):
+            return cast(dict[str, object], parsed_report)
+        return None
+    return None
+
+
+def _implementation_report_follow_up(
+    manifest: RunManifest, issue_index: int
+) -> str | None:
+    parsed_report = _completed_stage_parsed_report(manifest, issue_index, "implementation")
+    if parsed_report is None:
+        return None
+    follow_up = parsed_report.get("follow_up")
+    if not isinstance(follow_up, str):
+        return None
+    normalized = follow_up.strip()
+    return normalized or None
+
+
+def _follow_up_reports_blocker(follow_up: str | None) -> bool:
+    if not follow_up:
+        return False
+    normalized = follow_up.strip().lower()
+    if normalized in {"none", "n/a", "na"}:
+        return False
+    blocker_markers = (
+        "blocked",
+        "blocker",
+        "waiting on",
+        "cannot proceed",
+        "can't proceed",
+        "unable to proceed",
+    )
+    return any(marker in normalized for marker in blocker_markers)
+
+
+def _open_implementation_acceptance_records(
+    manifest: RunManifest, issue_index: int
+) -> tuple[AcceptanceCriterionRecord, ...]:
+    return tuple(
+        record
+        for record in manifest.issue_acceptance_records(issue_index)
+        if record.state == "active"
+        and record.kind == "implementation"
+        and not record.checked
+    )
+
+
+def acceptance_preflight_failure_message(
+    manifest: RunManifest, issue_index: int
+) -> str | None:
+    open_records = _open_implementation_acceptance_records(manifest, issue_index)
+    if not open_records:
+        return None
+    if _follow_up_reports_blocker(
+        _implementation_report_follow_up(manifest, issue_index)
+    ):
+        return None
+    criteria_text = "; ".join(
+        f"{record.id}: {record.text}" for record in open_records
+    )
+    return (
+        "acceptance MCP state still has open implementation criteria before review: "
+        f"{criteria_text}. Source of truth: acceptance MCP state via "
+        "acceptance_list/acceptance_summary. Reconcile with acceptance tools or "
+        "report blocker in implementation Follow-up before review."
+    )
+
+
 def _implementation_stage_outcome(context: StageCompletionContext) -> StageOutcome:
     del context
     return StageOutcome.completed()
@@ -1118,6 +1203,19 @@ def _quality_gates_stage_outcome(context: StageCompletionContext) -> StageOutcom
         context.manifest.issue_current_cycle(context.issue_index),
     )
     if failed_result is None:
+        acceptance_preflight_message = acceptance_preflight_failure_message(
+            context.manifest, context.issue_index
+        )
+        if acceptance_preflight_message is not None:
+            context.log.line(
+                "Acceptance preflight blocked review: "
+                f"{acceptance_preflight_message}"
+            )
+            return StageOutcome.failed(
+                message=acceptance_preflight_message,
+                category="acceptance_state_incomplete_before_review",
+                transition_stage_name="quality_gates",
+            )
         return StageOutcome.completed()
     message = _quality_gate_failure_message(failed_result)
     artifact_paths = _quality_gate_failure_artifacts(

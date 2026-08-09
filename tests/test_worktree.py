@@ -451,7 +451,9 @@ def test_run_iteration_uses_isolated_worktree_and_records_context(
     assert issue_entry["implementation_changed_files"] == [
         "docs/issues/029-add-isolated-git-worktree-execution.md"
     ]
-    assert exc_info.value.details.classification == "issue_cycle_limit_reached"
+    assert exc_info.value.details.classification == (
+        "acceptance_state_incomplete_before_review"
+    )
     assert issue_entry["original_issue_file"].endswith(
         "docs/issues/029-add-isolated-git-worktree-execution.md"
     )
