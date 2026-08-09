@@ -787,6 +787,60 @@ def test_planning_prompt_marks_large_multi_domain_issue_high_risk(
     )
 
 
+def test_high_risk_multi_surface_issue_accepts_split_plan(tmp_path: Path) -> None:
+    risky_text = _risky_issue_text()
+    issue_file = tmp_path / "007-cross-domain-planning.md"
+    issue_file.write_text(risky_text, encoding="utf-8")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Cross-domain planning",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-7",
+        selected_commit="abc123",
+    )
+    service = ManifestPlanningStateService(manifest, issue_index, risky_text)
+    service.register_task(
+        title="Split provider and config work",
+        body="Update provider and config wiring.",
+        rationale="Break cross-domain work into ordered slices.",
+        acceptance_criteria=["Provider path works.", "Config path works."],
+        order=1,
+    )
+    service.register_task(
+        title="Split test and docs work",
+        body="Update tests and docs.",
+        rationale="Keep remaining slices separate.",
+        acceptance_criteria=["Test path works.", "Doc path works."],
+        order=2,
+    )
+
+    planning_stage = next(
+        stage
+        for stage in pipeline_stages(include_planning=True)
+        if stage.name == "planning"
+    )
+    result = planning_stage.runner.evaluate_report(
+        "Planned issue: Cross-domain planning\nTasks: 2\nDecision: split",
+        _planning_stage_context(
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_file=issue_file,
+            issue_text=risky_text,
+            issue_title="Cross-domain planning",
+            issue_heading="# Issue 7: Cross-domain planning",
+            branch="issue-7",
+        ),
+    )
+
+    group = manifest.issue_group_model(issue_index)
+    assert cast(dict[str, object], result.parsed_report)["decision"] == "split"
+    assert len(group.atomic_tasks) == 2
+
+
 def test_risky_keep_single_without_low_risk_rationale_is_rejected(
     tmp_path: Path,
 ) -> None:
