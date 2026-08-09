@@ -103,6 +103,65 @@ REVIEW_COMMON_QUALITY_GATE_PREFIXES = (
     "yarn install",
     "bun install",
 )
+IMPLEMENTATION_COMMON_BUILD_TEST_COMMANDS = (
+    "make test",
+    "make build",
+    "npm test",
+    "npm run test",
+    "npm run build",
+    "pnpm test",
+    "pnpm run test",
+    "pnpm run build",
+    "yarn test",
+    "yarn build",
+    "poetry install",
+    "pip install",
+    "python -m pip install",
+    "uv pip install",
+    "npm install",
+    "pnpm install",
+    "yarn install",
+    "bun install",
+)
+
+IMPLEMENTATION_PYTEST_TARGET_FLAGS = {
+    "-k",
+    "-m",
+    "--last-failed",
+    "--lf",
+    "--failed-first",
+    "--ff",
+}
+
+IMPLEMENTATION_PYTEST_OPTIONS_WITH_VALUES = {
+    "-c",
+    "-n",
+    "--basetemp",
+    "--confcutdir",
+    "--deselect",
+    "--durations",
+    "--ignore",
+    "--ignore-glob",
+    "--import-mode",
+    "--cov",
+    "--cov-config",
+    "--cov-report",
+    "--junit-prefix",
+    "--last-failed-no-failures",
+    "--log-file",
+    "--log-file-level",
+    "--log-file-mode",
+    "--log-level",
+    "--maxfail",
+    "-o",
+    "--override-ini",
+    "--rootdir",
+}
+
+IMPLEMENTATION_RUFF_SUBCOMMANDS = {"check", "format"}
+IMPLEMENTATION_RUFF_OPTIONS_WITH_VALUES = {"--config"}
+IMPLEMENTATION_MYPY_OPTIONS_WITH_VALUES = {"--config-file"}
+IMPLEMENTATION_TARGETLESS_PATHS = {".", "./", ".."}
 
 
 def _normalize_command_text(command: str) -> str:
@@ -122,6 +181,158 @@ def _command_segments(command: str) -> tuple[str, ...]:
 
 def _matches_command_prefix(command: str, prefix: str) -> bool:
     return command == prefix or command.startswith(f"{prefix} ")
+
+
+def _command_argv(command: str) -> list[str]:
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return []
+
+
+def _command_args_for_tool(command: str, tool: str) -> list[str] | None:
+    argv = _command_argv(command)
+    if not argv:
+        return None
+
+    poetry_prefix = ["poetry", "run", tool]
+    python_module_prefix = ["python", "-m", tool]
+    if argv[: len(poetry_prefix)] == poetry_prefix:
+        return argv[len(poetry_prefix) :]
+    if argv[: len(python_module_prefix)] == python_module_prefix:
+        return argv[len(python_module_prefix) :]
+    if argv[0] == tool:
+        return argv[1:]
+    return None
+
+
+def _matches_pytest_option_with_value(arg: str) -> bool:
+    return any(
+        arg == option or arg.startswith(f"{option}=")
+        for option in IMPLEMENTATION_PYTEST_OPTIONS_WITH_VALUES
+    )
+
+
+def _matches_option_with_value(arg: str, options: set[str]) -> bool:
+    return any(arg == option or arg.startswith(f"{option}=") for option in options)
+
+
+def _has_targeted_pytest_selector(args: list[str]) -> bool:
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in IMPLEMENTATION_PYTEST_TARGET_FLAGS:
+            return True
+        if arg.startswith("-k") and arg != "-k":
+            return True
+        if arg.startswith("-m") and arg != "-m":
+            return True
+        if arg.startswith("-"):
+            if _matches_pytest_option_with_value(arg):
+                index += 2 if "=" not in arg else 1
+            else:
+                index += 1
+            continue
+        if arg not in IMPLEMENTATION_TARGETLESS_PATHS:
+            return True
+        index += 1
+    return False
+
+
+def _is_full_pytest_command(command: str) -> bool:
+    args = _command_args_for_tool(command, "pytest")
+    if args is None:
+        return False
+    return not _has_targeted_pytest_selector(args)
+
+
+def _has_targeted_ruff_selector(args: list[str]) -> bool:
+    if not args or args[0] not in IMPLEMENTATION_RUFF_SUBCOMMANDS:
+        return False
+
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        if arg.startswith("-"):
+            if _matches_option_with_value(arg, IMPLEMENTATION_RUFF_OPTIONS_WITH_VALUES):
+                index += 2 if "=" not in arg else 1
+            else:
+                index += 1
+            continue
+        if arg not in IMPLEMENTATION_TARGETLESS_PATHS:
+            return True
+        index += 1
+    return False
+
+
+def _is_full_ruff_command(command: str) -> bool:
+    args = _command_args_for_tool(command, "ruff")
+    if args is None:
+        return False
+    return not _has_targeted_ruff_selector(args)
+
+
+def _has_targeted_mypy_selector(args: list[str]) -> bool:
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in {"-p", "--package", "-m", "--module"}:
+            if (
+                index + 1 < len(args)
+                and args[index + 1] not in IMPLEMENTATION_TARGETLESS_PATHS
+            ):
+                return True
+            index += 2
+            continue
+        if arg.startswith("-"):
+            if _matches_option_with_value(arg, IMPLEMENTATION_MYPY_OPTIONS_WITH_VALUES):
+                index += 2 if "=" not in arg else 1
+            else:
+                index += 1
+            continue
+        if arg not in IMPLEMENTATION_TARGETLESS_PATHS:
+            return True
+        index += 1
+    return False
+
+
+def _is_full_mypy_command(command: str) -> bool:
+    args = _command_args_for_tool(command, "mypy")
+    if args is None:
+        return False
+    return not _has_targeted_mypy_selector(args)
+
+
+def _implementation_forbidden_bash_command(
+    event: object, configured_quality_gates: tuple[str, ...]
+) -> str | None:
+    if not isinstance(event, OpenCodeEvent):
+        return None
+    command = event_bash_command(event)
+    if not command:
+        return None
+
+    segments = _command_segments(command)
+    if not segments:
+        return None
+
+    configured_segments = {
+        _normalize_command_text(gate).lower()
+        for gate in configured_quality_gates
+        if gate.strip()
+    }
+    for segment in segments:
+        if segment in configured_segments:
+            return "configured quality-gate command"
+        if segment in IMPLEMENTATION_COMMON_BUILD_TEST_COMMANDS:
+            return "common full quality-gate command"
+        if _is_full_pytest_command(segment):
+            return "common full quality-gate command"
+        if _is_full_ruff_command(segment):
+            return "common full quality-gate command"
+        if _is_full_mypy_command(segment):
+            return "common full quality-gate command"
+    return None
 
 
 def _review_forbidden_bash_command(
@@ -565,6 +776,7 @@ class OpenCodeRunner:
         self._cancel_requested.clear()
         selected_model = request.model or self._opencode_config.model
         live_budget_failure: LiveBudgetFailure | None = None
+        implementation_command_failure: FailureDetails | None = None
         review_command_failure: FailureDetails | None = None
 
         def handle_collector_event(event: HarnessEvent) -> None:
@@ -606,6 +818,38 @@ class OpenCodeRunner:
                     self._active_session.stop()
                 return
 
+        def implementation_tool_use_guard(
+            event: OpenCodeEvent,
+        ) -> FailureDetails | None:
+            nonlocal implementation_command_failure
+            stage_name = request.live_budget.stage_name if request.live_budget else None
+            if (
+                stage_name != "implementation"
+                or implementation_command_failure is not None
+            ):
+                return None
+            reason = _implementation_forbidden_bash_command(
+                event,
+                self._runtime_config.quality_gates,
+            )
+            if reason is None:
+                return None
+            command = event_bash_command(event) or "<unknown>"
+            implementation_command_failure = FailureDetails(
+                classification="validation_failed",
+                message=f"implementation invoked forbidden {reason}: {command}",
+                issue_title=(
+                    request.live_budget.issue_title
+                    if request.live_budget
+                    else None
+                ),
+                stage=stage_name,
+                artifact_paths=(request.output_file,),
+            )
+            if self._active_session is not None:
+                self._active_session.stop()
+            return implementation_command_failure
+
         def review_tool_use_guard(event: OpenCodeEvent) -> FailureDetails | None:
             nonlocal review_command_failure
             stage_name = request.live_budget.stage_name if request.live_budget else None
@@ -642,7 +886,15 @@ class OpenCodeRunner:
                 timeline_event_recorder=request.timeline_event_recorder,
                 observer=request.observer or NO_OP_HARNESS_OBSERVER,
                 event_callback=handle_collector_event,
-                tool_use_guard=review_tool_use_guard,
+                tool_use_guard=(
+                    implementation_tool_use_guard
+                    if request.live_budget is not None
+                    and request.live_budget.stage_name == "implementation"
+                    else review_tool_use_guard
+                    if request.live_budget is not None
+                    and request.live_budget.stage_name == "review"
+                    else None
+                ),
             )
             if self._runtime_config.debug:
                 self._print_debug_header(
@@ -659,6 +911,13 @@ class OpenCodeRunner:
                 self._active_session = session
                 session.stream_output(collector.handle_line, self._output_file)
                 returncode = session.wait()
+                if implementation_command_failure is not None:
+                    raise self._failure_exit(
+                        details=implementation_command_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if review_command_failure is not None:
                     raise self._failure_exit(
                         details=review_command_failure,
@@ -680,6 +939,13 @@ class OpenCodeRunner:
                     session.stop()
                 raise
             except Exception:
+                if implementation_command_failure is not None:
+                    raise self._failure_exit(
+                        details=implementation_command_failure,
+                        request=request,
+                        returncode=returncode,
+                        elapsed_seconds=time.monotonic() - started_at,
+                    )
                 if review_command_failure is not None:
                     raise self._failure_exit(
                         details=review_command_failure,

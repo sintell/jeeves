@@ -18,6 +18,7 @@ from jeeves_core.execution.agent.opencode import (
     OpenCodeRunner,
     PtyProcessSession,
     RunCollector,
+    _implementation_forbidden_bash_command,
     _review_forbidden_bash_command,
     build_opencode_command,
     build_opencode_config_content,
@@ -1549,6 +1550,95 @@ def test_review_forbidden_bash_command_allows_git_and_context_commands() -> None
         )
         assert event is not None
         assert _review_forbidden_bash_command(event, ("poetry run pytest",)) is None
+
+
+def test_implementation_forbidden_bash_command_matches_configured_quality_gate(
+) -> None:
+    event = opencode_module.parse_opencode_event(
+        "{"
+        '"type":"tool_use","part":{"type":"tool_use","tool":"bash",'
+        '"state":{"input":{"command":"poetry run pytest"}}}'
+        "}\n"
+    )
+
+    assert event is not None
+    assert _implementation_forbidden_bash_command(event, ("poetry run pytest",)) == (
+        "configured quality-gate command"
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_reason"),
+    [
+        ("pytest", "common full quality-gate command"),
+        ("pytest --maxfail 1", "common full quality-gate command"),
+        ("pytest --maxfail=1", "common full quality-gate command"),
+        ("pytest --cov jeeves_core", "common full quality-gate command"),
+        ("poetry run pytest --cov=jeeves_core", "common full quality-gate command"),
+        ("poetry run pytest -q", "common full quality-gate command"),
+        (
+            "poetry run ruff check --config ruff.toml .",
+            "common full quality-gate command",
+        ),
+        ("poetry run mypy --config-file mypy.ini", "common full quality-gate command"),
+        ("npm test", "common full quality-gate command"),
+        ("npm run build", "common full quality-gate command"),
+    ],
+)
+def test_implementation_forbidden_bash_command_matches_common_full_gate_command(
+    command: str, expected_reason: str
+) -> None:
+    event = opencode_module.parse_opencode_event(
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "type": "tool_use",
+                    "tool": "bash",
+                    "state": {"input": {"command": command}},
+                },
+            }
+        )
+        + "\n"
+    )
+
+    assert event is not None
+    assert _implementation_forbidden_bash_command(event, ()) == expected_reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        (
+            "pytest tests/test_prompts.py::"
+            "test_implementation_prompt_allows_targeted_checks"
+        ),
+        "pytest --maxfail 1 tests/test_prompts.py::"
+        "test_implementation_prompt_allows_targeted_checks",
+        "poetry run pytest tests/test_prompts.py -k targeted",
+        "ruff check tests/test_prompts.py",
+        "poetry run mypy tests/test_prompts.py",
+    ],
+)
+def test_implementation_forbidden_bash_command_allows_targeted_checks(
+    command: str,
+) -> None:
+    event = opencode_module.parse_opencode_event(
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "type": "tool_use",
+                    "tool": "bash",
+                    "state": {"input": {"command": command}},
+                },
+            }
+        )
+        + "\n"
+    )
+
+    assert event is not None
+    assert _implementation_forbidden_bash_command(event, ("poetry run pytest",)) is None
 
 
 def test_runner_stops_review_when_model_invokes_forbidden_quality_gate_command(
