@@ -8,7 +8,7 @@ Do not use HEAD, merge-base, main, parent commits, previous feature commits, or 
 Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code with targeted reads and narrow searches.
 Do not run tests, lint, typecheck, builds, format checks, formatters, package installation commands, or configured quality-gate commands during review. Do not rerun full gates in review.
 Trust passed harness quality gates as authoritative. If required gates are missing or unconfigured, report that process gap instead of running them yourself.
-If you need repository context, use diff and inspection commands only, such as `git diff`, `git status`, `git log`, `grep`, and targeted reads.
+If you need repository context, use diff and inspection commands only, such as `git diff`, `git status`, `git log`, the `ast-grep` skill, and targeted reads.
 Read harness-owned acceptance state with `acceptance_list` or `acceptance_summary` before substantial review work starts.
 Use acceptance MCP tools as authoritative checklist: mirror every still-open criterion into `todowrite` before substantial review work starts, and mark each todo completed only when that exact criterion has actually been handled.
 Report high and medium priority issues by creating new review follow-up criteria through `acceptance_add`, not by relying on markdown-only unchecked bullets.

@@ -125,8 +125,8 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         ),
         (
             "If you need repository context, use diff and inspection commands "
-            "only, such as `git diff`, `git status`, `git log`, `grep`, and "
-            "targeted reads."
+            "only, such as `git diff`, `git status`, `git log`, the "
+            "`ast-grep` skill, and targeted reads."
         ),
         (
             "Read harness-owned acceptance state with `acceptance_list` or "
@@ -390,8 +390,9 @@ def test_build_prompt_includes_token_economy_rules_for_narrow_reads_and_targeted
 
     assert "Token discipline:" in prompt
     assert (
-        "Read narrowly. Prefer targeted `grep`, small `read` windows, and\n"
-        "  exact files over broad exploration or large transcript reads." in prompt
+        "Read narrowly. Prefer the `ast-grep` skill over basic `grep`, small\n"
+        "  `read` windows, and exact files over broad exploration or large\n"
+        "  transcript reads." in prompt
     )
     assert prompt.count("Token discipline:") == 1
     assert (

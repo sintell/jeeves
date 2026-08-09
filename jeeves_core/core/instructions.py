@@ -29,8 +29,9 @@ discard, revert, overwrite unrelated user changes.
 
 Token discipline:
 
-- Read narrowly. Prefer targeted `grep`, small `read` windows, and
-  exact files over broad exploration or large transcript reads.
+- Read narrowly. Prefer the `ast-grep` skill over basic `grep`, small
+  `read` windows, and exact files over broad exploration or large
+  transcript reads.
 - Batch related tool calls in one turn when possible.
 - Keep issue updates short. Touch only fields required by the instructions.
 - During implementation, run targeted checks only while diagnosing a
