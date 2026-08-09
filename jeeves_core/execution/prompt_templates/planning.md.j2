@@ -29,8 +29,9 @@ Planning risk signal:
 - matched signals: {{ planning_risk.matched_signals | join(", ") if planning_risk.matched_signals else "none" }}
 - prior token diagnostics: {{ planning_risk.prior_token_diagnostics | join("; ") if planning_risk.prior_token_diagnostics else "none" }}
 - Low risk remains eligible for one task.
-- Elevated or high risk should bias toward ordered atomic splits.
-- Only use `planning_keep_single` for risky issues when the rationale names a concrete low-risk signal.
+- Elevated or high risk should default to ordered atomic splits.
+- Only use `planning_keep_single` for risky issues when the rationale names a concrete low-risk signal and explains why a split would be wasteful.
+- If a risky issue stays single without that rationale, stop planning with a compact diagnostic instead of starting implementation.
 
 Issue context:
 {% for line in issue_work_context_lines -%}

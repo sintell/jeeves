@@ -658,7 +658,7 @@ class PlanningStageRunner(ModelStageRunner):
                     raise ReportValidationError(
                         "planning",
                         "Decision",
-                        "split unless keep_single rationale is convincingly low-risk",
+                        "split or concrete low-risk keep_single rationale",
                         (
                             f"single (risk={planning_risk.level}; "
                             f"rationale={rationale or 'missing'})"

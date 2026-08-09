@@ -98,6 +98,23 @@ def _risky_issue_text() -> str:
     )
 
 
+def _cohesive_but_risky_issue_text() -> str:
+    return "\n".join(
+        [
+            "# Issue 8: Cohesive planning",
+            "",
+            "- **Status**: Open",
+            "- **Problem**: Keep one small cohesive config change together.",
+            "- **Acceptance criteria**:",
+            "  - [ ] Update one config path.",
+            "  - [ ] Update one helper call.",
+            "  - [ ] Update one test expectation.",
+            "  - [ ] Update one doc note.",
+            "  - [ ] Update one manifest field.",
+        ]
+    )
+
+
 def _planning_stage_context(
     *,
     manifest: RunManifest,
@@ -728,10 +745,15 @@ def test_planning_prompt_marks_large_multi_domain_issue_high_risk(
     assert "matched signals: provider, config, test, doc" in prompt
     assert "tokens total=230 input=120 output=80 reasoning=30" in prompt
     assert "largest_tool_output=read" in prompt
-    assert "Elevated or high risk should bias toward ordered atomic splits." in prompt
+    assert "Elevated or high risk should default to ordered atomic splits." in prompt
     assert (
         "Only use `planning_keep_single` for risky issues when the rationale names "
-        "a concrete low-risk signal." in prompt
+        "a concrete low-risk signal and explains why a split would be wasteful."
+        in prompt
+    )
+    assert (
+        "If a risky issue stays single without that rationale, stop planning with a "
+        "compact diagnostic instead of starting implementation." in prompt
     )
 
 
@@ -762,7 +784,7 @@ def test_risky_keep_single_without_low_risk_rationale_is_rejected(
 
     with pytest.raises(
         ReportValidationError,
-        match="keep_single rationale is convincingly low-risk",
+        match="split or concrete low-risk keep_single rationale",
     ):
         planning_stage.runner.evaluate_report(
             "Planned issue: Cross-domain planning\nTasks: 1\nDecision: single",
@@ -799,6 +821,49 @@ def test_small_issue_keep_single_remains_allowed(tmp_path: Path) -> None:
             issue_title="Plan me",
             issue_heading="# Issue 9: Plan me",
             branch="issue-9",
+        ),
+    )
+
+    assert cast(dict[str, object], result.parsed_report)["decision"] == "single"
+
+
+def test_elevated_risky_keep_single_with_concrete_rationale_is_allowed(
+    tmp_path: Path,
+) -> None:
+    issue_text = _cohesive_but_risky_issue_text()
+    issue_file = tmp_path / "008-cohesive-planning.md"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    manifest = RunManifest(artifact_dir, cwd=tmp_path, command_line_inputs=[])
+    issue_index = manifest.record_issue_selection(
+        issue_file=issue_file,
+        issue_title="Cohesive planning",
+        iteration_number=1,
+        initial_state="selected",
+        selected_branch="issue-8",
+        selected_commit="abc123",
+    )
+    ManifestPlanningStateService(manifest, issue_index, issue_text).keep_single(
+        rationale="Already a small cohesive one file slice with one concern."
+    )
+
+    planning_stage = next(
+        stage
+        for stage in pipeline_stages(include_planning=True)
+        if stage.name == "planning"
+    )
+
+    result = planning_stage.runner.evaluate_report(
+        "Planned issue: Cohesive planning\nTasks: 1\nDecision: single",
+        _planning_stage_context(
+            manifest=manifest,
+            issue_index=issue_index,
+            issue_file=issue_file,
+            issue_text=issue_text,
+            issue_title="Cohesive planning",
+            issue_heading="# Issue 8: Cohesive planning",
+            branch="issue-8",
         ),
     )
 
@@ -906,7 +971,7 @@ def test_retry_attempt_risky_keep_single_uses_recovery_diagnostics(
 
     with pytest.raises(
         ReportValidationError,
-        match="keep_single rationale is convincingly low-risk",
+        match="split or concrete low-risk keep_single rationale",
     ):
         planning_stage.runner.evaluate_report(
             "Planned issue: Retry me\nTasks: 1\nDecision: single",
