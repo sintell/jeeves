@@ -281,10 +281,22 @@ class ManifestPlanningStateService:
     def _materialized_workfile_path(
         self, *, order: int, title: str, requested: str | None
     ) -> Path:
-        if requested:
-            return Path(requested)
         group_id = _slug(str(self._group_entry()["group_id"]))
-        return Path("issue-workfiles") / group_id / f"{order:03d}-{_slug(title)}.md"
+        default_path = (
+            Path("issue-workfiles") / group_id / f"{order:03d}-{_slug(title)}.md"
+        )
+        if not requested:
+            return default_path
+        requested_path = Path(requested)
+        resolved_requested = self._resolve_workfile_path(requested_path)
+        issue_workfiles_root = (
+            self._manifest.artifact_dir / "issue-workfiles"
+        ).resolve()
+        try:
+            resolved_requested.resolve().relative_to(issue_workfiles_root)
+        except (OSError, ValueError):
+            return default_path
+        return requested_path
 
     def _build_task_entry(
         self,

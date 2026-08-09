@@ -17,6 +17,7 @@ Rules:
 - Each split task must be atomic, independently implementable, independently reviewable, and independently committable.
 - If tasks depend on each other, register them in dependency order with `order`.
 - Every task needs title, body, rationale, workfile path from tool result, and acceptance criteria.
+- Do not pass the parent issue file as `workfile_path` for split tasks; use the workfile path returned by the tool.
 - On resume, inspect existing tasks first. Keep, update, or drop them; do not duplicate equivalent tasks.
 - Refuse empty planning: final plan must contain at least one registered task.
 

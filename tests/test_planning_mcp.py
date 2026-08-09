@@ -206,6 +206,27 @@ def test_planning_registers_multiple_materialized_tasks(tmp_path: Path) -> None:
     assert group.atomic_tasks[0].acceptance_state[0]["text"] == "Group exists."
 
 
+def test_planning_register_task_ignores_parent_issue_workfile_path(
+    tmp_path: Path,
+) -> None:
+    manifest, issue_index, issue_file, text = _manifest(tmp_path)
+    service = ManifestPlanningStateService(manifest, issue_index, text)
+
+    registered = service.register_task(
+        title="Safe split task",
+        body="Implement safe split task.",
+        rationale="Should not dirty parent issue file.",
+        acceptance_criteria=["Safe split complete."],
+        order=1,
+        workfile_path=str(issue_file),
+    )
+
+    workfile = Path(str(registered["workfile"]))
+    assert workfile.parts[:1] == ("issue-workfiles",)
+    assert (manifest.artifact_dir / workfile).exists()
+    assert issue_file.read_text(encoding="utf-8") == text
+
+
 def test_parent_planning_stage_survives_task_split_before_finish(
     tmp_path: Path,
 ) -> None:
