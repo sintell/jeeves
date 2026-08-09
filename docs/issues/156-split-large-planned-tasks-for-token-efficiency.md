@@ -1,7 +1,7 @@
 # Issue 156: Split large planned tasks for token efficiency
 
 - **Type**: Harness efficiency
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Related issues**: Builds on planning MCP task materialization from Issue 132, atomic task pipeline execution from Issue 133, the large no-planning guard from Issue 152, and model-stage usage diagnostics from Issue 146.
 - **Problem**: Planning currently allows a broad issue with many acceptance criteria and several integration surfaces to remain one atomic task. The latest inspected run kept Issue 134 as one task even though it spans provider protocol design, JSON configuration, GitHub support, Forgejo support, unsupported-provider behavior, README updates, and tests. That preserved automation, but pushed all discovery and implementation into one long model conversation with more than 4M partial implementation tokens before the stage finished.

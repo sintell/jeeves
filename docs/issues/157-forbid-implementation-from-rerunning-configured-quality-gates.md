@@ -1,7 +1,7 @@
 # Issue 157: Forbid implementation from rerunning configured quality gates
 
 - **Type**: Harness efficiency
-- **Status**: Open
+- **Status**: Done
 - **Priority**: Next
 - **Related issues**: Builds on harness-owned quality gates from Issue 27, procedural quality-gate pipeline stage from Issue 126, compact quality-gate summaries from Issue 149, and the review gate guard from Issue 148.
 - **Problem**: Implementation prompts now say to leave full checks to procedural `quality_gates`, but the shared instructions still also say to run the project quality routine. Recent model stages obeyed the broader instruction and ran full `poetry run pytest`, `poetry run ruff check .`, and `poetry run mypy` inside implementation before the harness ran the same configured gates. Full gate output then entered the model transcript and was paid for again on every later model step.
