@@ -24,6 +24,7 @@ from jeeves_core.core.reports import (
     ReportParseError,
     ReportValidationError,
     format_report,
+    int_value,
 )
 from jeeves_core.core.terminal import BOLD, MUTED, style
 from jeeves_core.execution import iteration_support as iteration_support_module
@@ -194,6 +195,26 @@ def _record_issue_workfile_snapshot(
         artifact_name=ISSUE_WORKFILE_SNAPSHOT_ARTIFACT,
         artifact_path=snapshot_path,
     )
+
+
+def _usage_summary_token_usage(summary: dict[str, object]) -> dict[str, int] | None:
+    token_fields = (
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "total_tokens",
+        "cache_write_tokens",
+        "cache_read_tokens",
+    )
+    if not summary:
+        return None
+    token_usage: dict[str, int] = {}
+    for field_name in token_fields:
+        value = summary.get(field_name)
+        if value is None:
+            return None
+        token_usage[field_name] = int_value(value)
+    return token_usage
 
 
 def _emit_stage_finished_event(
@@ -807,6 +828,9 @@ def _stage_recovery_context(
     issue_entry = manifest.selected_issues[issue_index]
     selected_branch = issue_entry.get("selected_branch")
     selected_commit = issue_entry.get("selected_commit")
+    usage_summary = read_stage_usage_summary(
+        manifest.stage_artifact_path(issue_index, stage.name, "usage_summary_json")
+    )
     return StageRecoveryContext(
         stage_name=stage.name,
         prior_status=prior_status,
@@ -816,6 +840,13 @@ def _stage_recovery_context(
         base_git_commit=selected_commit if isinstance(selected_commit, str) else None,
         current_git_branch=current_branch or None,
         current_git_commit=current_commit or None,
+        token_usage=_usage_summary_token_usage(usage_summary or {}),
+        largest_tool_output_source=(
+            str(usage_summary.get("largest_tool_output_source"))
+            if isinstance(usage_summary, dict)
+            and isinstance(usage_summary.get("largest_tool_output_source"), str)
+            else None
+        ),
     )
 
 

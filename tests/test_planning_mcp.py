@@ -31,6 +31,7 @@ from jeeves_core.execution.prompts import build_planning_prompt
 from jeeves_core.execution.quality_gates import InterruptedRunError
 from jeeves_core.execution.resume import infer_resume_target, stage_index_by_name
 from jeeves_core.execution.stages import (
+    StageRecoveryContext,
     StageRunContext,
     pipeline_stages,
 )
@@ -559,6 +560,72 @@ def test_planning_prompt_includes_existing_task_recovery_context(
     assert "Kept title" in prompt
     assert "Kept body." in prompt
     assert "Kept rationale." in prompt
+
+
+def test_planning_prompt_marks_small_issue_low_risk(tmp_path: Path) -> None:
+    prompt = build_planning_prompt(
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Tiny task\n\n- **Acceptance criteria**:\n  - [ ] One thing.\n",
+        existing_tasks={"planned": False, "tasks": []},
+    )
+
+    assert "Planning risk signal:" in prompt
+    assert "level: low" in prompt
+    assert "matched signals: none" in prompt
+    assert "prior token diagnostics: none" in prompt
+
+
+def test_planning_prompt_marks_large_multi_domain_issue_high_risk(
+    tmp_path: Path,
+) -> None:
+    prompt = build_planning_prompt(
+        local_issue_work_context(tmp_path / "issues.md"),
+        "\n".join(
+            [
+                "# Issue 7: Cross-domain planning",
+                "",
+                "- **Problem**: Update provider, config, tests, and docs.",
+                (
+                    "- **What to build**: Coordinate github provider behavior, "
+                    "config wiring, pytest coverage, and README updates."
+                ),
+                "- **Acceptance criteria**:",
+                "  - [ ] Provider path works.",
+                "  - [ ] Config path works.",
+                "  - [ ] Test path works.",
+                "  - [ ] Doc path works.",
+                "  - [ ] Another provider slice works.",
+                "  - [ ] Another config slice works.",
+                "  - [ ] Another test slice works.",
+                "  - [ ] Another doc slice works.",
+            ]
+        ),
+        existing_tasks={"planned": False, "tasks": []},
+        recovery_context=StageRecoveryContext(
+            stage_name="planning",
+            prior_status="failed",
+            prior_attempt_number=2,
+            artifact_paths=(),
+            base_git_branch="main",
+            base_git_commit="abc123",
+            current_git_branch="issue-7",
+            current_git_commit="def456",
+            token_usage={
+                "input_tokens": 120,
+                "output_tokens": 80,
+                "reasoning_tokens": 30,
+                "total_tokens": 230,
+                "cache_write_tokens": 0,
+                "cache_read_tokens": 0,
+            },
+            largest_tool_output_source="read",
+        ),
+    )
+
+    assert "level: high" in prompt
+    assert "matched signals: provider, config, test, doc" in prompt
+    assert "tokens total=230 input=120 output=80 reasoning=30" in prompt
+    assert "largest_tool_output=read" in prompt
 
 
 def test_resume_after_planning_restarts_interrupted_implementation(

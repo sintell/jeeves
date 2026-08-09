@@ -21,6 +21,15 @@ Rules:
 - On resume, inspect existing tasks first. Keep, update, or drop them; do not duplicate equivalent tasks.
 - Refuse empty planning: final plan must contain at least one registered task.
 
+Planning risk signal:
+- level: {{ planning_risk.level }}
+- score: {{ planning_risk.score }}
+- acceptance criteria: {{ planning_risk.acceptance_count }}
+- issue text chars: {{ planning_risk.issue_text_chars }}
+- matched signals: {{ planning_risk.matched_signals | join(", ") if planning_risk.matched_signals else "none" }}
+- prior token diagnostics: {{ planning_risk.prior_token_diagnostics | join("; ") if planning_risk.prior_token_diagnostics else "none" }}
+- Low risk remains eligible for one task; elevated or high risk should bias toward ordered splits.
+
 Issue context:
 {% for line in issue_work_context_lines -%}
 {{ line }}
