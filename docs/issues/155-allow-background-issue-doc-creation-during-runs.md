@@ -1,0 +1,21 @@
+# Issue 155: Allow background issue doc creation during runs
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Builds on live issue-dir refresh from Issue 53, waiting for new issues from Issue 73, local Markdown provider behavior from Issue 84, issue work contexts from Issue 86 and Issue 87, clean-tree ownership from Issue 128, and automatic commits from Issue 130.
+- **Problem**: Users can add new issue files under `docs/issues` while Jeeves is working, and the TUI/loop can already discover them. In a real git repository, those new files still appear as dirty or untracked worktree state. That can fail clean-tree checks, pollute `implementation_changed_files`, or make the commit stage accidentally stage backlog docs as part of the active task.
+- **What to build**: Treat newly created, unselected files under the configured local `issues_dir` as issue-provider input immediately, but keep them separate from the currently running task's owned changes. The currently selected issue/workfile must remain task-owned, and unrelated dirty files outside the issue source must still fail safety checks.
+- **Action plan**: Add a small git-safety helper that identifies configured local issue-dir paths relative to the repository/execution cwd, excludes the selected issue/workfile paths, and classifies those background issue files as provider-source churn. Wire it through task-start checks, before-stage checks, implementation changed-file recording, resume validation, and commit-stage validation so background issue files are tolerated but not recorded, staged, or committed for the active task. Preserve live issue selection so new actionable issue files appear in TUI snapshots and can be selected next without restart. Add regression tests for creating new `docs/issues/*.md` files during implementation, before review, before commit, while idle, and during resume.
+- **Acceptance criteria**:
+  - [ ] New issue files under configured `--issues-dir` become actionable immediately.
+  - [ ] New issue files appear in TUI planned tasks during an active run.
+  - [ ] New unselected issue files do not fail active-task clean-tree checks.
+  - [ ] New unselected issue files are not recorded in the active task's `implementation_changed_files`.
+  - [ ] The commit stage does not stage or commit unselected issue files.
+  - [ ] After the active task completes, Jeeves can select the newly added issue normally.
+  - [ ] Current selected issue/workfile edits remain task-owned.
+  - [ ] Dirty files outside the configured issue directory still fail clean-tree validation.
+  - [ ] Resume tolerates background issue files without weakening unrelated dirty-file checks.
+  - [ ] Tests cover implementation, review, commit, idle/waiting, and resume paths.
+- **Non-goals**: Do not ignore arbitrary dirty files. Do not auto-stage, auto-commit, delete, stash, or reset user-created issue docs. Do not change remote provider behavior. Do not replace the local Markdown provider with artifact-only workfiles in this issue.

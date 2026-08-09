@@ -1,0 +1,22 @@
+# Issue 161: Add agent blocked progress MCP tool
+
+- **Type**: Harness safety
+- **Status**: Open
+- **Priority**: Next
+- **Related issues**: Builds on acceptance MCP runtime from Issue 106 and Issue 107, harness-owned acceptance cycles from Issue 109, live budget stopping from Issue 147, compact recovery from Issue 150, acceptance preflight from Issue 153, and retryable efficiency policy from Issue 159.
+- **Problem**: Complex tasks may need higher `--max-issue-cycles`, but a high cycle cap can let Jeeves loop on one task without making meaningful progress. The model can repeatedly update issue docs or Results with notes that it cannot proceed, then enter another implementation/review cycle because acceptance remains open. The current final-report `Follow-up` blocker text is only inferred after a full model stage and does not provide a first-class, immediate loop-control signal.
+- **What to build**: Add a harness-owned MCP tool that lets the agent explicitly report that meaningful work cannot continue without human interaction or another external unblocker. Calling this tool should stop the active loop immediately, persist the blocker reason and required human action, surface it to the user, and make resume safe after the blocker is addressed.
+- **Nuances**: This should be a progress/control tool, not an acceptance criterion update. The model should still make the smallest safe reasonable choice for ordinary ambiguity. It should use the blocker tool only for real blockers such as missing credentials, unavailable external services, conflicting requirements, unsafe repository state, missing human product decisions, or repeated no-progress loops. The tool should avoid repeated markdown churn and should not require the model to produce a normal `Implemented issue` report after it is called.
+- **Action plan**: Introduce a new progress MCP service and server exposed alongside acceptance/planning tools, with a `progress_blocked` tool that records blocker category, reason, required human action, evidence, and resumability. Thread blocker state through the OpenCode runner so a successful tool call stops the backend session and returns a structured `agent_blocked` result instead of generic failure. Add stage/issue persistence for a blocked outcome, observer/TUI/plain reporting, and resume handling that retries the same stage only after user resumes. Update implementation, review, planning, and recovery prompts with precise use/non-use rules. Add tests for MCP payload validation, runner stop behavior, manifest state, loop stop despite high `--max-issue-cycles`, resume, and prompt wording.
+- **Acceptance criteria**:
+  - [ ] A `progress_blocked` MCP tool is available to implementation, review, and planning stages.
+  - [ ] Tool input records blocker category, concise reason, required human action, evidence, and whether the task can resume.
+  - [ ] Calling the tool stops the active model stage without requiring a normal final report.
+  - [ ] The current issue/stage records a distinct blocked outcome such as `agent_blocked`, not generic `failed` or `interrupted`.
+  - [ ] The loop stops immediately after the blocker, even when `--max-issue-cycles` is greater than one.
+  - [ ] Plain output and TUI show the blocker reason and required human action clearly.
+  - [ ] Resume can retry the same stage after the human addresses the blocker.
+  - [ ] Prompts instruct agents to use the tool for true blockers and repeated no-progress loops, but not for ordinary ambiguity, normal failing tests, or review findings.
+  - [ ] Repeated issue-doc-only updates saying work cannot proceed are prevented or replaced by the blocker path.
+  - [ ] Tests cover MCP recording, runner stop, loop stop with high cycle cap, resume behavior, observer/TUI/plain reporting, and prompt wording.
+- **Non-goals**: Do not remove `--max-issue-cycles` or lower default cycle behavior. Do not let the model use blockers to skip difficult but feasible work. Do not encode blocker state as acceptance criteria. Do not discard task-owned file changes silently when the blocker is reported.
