@@ -1699,6 +1699,67 @@ def test_runner_stops_review_when_model_invokes_forbidden_quality_gate_command(
     assert observer.events[-1].status == "failed"
 
 
+def test_runner_stops_impl_when_model_invokes_forbidden_quality_gate_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observer = CollectingObserver()
+    session = FakeStreamingSession(
+        (
+            "{"
+            '"type":"tool_use","part":{"type":"tool_use","tool":"bash",'
+            '"state":{"status":"failed","input":{"command":"poetry run pytest"}}}'
+            "}\n",
+        )
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.agent.opencode.PtyProcessSession.start",
+        lambda _command, env=None: session,
+    )
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        runner = OpenCodeRunner(
+            RuntimeConfig(
+                iterations=1,
+                debug=False,
+                keep_temp=False,
+                quality_gates=("poetry run pytest",),
+            ),
+            OpenCodeConfig(model="openai/gpt-5.4"),
+            log,
+            tmp_path / "output.log",
+            "http://127.0.0.1:4321",
+        )
+        with pytest.raises(JeevesExit) as excinfo:
+            runner.run(
+                AgentRequest(
+                    prompt="prompt",
+                    report_prefixes=("Implemented issue",),
+                    output_file=tmp_path / "output.log",
+                    observer=observer,
+                    live_budget=LiveBudgetContext(
+                        budgets=BudgetConfig(),
+                        prior_run_usage=UsageTotals(),
+                        record_budget_check=lambda _decision: None,
+                        issue_title=(
+                            "Forbid implementation from rerunning quality gates"
+                        ),
+                        stage_name="implementation",
+                    ),
+                )
+            )
+
+    assert excinfo.value.details.classification == "validation_failed"
+    assert (
+        excinfo.value.details.message
+        == "implementation invoked forbidden configured quality-gate command: "
+        "poetry run pytest. Use targeted checks only while diagnosing this failure."
+    )
+    assert session.stop_calls == 1
+    assert session.closed is True
+    assert observer.events[-1].event_type == "backend_completed"
+    assert observer.events[-1].status == "failed"
+
+
 def test_runner_routes_debug_header_through_observer_when_terminal_output_is_suppressed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

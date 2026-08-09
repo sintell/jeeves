@@ -837,7 +837,10 @@ class OpenCodeRunner:
             command = event_bash_command(event) or "<unknown>"
             implementation_command_failure = FailureDetails(
                 classification="validation_failed",
-                message=f"implementation invoked forbidden {reason}: {command}",
+                message=(
+                    f"implementation invoked forbidden {reason}: {command}. "
+                    "Use targeted checks only while diagnosing this failure."
+                ),
                 issue_title=(
                     request.live_budget.issue_title
                     if request.live_budget

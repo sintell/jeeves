@@ -16933,6 +16933,115 @@ def test_run_iteration_marks_failed_when_review_stage_fails(
     assert "from=review_running to=failed" in log_text
 
 
+def test_run_iteration_records_compact_recovery_summary_for_forbidden_impl_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_branch",
+        lambda: "issue-22-stage-state-machine",
+    )
+    monkeypatch.setattr(
+        "jeeves_core.execution.loop.current_git_commit", lambda: "abc123"
+    )
+    issue_file = tmp_path / "022-issue.md"
+    issue_text = "# Issue 22: Add stage state machine\n- **Status**: Open\n"
+    issue_file.write_text(issue_text, encoding="utf-8")
+    config = make_config(
+        issues_file=issue_file,
+        issues_dir=None,
+        iterations=1,
+        model="openai/gpt-5.4",
+        debug=False,
+        keep_temp=False,
+    )
+    requests: list[AgentRequest] = []
+
+    class ForbiddenImplementationBackend:
+        def run(self, request: AgentRequest) -> AgentResult:
+            requests.append(request)
+            if request.report_prefixes == ("Implemented issue",):
+                request.output_file.write_text(
+                    json.dumps(
+                        {
+                            "type": "tool_use",
+                            "part": {
+                                "type": "tool_use",
+                                "tool": "bash",
+                                "state": {
+                                    "status": "failed",
+                                    "input": {"command": "poetry run pytest"},
+                                },
+                            },
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                raise JeevesExit(
+                    FailureDetails(
+                        classification="validation_failed",
+                        message=(
+                            "implementation invoked forbidden configured quality-gate "
+                            "command: poetry run pytest. Use targeted checks only "
+                            "while diagnosing this failure."
+                        ),
+                        issue_title="Add stage state machine",
+                        stage="implementation",
+                        artifact_paths=(request.output_file,),
+                    )
+                )
+            raise AssertionError("unexpected stage request")
+
+    with LogWriter(tmp_path / "jeeves.log") as log:
+        with pytest.raises(SystemExit):
+            run_iteration(
+                config,
+                log,
+                tmp_path,
+                ForbiddenImplementationBackend(),
+                1,
+                issue_file,
+                issue_text,
+            )
+
+    assert [request.report_prefixes for request in requests] == [
+        ("Implemented issue",)
+    ]
+    manifest = read_manifest(tmp_path)
+    issue_entry = manifest["selected_issues"][0]
+    implementation_stage = issue_entry["stages"][0]
+    assert implementation_stage["status"] == "failed"
+    assert implementation_stage["failure_category"] == "validation_failed"
+    assert implementation_stage["failure_message"] == (
+        "implementation invoked forbidden configured quality-gate command: "
+        "poetry run pytest. Use targeted checks only while diagnosing this "
+        "failure."
+    )
+    artifacts = implementation_stage["artifacts"]
+    assert artifacts["recovery_summary_md"] == relative_stage_attempt_artifact(
+        1, "implement", "recovery-summary.md"
+    )
+    assert artifacts["recovery_summary_json"] == relative_stage_attempt_artifact(
+        1, "implement", "recovery-summary.json"
+    )
+    recovery_summary = json.loads(
+        (tmp_path / artifacts["recovery_summary_json"]).read_text(encoding="utf-8")
+    )
+    assert recovery_summary["failure_message"] == (
+        implementation_stage["failure_message"]
+    )
+    assert recovery_summary["notable_failures"][0] == {
+        "kind": "stage_failure",
+        "failure_category": "validation_failed",
+        "message": implementation_stage["failure_message"],
+    }
+    assert recovery_summary["notable_failures"][1] == {
+        "status": "failed",
+        "tool": "bash",
+        "title": "poetry run pytest",
+    }
+
+
 def test_run_iteration_marks_failed_when_review_issue_reload_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
