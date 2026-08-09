@@ -239,8 +239,9 @@ def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> N
         "  repairing a concrete failure." in DEFAULT_INSTRUCTIONS
     )
     assert (
-        "If `runtime.quality_gates` is configured, leave the full configured\n"
-        "  gates to the procedural `quality_gates` stage." in DEFAULT_INSTRUCTIONS
+        "If `runtime.quality_gates` is configured, do not run the full\n"
+        "  configured gates yourself; leave them to the procedural\n"
+        "  `quality_gates` stage." in DEFAULT_INSTRUCTIONS
     )
     assert (
         "If `runtime.quality_gates` is configured, do not run the full\n"
@@ -262,14 +263,44 @@ def test_implementation_prompt_has_quality_gate_targeted_check_wording(
 
     assert "runtime.quality_gates" in prompt
     assert (
-        "do not run the full\nconfigured gates here; leave them to the procedural "
-        "`quality_gates`\nstage." in prompt
+        "do not run the full\n  configured gates yourself; leave them to the "
+        "procedural\n  `quality_gates` stage." in prompt
     )
     assert (
-        "diagnosing or\n  repairing a concrete failure." in prompt
+        "If `runtime.quality_gates` is configured, do not run the full\n"
+        "configured gates here; leave them to the procedural `quality_gates`\n"
+        "stage." in prompt
     )
+    assert "diagnosing or\n  repairing a concrete failure." in prompt
+
+
+def test_implementation_prompt_reserves_configured_quality_gates(
+    tmp_path: Path,
+) -> None:
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
+
+    prompt = build_prompt(
+        DEFAULT_INSTRUCTIONS,
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Prompt split\n",
+    )
+
+    assert "leave them to the procedural\n  `quality_gates` stage." in prompt
+    assert "do not run the full\n  configured gates yourself" in prompt
+
+
+def test_implementation_prompt_allows_targeted_checks(tmp_path: Path) -> None:
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
+
+    prompt = build_prompt(
+        DEFAULT_INSTRUCTIONS,
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Prompt split\n",
+    )
+
     assert (
-        "full configured\n  gates to the procedural `quality_gates` stage" in prompt
+        "During implementation, run targeted checks only while diagnosing or\n"
+        "  repairing a concrete failure." in prompt
     )
 
 

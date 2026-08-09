@@ -36,8 +36,9 @@ Token discipline:
 - Keep issue updates short. Touch only fields required by the instructions.
 - During implementation, run targeted checks only while diagnosing or
   repairing a concrete failure.
-- If `runtime.quality_gates` is configured, leave the full configured
-  gates to the procedural `quality_gates` stage.
+- If `runtime.quality_gates` is configured, do not run the full
+  configured gates yourself; leave them to the procedural
+  `quality_gates` stage.
 - Reuse earlier command output and summaries. Do not rerun the same
   broad search or gate command without a concrete reason.
 
