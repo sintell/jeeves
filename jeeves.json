@@ -1,0 +1,14 @@
+{
+  "providers": {
+    "local-docs": {
+      "kind": "local_dir",
+      "issues_dir": "docs/issues",
+      "publish_result": false
+    }
+  },
+  "opencode": {
+    "model": "openai/gpt-5.3-codex-spark",
+    "planning": "openai/gpt-5.5",
+    "review": "openai/gpt-5.5"
+  }
+}
