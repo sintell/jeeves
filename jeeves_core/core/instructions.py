@@ -27,6 +27,18 @@ Create task branch if repo on shared/base branch: `main`, `master`,
 `develop`. If already task branch, continue current branch. Do not
 discard, revert, overwrite unrelated user changes.
 
+Token discipline:
+
+- Read narrowly. Prefer targeted `grep`, small `read` windows, and
+  exact files over broad exploration or large transcript reads.
+- Batch related tool calls in one turn when possible.
+- Keep issue updates short. Touch only fields required by the instructions.
+- During implementation, run targeted checks only while diagnosing a
+  specific failure. Leave full configured checks to the procedural
+  `quality_gates` stage.
+- Reuse earlier command output and summaries. Do not rerun the same
+  broad search or gate command without a concrete reason.
+
 Work in 3 phases: Planning, Building, Reflecting.
 
 ## Phase 1: Planning
@@ -59,8 +71,7 @@ Update selected issue in issue file:
 
 Action plan short, concrete. Include intended implementation, main
 integration points, uncertainty to resolve, quality gates to run.
-Limit markdown edits to human-readable planning/history such as `Action
-plan`.
+Limit markdown edits to human-readable planning/history such as `Action plan`.
 
 ## Phase 2: Building
 

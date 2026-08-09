@@ -109,12 +109,14 @@ def test_build_review_prompt_includes_review_scope_format_issue_path_and_contrac
         ),
         (
             "Use git and repository context to inspect the base-to-working-tree "
-            "diff and relevant surrounding code."
+            "diff and relevant surrounding code with targeted reads and narrow "
+            "searches."
         ),
         (
             "Do not run tests, lint, typecheck, builds, format checks, "
             "formatters, package installation commands, or configured "
-            "quality-gate commands during review."
+            "quality-gate commands during review. Do not rerun full gates in "
+            "review."
         ),
         (
             "Trust passed harness quality gates as authoritative. If required "
@@ -229,6 +231,13 @@ def test_default_instructions_require_acceptance_tools_and_todo_alignment() -> N
     assert (
         "Do not treat markdown\ncheckboxes in issue/workfile as source of truth."
         in DEFAULT_INSTRUCTIONS
+    )
+    assert "Token discipline:" in DEFAULT_INSTRUCTIONS
+    assert "Batch related tool calls in one turn when possible." in DEFAULT_INSTRUCTIONS
+    assert (
+        "During implementation, run targeted checks only while diagnosing a\n"
+        "  specific failure. Leave full configured checks to the procedural\n"
+        "  `quality_gates` stage." in DEFAULT_INSTRUCTIONS
     )
 
 
@@ -363,5 +372,42 @@ def test_build_prompt_recovery_context_prioritizes_recovery_summary_over_raw_out
     )
 
     assert "recovery_summary_md: iteration-001/recovery-summary.md" in prompt
-    assert "Do not read raw `*.output` wholesale" in prompt
+    assert "Read compact summaries first" in prompt
+    assert "Do not read raw `*.output` or large stdout/stderr wholesale" in prompt
     assert prompt.index("recovery_summary_md") < prompt.index("output: iteration-001/")
+
+
+def test_build_prompt_includes_token_economy_rules_for_narrow_reads_and_targeted_checks(
+    tmp_path: Path,
+) -> None:
+    from jeeves_core.core.instructions import DEFAULT_INSTRUCTIONS
+
+    prompt = build_prompt(
+        DEFAULT_INSTRUCTIONS,
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Prompt split\n",
+    )
+
+    assert "Token discipline:" in prompt
+    assert (
+        "Read narrowly. Prefer targeted `grep`, small `read` windows, and\n"
+        "  exact files over broad exploration or large transcript reads." in prompt
+    )
+    assert prompt.count("Token discipline:") == 1
+    assert (
+        "specific failure. Leave full configured checks to the procedural\n"
+        "  `quality_gates` stage." in prompt
+    )
+
+
+def test_build_review_prompt_explicitly_forbids_quality_gate_reruns(
+    tmp_path: Path,
+) -> None:
+    prompt = build_review_prompt(
+        local_issue_work_context(tmp_path / "issues.md"),
+        "# Issue 7: Prompt split\n",
+        base_commit="abc123",
+    )
+
+    assert "Review exactly `git diff abc123 --`." in prompt
+    assert "Do not rerun full gates in review." in prompt

@@ -5,8 +5,8 @@ Recorded task base commit: {{ base_commit }}
 This is the newest allowed review base. Review exactly `git diff {{ base_commit }} --`.
 Do not use HEAD, merge-base, main, parent commits, previous feature commits, or any inferred commit as the review base.
 {{ update_instruction }}
-Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code.
-Do not run tests, lint, typecheck, builds, format checks, formatters, package installation commands, or configured quality-gate commands during review.
+Use git and repository context to inspect the base-to-working-tree diff and relevant surrounding code with targeted reads and narrow searches.
+Do not run tests, lint, typecheck, builds, format checks, formatters, package installation commands, or configured quality-gate commands during review. Do not rerun full gates in review.
 Trust passed harness quality gates as authoritative. If required gates are missing or unconfigured, report that process gap instead of running them yourself.
 If you need repository context, use diff and inspection commands only, such as `git diff`, `git status`, `git log`, `grep`, and targeted reads.
 Read harness-owned acceptance state with `acceptance_list` or `acceptance_summary` before substantial review work starts.

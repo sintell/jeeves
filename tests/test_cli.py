@@ -6978,7 +6978,11 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     assert "feedback.md" in second_prompt
     assert "failed_gate_summary_markdown" in second_prompt
     assert "failed_gate_stdout" in second_prompt
-    assert "Do not read raw `*.output` wholesale" in second_prompt
+    assert "Read compact summaries first" in second_prompt
+    assert (
+        "Do not read raw `*.output` or large stdout/stderr wholesale"
+        in second_prompt
+    )
 
     manifest = read_manifest(tmp_path)
     issue_entry = manifest["selected_issues"][0]
