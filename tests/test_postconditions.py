@@ -14,8 +14,8 @@ from jeeves_core.core.config import (
     OpenCodeConfig,
     RuntimeConfig,
 )
-from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.core.errors import JeevesExit
+from jeeves_core.core.reports import ImplementationReport, ReviewReport, UsageTotals
 from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.loop import run_iteration
 from jeeves_core.execution.postconditions import (
@@ -261,8 +261,6 @@ def test_run_iteration_records_postcondition_results_in_manifest_and_log(
     git(repo, "add", "028-issue.md")
     git(repo, "commit", "-m", "chore: seed issue")
     config = make_config(issue_file)
-    expected_branch = git(repo, "branch", "--show-current")
-
     base_commit = git(repo, "rev-parse", "HEAD")
 
     class NonCommittingBackend:
@@ -350,7 +348,9 @@ def test_run_iteration_records_parsed_report_on_postcondition_failure(
     class InvalidBranchBackend:
         def run(self, request: AgentRequest) -> AgentResult:
             if request.report_prefixes == ("Implemented issue",):
-                issue_file.write_text("No matching issue section remains.\n", encoding="utf-8")
+                issue_file.write_text(
+                    "No matching issue section remains.\n", encoding="utf-8"
+                )
                 report = "\n".join(
                     [
                         "Implemented issue: Keep parsed report on failure",
