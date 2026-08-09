@@ -5,6 +5,15 @@ Recovery context for rerun:
 - Previous attempt: {{ recovery_context.prior_attempt_number }}
 - Base git state: {{ recovery_context.base_git_branch or 'unknown' }} @ {{ recovery_context.base_git_commit or 'unknown' }}
 - Current git state: {{ recovery_context.current_git_branch or 'unknown' }} @ {{ recovery_context.current_git_commit or 'unknown' }}
+{% if recovery_context.diagnostic_lines %}
+Failure diagnostics:
+
+```text
+{% for line in recovery_context.diagnostic_lines -%}
+{{ line }}
+{% endfor -%}
+```
+{% endif %}
 {% if recovery_context.artifact_paths %}
 Prior artifacts:
 {% for artifact in recovery_context.artifact_paths %}

@@ -181,6 +181,7 @@ class StageRecoveryContext:
     base_git_commit: str | None
     current_git_branch: str | None
     current_git_commit: str | None
+    diagnostic_lines: tuple[str, ...] = ()
     token_usage: dict[str, int] | None = None
     largest_tool_output_source: str | None = None
 

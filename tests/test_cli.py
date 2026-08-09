@@ -7262,8 +7262,17 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     ) -> tuple[int, float]:
         gate_events.append(command)
         returncode = gate_results.pop(0)
-        stdout_path.write_text(f"gate stdout {returncode}\n", encoding="utf-8")
-        stderr_path.write_text(f"gate stderr {returncode}\n", encoding="utf-8")
+        if returncode == 0:
+            stdout_path.write_text("1 passed in 0.12s\n", encoding="utf-8")
+            stderr_path.write_text("", encoding="utf-8")
+        else:
+            stdout_path.write_text(
+                "E501 Line too long (91 > 88)\n"
+                "   --> tests/test_prompts.py:252:89\n"
+                "Found 1 error.\n",
+                encoding="utf-8",
+            )
+            stderr_path.write_text("", encoding="utf-8")
         return returncode, 0.1
 
     monkeypatch.setattr(loop_module, "run_quality_gate_command", fake_run_quality_gate)
@@ -7348,6 +7357,11 @@ def test_run_iteration_returns_quality_gate_failure_to_implementation_cycle(
     assert "feedback.md" in second_prompt
     assert "failed_gate_summary_markdown" in second_prompt
     assert "failed_gate_stdout" in second_prompt
+    assert "Failure diagnostics:" in second_prompt
+    assert "Command: poetry run pytest" in second_prompt
+    assert "Exit code: 1" in second_prompt
+    assert "E501 Line too long (91 > 88)" in second_prompt
+    assert "tests/test_prompts.py:252:89" in second_prompt
     assert "Read compact summaries first" in second_prompt
     assert (
         "Do not read raw `*.output` or large stdout/stderr wholesale"

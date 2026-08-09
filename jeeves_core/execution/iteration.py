@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -913,6 +914,9 @@ def _quality_gate_feedback_recovery_context(
     add_artifact("failed_gate_summary_json", failed_result.get("summary_json_path"))
     add_artifact("failed_gate_stdout", failed_result.get("stdout_path"))
     add_artifact("failed_gate_stderr", failed_result.get("stderr_path"))
+    diagnostic_lines = _quality_gate_feedback_diagnostic_lines(
+        manifest, failed_result
+    )
 
     current_branch, current_commit = cast(Any, git).read_current_context(
         manifest.execution_cwd
@@ -929,7 +933,36 @@ def _quality_gate_feedback_recovery_context(
         base_git_commit=selected_commit if isinstance(selected_commit, str) else None,
         current_git_branch=current_branch or None,
         current_git_commit=current_commit or None,
+        diagnostic_lines=diagnostic_lines,
     )
+
+
+def _quality_gate_feedback_diagnostic_lines(
+    manifest: RunManifest, failed_result: dict[str, object]
+) -> tuple[str, ...]:
+    command = failed_result.get("command")
+    exit_code = failed_result.get("exit_code")
+    lines: list[str] = []
+    if isinstance(command, str) and command:
+        lines.append(f"Command: {command}")
+    if isinstance(exit_code, int):
+        lines.append(f"Exit code: {exit_code}")
+    summary_path = _recorded_issue_path(
+        manifest, failed_result.get("summary_json_path")
+    )
+    if summary_path is None or not summary_path.exists():
+        return tuple(lines)
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return tuple(lines)
+    if not isinstance(summary, dict):
+        return tuple(lines)
+    excerpt_lines = summary.get("diagnostic_excerpt_lines")
+    if not isinstance(excerpt_lines, list):
+        return tuple(lines)
+    lines.extend(line for line in excerpt_lines if isinstance(line, str) and line)
+    return tuple(lines)
 
 
 def _recovery_artifact_sort_key(
