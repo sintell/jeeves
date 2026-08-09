@@ -5252,7 +5252,8 @@ def test_run_iteration_fails_acceptance_preflight_before_review(
                 [
                     "Implemented issue: Acceptance preflight",
                     "Branch: issue-153",
-                    "Changed files: docs/issues/153-add-acceptance-completion-preflight-before-review.md",
+                    "Changed files: docs/issues/"
+                    "153-add-acceptance-completion-preflight-before-review.md",
                     "Quality gates: none",
                     "Assumptions: none",
                     "Follow-up: none",
@@ -8036,8 +8037,8 @@ def test_run_iteration_repeats_same_issue_until_acceptance_state_is_resolved(
         nonlocal run_count
         run_count += 1
         if run_count == 1:
-            add_open_review_note(issue_file, "Address reviewer follow-up")
             mark_first_acceptance_completed(issue_file)
+            add_open_review_note(issue_file, "Address reviewer follow-up")
         elif run_count == 3:
             mark_first_acceptance_completed(issue_file)
 
@@ -9942,7 +9943,7 @@ def test_run_loop_keeps_implementation_before_review_for_each_issue(
                 if request.output_file.name.startswith("iteration-002")
                 else "Extract loop and CLI entrypoint"
             )
-            if stage != "Implemented issue":
+            if stage == "Implemented issue":
                 mark_first_acceptance_completed(
                     second_issue_file
                     if request.output_file.name.startswith("iteration-002")
@@ -10201,6 +10202,9 @@ def test_run_loop_waits_for_issue_added_to_issues_file_and_resumes(
     def mark_issue_done() -> None:
         nonlocal backend_runs
         backend_runs += 1
+        if backend_runs == 1:
+            mark_first_acceptance_completed(issue_file)
+            return
         if backend_runs != 2:
             return
         issue_file.write_text(
@@ -10301,6 +10305,9 @@ def test_run_loop_waits_for_issue_added_to_issues_dir(
     def mark_issue_done() -> None:
         nonlocal backend_runs
         backend_runs += 1
+        if backend_runs == 1:
+            mark_first_acceptance_completed(issues_dir / "073-dir.md")
+            return
         if backend_runs != 2:
             return
         (issues_dir / "073-dir.md").write_text(
@@ -10403,6 +10410,9 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
     def update_issue_file() -> None:
         nonlocal backend_runs
         backend_runs += 1
+        if backend_runs == 1:
+            mark_first_acceptance_completed(issue_file)
+            return
         if backend_runs == 2:
             issue_file.write_text(
                 "# Issue 73: First issue\n"
@@ -10411,6 +10421,9 @@ def test_run_loop_waits_after_completing_current_issue_until_new_issue_appears(
                 "  - [x] Finish first issue\n",
                 encoding="utf-8",
             )
+            return
+        if backend_runs == 3:
+            mark_first_acceptance_completed(issue_file)
             return
         if backend_runs == 4:
             issue_file.write_text(
@@ -10543,6 +10556,9 @@ def test_run_loop_waits_while_all_actionable_issues_are_locked(
     def mark_issue_done() -> None:
         nonlocal backend_runs
         backend_runs += 1
+        if backend_runs == 1:
+            mark_first_acceptance_completed(issue_file)
+            return
         if backend_runs != 2:
             return
         issue_file.write_text(
@@ -14980,6 +14996,11 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
         selected_branch="main",
         selected_commit="abc123",
     )
+    manifest.record_issue_acceptance_criteria(
+        issue_index,
+        acceptance_criteria_items=parse_issue_text(issue_text).acceptance_criteria_items,
+        acceptance_issue_status="Open",
+    )
     implementation_prompt = tmp_path / "iteration-001-implement.prompt.md"
     implementation_output = tmp_path / "iteration-001-implement.output"
     implementation_prompt.write_text("prompt", encoding="utf-8")
@@ -15035,7 +15056,6 @@ def test_run_loop_resumes_remaining_quality_gates_before_review(
                 ]
             )
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 
@@ -15393,7 +15413,12 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
         interrupting_run_quality_gate,
     )
     issue_file = tmp_path / "027-issue.md"
-    issue_text = "# Issue 27: Add harness-owned quality gates\n- **Status**: Open\n"
+    issue_text = (
+        "# Issue 27: Add harness-owned quality gates\n"
+        "- **Status**: Open\n"
+        "- **Acceptance criteria**:\n"
+        "  - [x] Resume remaining quality gates\n"
+    )
     issue_file.write_text(issue_text, encoding="utf-8")
     config = make_config(
         issues_file=issue_file,
@@ -15527,7 +15552,6 @@ def test_run_loop_resumes_remaining_quality_gates_after_resumed_gate_interrupt(
                 ]
             )
         ],
-        on_run=lambda: mark_first_acceptance_completed(issue_file),
     )
     interrupt_idle_wait(monkeypatch)
 

@@ -485,7 +485,9 @@ def test_review_retry_stays_on_current_task_before_advancing(tmp_path: Path) -> 
         "acceptance_state_incomplete_before_review"
     )
     assert backend.implementation_order == ["task-one"]
-    assert git(repo, "rev-parse", "HEAD") == str(manifest.issue_base_commit(issue_index))
+    assert git(repo, "rev-parse", "HEAD") == str(
+        manifest.issue_base_commit(issue_index)
+    )
 
 
 def test_cycle_cap_stops_group_without_starting_later_task(tmp_path: Path) -> None:

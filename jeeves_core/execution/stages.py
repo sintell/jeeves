@@ -1102,7 +1102,9 @@ def _completed_stage_parsed_report(
 def _implementation_report_follow_up(
     manifest: RunManifest, issue_index: int
 ) -> str | None:
-    parsed_report = _completed_stage_parsed_report(manifest, issue_index, "implementation")
+    parsed_report = _completed_stage_parsed_report(
+        manifest, issue_index, "implementation"
+    )
     if parsed_report is None:
         return None
     follow_up = parsed_report.get("follow_up")

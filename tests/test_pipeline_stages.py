@@ -22,7 +22,6 @@ from jeeves_core.execution.agent.types import AgentRequest, AgentResult
 from jeeves_core.execution.issue_work import local_issue_work_context
 from jeeves_core.execution.iteration import _stages_for_backend
 from jeeves_core.execution.loop import run_iteration
-from jeeves_core.execution.stages import acceptance_preflight_failure_message
 from jeeves_core.execution.postconditions import PostconditionResult
 from jeeves_core.execution.quality_gates import InterruptedRunError
 from jeeves_core.execution.stages import (
@@ -33,6 +32,7 @@ from jeeves_core.execution.stages import (
     StagePreparedRun,
     StageRunContext,
     StageRunResult,
+    acceptance_preflight_failure_message,
     pipeline_stages,
 )
 from jeeves_core.issues.acceptance import AcceptanceCriterionRecord
@@ -122,7 +122,8 @@ def prepare_acceptance_preflight_manifest(
                 [
                     "Implemented issue: Acceptance preflight",
                     "Branch: issue-153-acceptance-preflight",
-                    "Changed files: docs/issues/153-add-acceptance-completion-preflight-before-review.md",
+                    "Changed files: docs/issues/"
+                    "153-add-acceptance-completion-preflight-before-review.md",
                     "Quality gates: none",
                     "Assumptions: none",
                     f"Follow-up: {follow_up}",
@@ -176,7 +177,10 @@ def test_acceptance_preflight_blocks_open_implementation_criteria(
 
     assert message is not None
     assert "ac-0001: Implementation criterion still open" in message
-    assert "Source of truth: acceptance MCP state via acceptance_list/acceptance_summary" in message
+    assert (
+        "Source of truth: acceptance MCP state via "
+        "acceptance_list/acceptance_summary" in message
+    )
 
 
 def test_acceptance_preflight_allows_all_complete_path(tmp_path: Path) -> None:
